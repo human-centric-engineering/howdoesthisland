@@ -114,6 +114,7 @@ model Org {
   rewrites             Rewrite[]
   assessmentSets       AssessmentSet[]
   assessmentSetMembers AssessmentSetMember[]
+  coachingFacts        CoachingFact[]
 
   @@map("org")
 }

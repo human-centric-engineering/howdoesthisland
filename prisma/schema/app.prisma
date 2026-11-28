@@ -265,6 +265,7 @@ model Assessment {
   shares             ReportShare[]
   rewrites           Rewrite[]
   setMembers         AssessmentSetMember[]
+  coachingFacts      CoachingFact[]
 
   /// The budget check's history and in-flight reads (t-54, lib/app/usage/budget.ts).
   @@index([orgId, status, createdAt])
@@ -644,6 +645,8 @@ model Project {
   assessments     Assessment[]
   documents       ProjectDocument[]
   assessmentSets  AssessmentSet[]
+  facts           CoachingFact[]    @relation("CoachingFactProject")
+  originatedFacts CoachingFact[]    @relation("CoachingFactOrigin")
 
   @@index([orgId, archivedAt, createdAt])
   @@map("app_project")
@@ -852,4 +855,70 @@ model AssessmentSetMember {
   @@unique([setId, position])
   @@index([assessmentId])
   @@map("app_assessment_set_member")
+}
+
+// ─── Coaching facts (t-109, f-coached-rewrite) ───────────────────────────────
+
+/// A fact the writer confirmed while being coached (a customer's result, a
+/// reader's objection, someone's role), kept so the next review in reach is
+/// given it rather than asking again (.context/app/coaching.md). Saved only
+/// through `saveFact` (lib/app/coaching/facts.ts), after the writer accepts.
+///
+/// `reach` is the writer's, and changeable: `PROJECT` (the default) is read
+/// by reviews in `projectId`; `PROJECTS` by a review in any of the
+/// workspace's projects; `WORKSPACE` by every review in the workspace, in a
+/// project or not. Reach is enforced in the read query (`factsInReach`).
+///
+/// Two project columns, so deleting a project does the right thing with no
+/// trigger: `projectId` is set exactly when the reach is `PROJECT` (the
+/// `app_coaching_fact_reach_project` CHECK in the migration) and CASCADEs, so
+/// the project's own facts go with it; `originProjectId` is where it came
+/// from and SETs NULL, so a fact with wider reach outlives it with its origin
+/// cleared.
+///
+/// Facts may be about third parties: they are the workspace's, in the org
+/// export and the saver's subject export. `createdByUserId` is a plain string
+/// with a hand-written FK to "user" in the migration, SET NULL. Tenant-owned
+/// (`orgId`, cascade, `org_isolation`).
+model CoachingFact {
+  id                 String      @id @default(cuid())
+  orgId              String?
+  org                Org?        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// The fact, in the writer's words.
+  statement          String
+  reach              FactReach   @default(PROJECT)
+  /// The project whose reviews read it: set when, and only when, `reach` is `PROJECT`.
+  projectId          String?
+  project            Project?    @relation("CoachingFactProject", fields: [projectId], references: [id], onDelete: Cascade)
+  /// The project it was saved in, or none (a review in no project, or a project since deleted).
+  originProjectId    String?
+  originProject      Project?    @relation("CoachingFactOrigin", fields: [originProjectId], references: [id], onDelete: SetNull)
+  /// How it was saved.
+  source             FactSource
+  /// The review whose coaching gave it, or none once that review is deleted or purged.
+  sourceAssessmentId String?
+  sourceAssessment   Assessment? @relation(fields: [sourceAssessmentId], references: [id], onDelete: SetNull)
+  /// Who saved it. FK → user, ON DELETE SET NULL (the workspace keeps it).
+  createdByUserId    String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  /// The reach read: a workspace's facts by reach, and a project's own.
+  @@index([orgId, reach])
+  @@index([projectId])
+  @@index([originProjectId])
+  @@index([sourceAssessmentId])
+  @@map("app_coaching_fact")
+}
+
+/// Which reviews read a fact (t-109): its project's, any project's, or every one.
+enum FactReach {
+  PROJECT
+  PROJECTS
+  WORKSPACE
+}
+
+/// How a fact was saved. Coaching (t-110) is the only way so far.
+enum FactSource {
+  COACHING
 }
