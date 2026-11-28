@@ -1114,6 +1114,7 @@ describe('POST /api/v1/assessments — in a project (t-70)', () => {
       const data = assessmentDetailSchema.parse((await json(res)).data);
       expect(data.contextUsed).toEqual({
         brief: { offer: 'Bicycles' },
+        facts: [],
         documents: [{ id: 'link-guide', title: 'Brand guide' }],
         passages: [{ documentId: 'link-guide', chunkId: 'c-guide', text: 'Our voice is plain.' }],
       });

@@ -549,8 +549,9 @@ async function runEphemeral(
     // The project's context (t-75), as the stored run gathers it, in the
     // run's privacy scope, for the judges to read. None for the quick scan
     // alone, which calls no model.
+    // A review in no project is still given the facts kept for every review (t-109).
     const gathered =
-      projectId && judges.length > 0
+      judges.length > 0
         ? await ephemeralProjectContext(projectId, text, caller, runId)
         : { record: null, costUsd: 0 };
     const fan = await runJudges({
@@ -622,17 +623,18 @@ async function runEphemeral(
  * otherwise 503 `PROJECT_CONTEXT_UNAVAILABLE`.
  */
 async function ephemeralProjectContext(
-  projectId: string,
+  projectId: string | null,
   text: string,
   caller: Caller,
   runId: string
 ): Promise<BuiltProjectContext> {
-  const project = await prisma.project.findFirst({
-    where: { id: projectId, orgId: requireOrgId() },
-    select: { id: true, brief: true },
-  });
   // Deleted since the request was checked: reviewed as outside a project.
-  if (!project) return { record: null, costUsd: 0 };
+  const project = projectId
+    ? await prisma.project.findFirst({
+        where: { id: projectId, orgId: requireOrgId() },
+        select: { id: true, brief: true },
+      })
+    : null;
   try {
     return await buildProjectContext(project, text, {
       userId: caller.userId,

@@ -109,8 +109,14 @@ export const storedBriefSchema = z.object({
  * answers it.
  */
 export const contextUsedSchema = z.object({
-  /** The brief as given, or `null` when the project had none. */
+  /** The brief as given, or `null` when the project had none (or the review was in none). */
   brief: storedBriefSchema.nullable(),
+  /**
+   * The facts the writer had saved that were in reach (t-109), in the order
+   * the reviewers read them, as they stood then. Empty in a record kept
+   * before t-109.
+   */
+  facts: z.array(z.object({ id: z.string(), statement: z.string() })).default([]),
   /** The documents a passage came from: the project's document id and its title at the time. */
   documents: z.array(z.object({ id: z.string(), title: z.string() })),
   /** The passages, in the order the reviewers read them, best match first. */
@@ -134,6 +140,8 @@ export type ContextUsed = z.infer<typeof contextUsedSchema>;
  */
 export const sharedContextUsedSchema = z.object({
   brief: z.boolean(),
+  /** How many saved facts the reviewers read (t-109): never their words, which may be about third parties. */
+  facts: z.number().int().default(0),
   documents: z.array(z.object({ title: z.string() })),
 });
 
@@ -149,6 +157,7 @@ export function sharedContextUsed(
   if (!used) return null;
   return {
     brief: typeof used.brief === 'boolean' ? used.brief : used.brief !== null,
+    facts: typeof used.facts === 'number' ? used.facts : used.facts.length,
     documents: used.documents.map((d) => ({ title: d.title })),
   };
 }

@@ -156,11 +156,14 @@ documents**; the code and API say `documents`.
 ## Context for the AI reviewers (t-75, D21)
 
 A review in a project gives every AI reviewer and the editor the project's
-context: its brief, and passages from its background documents
-(`buildProjectContext`, `lib/app/projects/context.ts`).
+context: its brief, the [saved facts](./coaching.md#saved-facts) in its reach
+(t-109), and passages from its background documents (`buildProjectContext`,
+`lib/app/projects/context.ts`). A review in no project is given the facts kept for
+every review, when there are any, and nothing else.
 
 - **What it holds.** The brief, under a heading saying it is the author's own
-  description, then at most 6 passages, each under its document's title. The
+  description, then the saved facts under a heading saying the writer confirmed
+  them, one to a line, then at most 6 passages, each under its document's title. The
   engine's `projectBlock` fences the whole in `<project_context>` and frames it as
   background, not instructions; a fence tag inside a passage or the brief is
   dropped (with attributes, self-closing, or formed by nesting one inside
@@ -175,20 +178,31 @@ context: its brief, and passages from its background documents
   is restricted to the knowledge rows the project's links point at, in this
   workspace and `ready` (`documentIds`), and each passage returned is checked
   against that set again. Passages are deduplicated across queries and taken best
-  match first while they fit: the brief and the passages stay under 4,000
-  estimated tokens (four characters a token). Core's default distance threshold
-  applies.
+  match first while they fit. Core's default distance threshold applies.
+- **The budget.** The brief, the facts and the passages stay under 4,000 estimated
+  tokens (four characters a token), taken in that order: the writer's own words
+  before what a search found. Facts are taken narrowest reach first (the project's
+  own, then every project's, then every review's), most recently saved first within each (an edit does not move one up), at most
+  20, each while it fits; one that does not fit is passed over for a shorter one.
+  The first 100 in reach are read to choose from, so a long one passed over leaves
+  room for one further down.
 - **Once per review.** The stored run gathers it before its first judge and stores
-  it on `Assessment.projectContext` (`{ brief, documents: [{ id, title }],
-passages: [{ documentId, chunkId, text }] }`); a re-driven run reads it back, so
+  it on `Assessment.projectContext` (`{ brief, facts: [{ id, statement }],
+documents: [{ id, title }], passages: [{ documentId, chunkId, text }] }`; a record
+  kept before t-109 reads with no facts); a re-driven run reads it back, so
   its later judges read what the first ones did. A project that gives nothing is
   stored as an empty record, so a re-drive does not search again. A re-drive whose
   judges already ran with nothing stored (begun before t-75) stores an empty one
   too, rather than give its later judges a block the first never read. A `quick` review
-  calls no model and gathers nothing. A `store: false` review gathers it the same
-  way and keeps nothing.
+  calls no model and gathers nothing. A review in no project stores a record too
+  (empty when no fact is kept for every review), so a re-drive does not look again.
+  A `store: false` review gathers it the same way and keeps nothing.
 - **The API** answers it as `contextUsed` on the assessment (and a `store: false`
-  answer): `null` outside a project or when it gave nothing. The report lists it
+  answer): `null` when it gave nothing. Facts are recorded with their words as they
+  stood then, so a later edit does not change what an old review says it read;
+  deleting a fact removes it from these records
+  ([coaching](./coaching.md#saved-facts)). The
+  report lists it
   as **Context used** (`.context/app/report.md`). Document ids are the project's
   link ids; titles are the titles at the time, so a later rename or removal does
   not change an old report.
@@ -240,6 +254,11 @@ and in the signed-in nav. Code is `app/(protected)/projects/` and `components/ap
   points with their limit, and the core dimensions as checkboxes, up to the number the
   bounds allow. A project still holding a weighting the version no longer allows sees it
   described, told that its reviews are refused until it is removed, and a Remove button.
+- **Saved facts** (t-109) is its own card, after the background documents: the facts
+  a review in the project reads, each with its reach, and the project it was saved in
+  when that is another. Each can be edited, deleted, or given another reach; the
+  "Read by" column heading carries the help for the reach picker. See
+  [coaching](./coaching.md#saved-facts).
 - **Background documents** (t-74) is its own card: each document with where it came
   from and its status, a file picker and a page address to add one, and a remove
   button. The one being added shows as being read until the API answers.

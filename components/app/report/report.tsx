@@ -490,13 +490,22 @@ function Culture({ culture }: { culture: NonNullable<ReportView['culture']> }) {
 function contextSentence(used: NonNullable<ReportView['contextUsed']>): string {
   const docs =
     used.documents.length === 1 ? 'this background document' : 'these background documents';
+  const parts = [
+    ...(used.brief ? ['the project’s brief'] : []),
+    // A count, never the statements: they may be about other people (t-109).
+    ...(used.facts > 0
+      ? [used.facts === 1 ? 'one fact the writer saved' : `${used.facts} facts the writer saved`]
+      : []),
+    ...(used.documents.length > 0 ? [`passages from ${docs}`] : []),
+  ];
   const read =
-    used.brief && used.documents.length > 0
-      ? `the project’s brief, and passages from ${docs},`
-      : used.brief
-        ? 'the project’s brief'
-        : `passages from ${docs}`;
-  return `The AI reviewers read ${read} as background, not as instructions.`;
+    parts.length <= 2
+      ? parts.join(' and ')
+      : `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
+  // A list of documents follows, so a sentence naming them with something
+  // else pauses before saying how they were read.
+  const pause = used.documents.length > 0 && parts.length > 1 ? ',' : '';
+  return `The AI reviewers read ${read}${pause} as background, not as instructions.`;
 }
 
 function ContextUsed({ used }: { used: NonNullable<ReportView['contextUsed']> }) {

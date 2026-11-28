@@ -320,6 +320,91 @@ describe('startRewrite on a finished review', () => {
     expect(theCall().request().prompt).not.toContain('<project_context>');
   });
 
+  it('reads a saved fact as it is now, edited after its review (t-109)', async () => {
+    const review = finishedReview({
+      projectContext: {
+        brief: BRIEF_THEN,
+        facts: [{ id: 'fact-1', statement: 'Harlow & Finch cut errors by 30%.' }],
+        documents: [],
+        passages: [],
+      },
+    });
+    // Corrected on the project's page after the review ran.
+    fake.facts.push({
+      id: 'fact-1',
+      orgId: ORG,
+      statement: 'Harlow & Finch cut errors by 40%.',
+      reach: 'PROJECT',
+      projectId: 'project-1',
+      updatedAt: new Date(),
+    });
+    const started = await inOrg(() =>
+      startRewrite({ assessmentId: String(review.id), stream: false }, { userId: null })
+    );
+    await started.done;
+
+    const { prompt } = theCall().request();
+    expect(prompt).toContain('- Harlow & Finch cut errors by 40%.');
+    expect(prompt).not.toContain('30%');
+  });
+
+  it('drops a fact deleted since its review, and reads none from another workspace (t-109)', async () => {
+    const review = finishedReview({
+      projectContext: {
+        brief: BRIEF_THEN,
+        facts: [{ id: 'fact-1', statement: 'A fact since deleted.' }],
+        documents: [],
+        passages: [],
+      },
+    });
+    fake.facts.push({
+      id: 'fact-x',
+      orgId: 'org-other',
+      statement: 'Another workspace’s fact.',
+      reach: 'WORKSPACE',
+      projectId: null,
+      updatedAt: new Date(),
+    });
+    const started = await inOrg(() =>
+      startRewrite({ assessmentId: String(review.id), stream: false }, { userId: null })
+    );
+    await started.done;
+
+    const { prompt } = theCall().request();
+    expect(prompt).not.toContain('A fact since deleted.');
+    expect(prompt).not.toContain('Another workspace’s fact.');
+  });
+
+  it('gives a review outside a project the facts kept for every review, not a project’s own (t-109)', async () => {
+    const review = finishedReview({ projectId: null, projectContext: null });
+    fake.facts.push(
+      {
+        id: 'fact-all',
+        orgId: ORG,
+        statement: 'We are based in Leeds.',
+        reach: 'WORKSPACE',
+        projectId: null,
+        createdAt: new Date(2),
+      },
+      {
+        id: 'fact-own',
+        orgId: ORG,
+        statement: 'Project one only.',
+        reach: 'PROJECT',
+        projectId: 'project-1',
+        createdAt: new Date(1),
+      }
+    );
+    const started = await inOrg(() =>
+      startRewrite({ assessmentId: String(review.id), stream: false }, { userId: null })
+    );
+    await started.done;
+
+    const { prompt } = theCall().request();
+    expect(prompt).toContain('- We are based in Leeds.');
+    expect(prompt).not.toContain('Project one only.');
+  });
+
   it('rewrites a partial review, with the focus asked for', async () => {
     const review = finishedReview({ status: 'PARTIAL' });
     const started = await inOrg(() =>

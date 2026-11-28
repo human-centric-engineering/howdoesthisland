@@ -164,6 +164,22 @@ export function registerAppDriftProbes(): void {
     table: 'app_assessment_set',
     probe: constraintExists('app_assessment_set_createdByUserId_fkey', 'ON DELETE SET NULL'),
   });
+  // t-109: a coaching fact's hand-written FK to who saved it. SET NULL: the
+  // fact is the workspace's and outlives its saver's erasure.
+  registerAppDriftProbe({
+    name: 'app_coaching_fact_createdByUserId_fkey (hand-written FK → user)',
+    kind: 'FK constraint',
+    table: 'app_coaching_fact',
+    probe: constraintExists('app_coaching_fact_createdByUserId_fkey', 'ON DELETE SET NULL'),
+  });
+  // t-109: `projectId` is set exactly when a fact's reach is its project, so
+  // deleting a project (CASCADE on `projectId`) takes only its own facts.
+  registerAppDriftProbe({
+    name: 'app_coaching_fact_reach_project (projectId set exactly for project reach)',
+    kind: 'CHECK constraint',
+    table: 'app_coaching_fact',
+    probe: constraintExists('app_coaching_fact_reach_project', '"projectId" IS NOT NULL'),
+  });
   // t-101: a content row has no text only while it is a page a batch has not
   // fetched yet. The definition is pinned on `sourceUrl`, the half that says so.
   registerAppDriftProbe({

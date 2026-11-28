@@ -129,6 +129,12 @@ export function initAppOwnerClassification(): void {
         because:
           'A draft the editor rewrote from one of the workspace’s reviews; `createdByUserId` is who asked for it.',
       },
+      // t-109: a fact the writer saved, read by every member and every review in reach.
+      CoachingFact: {
+        kind: 'not-personal',
+        because:
+          'A fact the workspace keeps for its reviews, about its own work or customers; `createdByUserId` is who saved it.',
+      },
       // t-87: a comparison of drafts, read by every member, as its reviews are.
       AssessmentSet: {
         kind: 'not-personal',

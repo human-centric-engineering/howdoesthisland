@@ -43,7 +43,10 @@
  *
  * For a project's context (t-75): `projects` (an assessment's `project`
  * relation reads it), `projectDocument` links in `projectDocuments` and
- * knowledge rows in `knowledgeDocuments`, each with `findMany`.
+ * knowledge rows in `knowledgeDocuments`, each with `findMany`. Saved facts
+ * (t-109) in `facts`, with `findMany` honouring `where` (with `OR` and
+ * `in`, so a reach query is evaluated, not echoed), `take` and a list of
+ * one-key orders, `reach` sorted by the enum's declared order.
  *
  * For rewrites (t-81): `rewrite` rows in `rewrites`, with `findMany`
  * (`orderBy: { createdAt }` and `take`), `findFirst`, `findUnique`, `count`,
@@ -119,6 +122,30 @@ function matches(row: Row, where: Row = {}): boolean {
   });
 }
 
+/** A fact's reach in the enum's declared order, which is how Postgres sorts an enum. */
+const REACH_ORDER = ['PROJECT', 'PROJECTS', 'WORKSPACE'];
+
+/** Coaching facts sorted by a list of one-key orders, `reach` by its enum order. */
+function factsOrdered(rows: Row[], orderBy: Array<Record<string, 'asc' | 'desc'>>): Row[] {
+  const key = (field: string, value: unknown): number | string =>
+    field === 'reach'
+      ? REACH_ORDER.indexOf(String(value))
+      : value instanceof Date
+        ? value.getTime()
+        : (value as number | string);
+  return [...rows].sort((a, b) => {
+    for (const order of orderBy) {
+      const [field, dir] = Object.entries(order)[0] ?? [];
+      if (!field) continue;
+      const x = key(field, a[field]);
+      const y = key(field, b[field]);
+      if (x === y) continue;
+      return (x < y ? -1 : 1) * (dir === 'desc' ? -1 : 1);
+    }
+    return 0;
+  });
+}
+
 function apply(row: Row, data: Row): void {
   for (const [key, value] of Object.entries(data)) {
     if (value && typeof value === 'object' && 'increment' in value) {
@@ -145,6 +172,7 @@ export function createFakeDb() {
   const rewrites: Row[] = [];
   const sets: Row[] = [];
   const setMembers: Row[] = [];
+  const facts: Row[] = [];
   let seq = 0;
   /** The tail of the transaction queue: each waits for the one before. */
   let txQueue: Promise<unknown> = Promise.resolve();
@@ -547,6 +575,25 @@ export function createFakeDb() {
         projectDocuments.filter((r) => matches(r, where)).map((r) => ({ ...r }))
       ),
     },
+    coachingFact: {
+      findMany: vi.fn(
+        async ({
+          where,
+          orderBy,
+          take,
+        }: {
+          where?: Row;
+          orderBy?: Array<Record<string, 'asc' | 'desc'>>;
+          take?: number;
+        }) => {
+          const rows = factsOrdered(
+            facts.filter((r) => matches(r, where)),
+            orderBy ?? []
+          );
+          return rows.slice(0, take ?? rows.length).map((r) => ({ ...r }));
+        }
+      ),
+    },
     rewrite: {
       findMany: vi.fn(
         async ({ where, take, orderBy }: { where?: Row; take?: number; orderBy?: Order }) => {
@@ -842,6 +889,7 @@ export function createFakeDb() {
     rewrites,
     sets,
     setMembers,
+    facts,
     withReply,
     seed,
     addCost,

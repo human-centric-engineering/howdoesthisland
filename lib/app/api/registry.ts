@@ -64,6 +64,12 @@ import {
 import { ASSESS_SCOPE, REPORTS_SCOPE } from '@/lib/app/assessments/api/route-auth';
 import { PROJECTS_SCOPE } from '@/lib/app/projects/route-auth';
 import {
+  deletedFactSchema,
+  factParamSchema,
+  factSchema,
+  updateFactSchema,
+} from '@/lib/app/coaching/wire';
+import {
   addDocumentSchema,
   documentUploadOptionsSchema,
   createProjectSchema,
@@ -1143,6 +1149,33 @@ export const APP_ROUTES: readonly RouteContract[] = [
     auth: PROJECTS,
     request: { params: projectDocumentParamSchema },
     response: { status: 200, data: removedDocumentSchema },
+  },
+  // Saved facts (t-109). Saved by the coach (t-110); no route creates one.
+  {
+    method: 'GET',
+    path: '/api/v1/projects/{id}/facts',
+    summary:
+      "List the saved facts a review in this project reads: the project's own, then those kept for every project, then those kept for every review, each group newest first.",
+    auth: PROJECTS,
+    request: { params: projectIdParamSchema },
+    response: { status: 200, data: z.array(factSchema) },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/projects/{id}/facts/{factId}',
+    summary:
+      "Change a saved fact's statement or reach. Reach `project` makes it this project's own; `projects` gives it to a review in any project; `workspace` to every review. Only a fact in this project's reach.",
+    auth: PROJECTS,
+    request: { params: factParamSchema, body: updateFactSchema },
+    response: { status: 200, data: factSchema },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/projects/{id}/facts/{factId}',
+    summary: "Delete a saved fact in this project's reach, for every review that read it.",
+    auth: PROJECTS,
+    request: { params: factParamSchema },
+    response: { status: 200, data: deletedFactSchema },
   },
   // Share links (t-32).
   {

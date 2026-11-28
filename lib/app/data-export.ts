@@ -184,6 +184,13 @@ export function initAppSubjectSources(): void {
           'Drafts you asked the editor to rewrite from a review: the draft, its focus and what it cost.',
       },
       {
+        model: 'CoachingFact',
+        section: 'facts',
+        disposition: 'export',
+        description:
+          'Facts you saved while being coached: each statement, its reach, and the project and review it came from.',
+      },
+      {
         model: 'AssessmentSet',
         section: 'comparisons',
         disposition: 'export',
@@ -250,6 +257,7 @@ export async function collectAppSubjectData({ userId }: AppSubjectQuery): Promis
     codeRedemptions,
     rewrites,
     comparisons,
+    facts,
   ] = await Promise.all([
     // The ones to them, without the inviter's id (their name is in the
     // invitation email, and the id is someone else's data).
@@ -346,6 +354,12 @@ export async function collectAppSubjectData({ userId }: AppSubjectQuery): Promis
       include: { members: { orderBy: { position: 'asc' } } },
       orderBy: { createdAt: 'asc' },
     }),
+    // The facts they saved (t-109). The workspace keeps them after they
+    // leave; this is their copy of what they confirmed.
+    prisma.coachingFact.findMany({
+      where: { createdByUserId: userId },
+      orderBy: { createdAt: 'asc' },
+    }),
   ]);
   return {
     workspaceInvitations: [
@@ -363,5 +377,6 @@ export async function collectAppSubjectData({ userId }: AppSubjectQuery): Promis
     codeRedemptions,
     rewrites,
     comparisons,
+    facts,
   };
 }
