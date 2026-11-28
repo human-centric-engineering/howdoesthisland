@@ -197,7 +197,9 @@ documents: [{ id, title }], passages: [{ documentId, chunkId, text }] }`; a reco
   A `store: false` review gathers it the same way and keeps nothing.
 - **The API** answers it as `contextUsed` on the assessment (and a `store: false`
   answer): `null` when it gave nothing. Facts are recorded with their words as they
-  stood then, so a later edit does not change what an old review says it read. The
+  stood then, so a later edit does not change what an old review says it read;
+  deleting a fact removes it from these records
+  ([coaching](./coaching.md#saved-facts)). The
   report lists it
   as **Context used** (`.context/app/report.md`). Document ids are the project's
   link ids; titles are the titles at the time, so a later rename or removal does

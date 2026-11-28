@@ -194,11 +194,11 @@ facts.
 
 All take a browser session or an API key with the `projects` scope.
 
-| Route                                         | Does                                                                                  |
-| --------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `GET /api/v1/projects/{id}/facts`             | The facts a review in the project reads: its own, every project's, every review's.    |
-| `PATCH /api/v1/projects/{id}/facts/{factId}`  | Change `statement`, `reach`, or both. 400 for neither, an empty one or another reach. |
-| `DELETE /api/v1/projects/{id}/facts/{factId}` | Delete it, for every review that reads it.                                            |
+| Route                                         | Does                                                                                     |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects/{id}/facts`             | The facts a review in the project reads: its own, every project's, every review's.       |
+| `PATCH /api/v1/projects/{id}/facts/{factId}`  | Change `statement`, `reach`, or both. 400 for neither, an empty one or another reach.    |
+| `DELETE /api/v1/projects/{id}/facts/{factId}` | Delete it, for every review that reads it, and from the records of reviews that read it. |
 
 Each fact is `{ id, statement, reach, fromProject: { id, name } | null, source:
 'coaching', sourceAssessmentId, savedAt, updatedAt }`. 404 `NOT_FOUND` for a
@@ -216,6 +216,20 @@ the reach CHECK. The table is tenant-owned with the `org_isolation` policy. Fact
 reach a model only inside the review's or rewrite's context, so they go through
 the LLM privacy layer with it. `STALE_WRITERS` does not apply: erasure scrubs no
 column of this table in place.
+
+**Deleting a fact takes its words out of the reviews that read it.** Each
+review records the facts it was given, words and all (`contextUsed.facts`), so
+`deleteFact` also removes the fact from those records, in the same
+transaction: the API, the org export and a re-driven run then read it nowhere.
+An **edit** does not: older reviews keep the words they were given, which is
+what they read. To take a fact's words out of older reviews, delete it. The
+one gap: a review gathering its context at the moment of the delete may still
+store it.
+
+**Facts are outside the retention window on purpose.** They are a store the
+workspace keeps for its later reviews, as its projects are, not content that
+ages out with the reviews it came from. They last until someone deletes them,
+or the workspace is erased.
 
 ## Tests
 

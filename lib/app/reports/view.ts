@@ -180,9 +180,11 @@ export interface ReportView {
     }[];
   } | null;
   /**
-   * What the AI reviewers were given of the review's project (t-75): whether
-   * its brief was, and the titles of the background documents a passage came
-   * from. `null` outside a project, or when it gave them nothing.
+   * What the AI reviewers were given (t-75): whether the project's brief
+   * was, how many saved facts (t-109; never their words), and the titles of
+   * the background documents a passage came from. `null` when they were given
+   * nothing; a review in no project has one when it read a fact kept for
+   * every review.
    */
   contextUsed: { brief: boolean; facts: number; documents: string[] } | null;
   method: {

@@ -146,21 +146,40 @@ describe('ProjectFacts', () => {
     expect(screen.getByText('Harlow & Finch cut picking errors by 40%.')).toBeInTheDocument();
   });
 
-  it('deletes a fact, saying it goes for every review that reads it', async () => {
+  it('asks before deleting a fact, saying who reads it, then deletes it with one call', async () => {
     const user = userEvent.setup();
-    render(<ProjectFacts projectId="proj-1" facts={[aFact()]} />);
+    render(<ProjectFacts projectId="proj-1" facts={[aFact({ reach: 'workspace' })]} />);
 
     await user.click(
-      screen.getByRole('button', {
-        name: 'Delete, for every review that reads it: Harlow & Finch cut picking errors by 40%.',
-      })
+      screen.getByRole('button', { name: /^Delete, for every review that reads it:/ })
     );
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('read by every review in the workspace');
+    expect(dialog).toHaveTextContent('takes it out of the reviews that already read it');
+    expect(apiClient.delete).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith(ENDPOINT));
     await waitFor(() => expect(refresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
-  it('shows a refused change beside the fact, and keeps the list as it was', async () => {
+  it('deletes nothing when the question is cancelled', async () => {
+    const user = userEvent.setup();
+    render(<ProjectFacts projectId="proj-1" facts={[aFact()]} />);
+
+    await user.click(screen.getByRole('button', { name: /^Delete, for every review/ }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' })
+    );
+
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('keeps the question open with the refusal in it when the delete fails', async () => {
     vi.mocked(apiClient.delete).mockRejectedValue(
       new APIClientError('Fact not found', 'NOT_FOUND', 404)
     );
@@ -168,6 +187,36 @@ describe('ProjectFacts', () => {
     render(<ProjectFacts projectId="proj-1" facts={[aFact()]} />);
 
     await user.click(screen.getByRole('button', { name: /^Delete, for every review/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('explains editing beside the box: the limit, and that older reviews keep their words', async () => {
+    const user = userEvent.setup();
+    render(<ProjectFacts projectId="proj-1" facts={[aFact()]} />);
+
+    await user.click(screen.getByRole('button', { name: /^Edit:/ }));
+    await user.click(screen.getByRole('button', { name: 'About editing a fact' }));
+
+    expect(await screen.findByText(/Up to 500 characters/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/To take a fact.s words out of those too, delete it/)
+    ).toBeInTheDocument();
+  });
+
+  it('shows a refused reach change beside the fact, and keeps the list as it was', async () => {
+    vi.mocked(apiClient.patch).mockRejectedValue(
+      new APIClientError('Fact not found', 'NOT_FOUND', 404)
+    );
+    const user = userEvent.setup();
+    render(<ProjectFacts projectId="proj-1" facts={[aFact()]} />);
+
+    await user.click(screen.getByRole('combobox', { name: /^Read by, for:/ }));
+    await user.click(screen.getByRole('option', { name: 'Every project' }));
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();

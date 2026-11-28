@@ -222,13 +222,18 @@ model Assessment {
   /// The project's adjustment to the weights it was scored with (t-72), as
   /// checked against this version. Null for none.
   overlay            Json?
-  /// What the AI reviewers were given of its project (t-75,
-  /// lib/app/projects/context.ts): `{ brief, documents: [{ id, title }],
-  /// passages: [{ documentId, chunkId, text }] }`, written once by the run
-  /// before its first judge, and re-read by a re-driven run. Null outside a
-  /// project. A project that gave them nothing is stored as an empty record
-  /// (`{ brief: null, documents: [], passages: [] }`), so a re-drive does not
-  /// search again; the API answers that as `contextUsed: null`.
+  /// What the AI reviewers were given (t-75, t-109,
+  /// lib/app/projects/context.ts): `{ brief, facts: [{ id, statement }],
+  /// documents: [{ id, title }], passages: [{ documentId, chunkId, text }] }`,
+  /// written once by the run before its first judge, and re-read by a
+  /// re-driven run. A review in no project stores one too, holding only the
+  /// facts kept for every review (t-109), so a non-null value does not mean
+  /// the review was in a project. Null for a quick scan, and for a review
+  /// run before t-109 outside a project. One that gave them nothing is stored
+  /// empty (`{ brief: null, facts: [], documents: [], passages: [] }`), so a
+  /// re-drive does not search again; the API answers that as
+  /// `contextUsed: null`. A record kept before t-109 has no `facts`. Deleting
+  /// a fact takes it out of these records (`deleteFact`).
   projectContext     Json?
   status             AssessmentStatus      @default(QUEUED)
   /// The engine's `assemble()` output, once the run is final.

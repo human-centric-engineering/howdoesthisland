@@ -12,13 +12,25 @@
  * reach, `DELETE …/facts/{factId}`), then the page refreshes, so the list
  * reads as the API holds it. A fact made another project's own (from that
  * project's page) leaves this list, which is what its reach now says.
- * Deleting needs no confirmation of its own: it says it applies to every
- * review that reads the fact, and the fact can be confirmed again.
+ * Deleting asks first: it applies to every review that reads the fact,
+ * in every project its reach covers, and takes its words out of the reviews
+ * that already read it. Nothing here can make it again.
  */
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Pencil, Trash2 } from 'lucide-react';
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHelp } from '@/components/ui/field-help';
@@ -33,6 +45,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { SaveError } from '@/components/forms/form-error';
 import { apiClient } from '@/lib/api/client';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import {
   factReachSchema,
   MAX_FACT_STATEMENT,
@@ -114,13 +127,24 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
     fallback: 'The fact could not be changed. Try again in a moment.',
     fields: NO_SERVER_FIELDS,
   });
+  const [confirming, setConfirming] = useState(false);
+  const removal = useSaveFailure({
+    fallback: 'The fact could not be deleted. Try again in a moment.',
+    fields: NO_SERVER_FIELDS,
+  });
+  const removeDialog = useCommittedDialog({
+    open: confirming,
+    pending: busy === 'delete',
+    onClose: () => setConfirming(false),
+    clear: removal.clear,
+  });
   const endpoint = projectFactEndpoint(projectId, fact.id);
   const from =
     fact.fromProject && fact.fromProject.id !== projectId
       ? `Saved in ${fact.fromProject.name}`
       : null;
 
-  const run = async (what: 'statement' | 'reach' | 'delete', send: () => Promise<unknown>) => {
+  const run = async (what: 'statement' | 'reach', send: () => Promise<unknown>) => {
     failure.clear();
     setBusy(what);
     try {
@@ -151,7 +175,26 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
     void run('reach', () => apiClient.patch<unknown>(endpoint, { body: { reach } }));
   };
 
-  const remove = () => void run('delete', () => apiClient.delete<unknown>(endpoint));
+  const remove = async () => {
+    removal.clear();
+    setBusy('delete');
+    try {
+      await apiClient.delete<unknown>(endpoint);
+      setConfirming(false);
+      router.refresh();
+    } catch (err) {
+      // Shown in the dialog, which stays open so it can be read.
+      removal.report(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const reachWord =
+    fact.reach === 'project'
+      ? 'this project'
+      : fact.reach === 'projects'
+        ? 'every project'
+        : 'every review in the workspace';
 
   return (
     <li className="space-y-2 px-3 py-2">
@@ -159,6 +202,19 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
         <div className="min-w-0 flex-1">
           {editing ? (
             <div className="space-y-2">
+              <div className="text-muted-foreground flex items-center gap-1 text-xs font-medium">
+                <span>Edit the fact</span>
+                <FieldHelp title="Editing a fact" ariaLabel="About editing a fact">
+                  <p>
+                    Up to {MAX_FACT_STATEMENT} characters, in your own words. Every review that
+                    reads it from now on is given the new words.
+                  </p>
+                  <p>
+                    Reviews that already read it keep the words they were given. To take a
+                    fact&apos;s words out of those too, delete it.
+                  </p>
+                </FieldHelp>
+              </div>
               <Textarea
                 aria-label="Fact"
                 value={draft}
@@ -234,20 +290,42 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
             <Pencil className="h-4 w-4" />
           </Button>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy !== null}
-          onClick={remove}
-          aria-label={`Delete, for every review that reads it: ${fact.statement}`}
-        >
-          {busy === 'delete' ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Trash2 className="h-4 w-4" />
-          )}
-        </Button>
+        <AlertDialog open={confirming} onOpenChange={removeDialog.onOpenChange}>
+          <AlertDialogTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => setConfirming(true)}
+              aria-label={`Delete, for every review that reads it: ${fact.statement}`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this fact?</AlertDialogTitle>
+              <AlertDialogDescription>
+                &ldquo;{fact.statement}&rdquo; is read by {reachWord}. Deleting it stops every
+                review there being given it, and takes it out of the reviews that already read it.
+                It can&rsquo;t be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <SaveError failure={removal.failure} />
+            <AlertDialogFooter>
+              <AlertDialogCancel {...removeDialog.cancelProps}>Cancel</AlertDialogCancel>
+              {/* Closes only on success, so a failure stays readable here. */}
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                {...removeDialog.actionProps()}
+                onClick={(e) => removeDialog.confirm(e, remove)}
+              >
+                {busy === 'delete' ? 'Deleting…' : 'Delete'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
       <SaveError failure={failure.failure} />
     </li>

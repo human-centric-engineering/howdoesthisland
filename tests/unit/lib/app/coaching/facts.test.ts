@@ -206,6 +206,47 @@ describe('updateFact', () => {
 });
 
 describe('deleteFact', () => {
+  it('takes a deleted fact’s words out of every review that read it, in this workspace only', async () => {
+    const read = (ids: string[]) => ({
+      brief: null,
+      facts: ids.map((id) => ({ id, statement: `Statement ${id}.` })),
+      documents: [],
+      passages: [],
+    });
+    state.current.assessments.push(
+      { id: 'a-read', orgId: ORG, projectContext: read(['workspace', 'projects']) },
+      { id: 'a-other', orgId: ORG, projectContext: read(['projects']) },
+      { id: 'a-none', orgId: ORG, projectContext: null },
+      // The same id in another workspace's record is not this workspace's to change.
+      { id: 'a-theirs', orgId: OTHER, projectContext: read(['workspace']) }
+    );
+
+    await inOrg(() => deleteFact('p-1', 'workspace'));
+
+    const context = (id: string) =>
+      state.current.assessments.find((a) => a.id === id)?.projectContext;
+    expect(context('a-read')).toEqual(read(['projects']));
+    expect(context('a-other')).toEqual(read(['projects']));
+    expect(context('a-none')).toBeNull();
+    expect(context('a-theirs')).toEqual(read(['workspace']));
+  });
+
+  it('changes no review’s record when the fact is out of reach', async () => {
+    const record = {
+      brief: null,
+      facts: [{ id: 'own-1', statement: 'Statement own-1.' }],
+      documents: [],
+      passages: [],
+    };
+    state.current.assessments.push({ id: 'a-read', orgId: ORG, projectContext: record });
+
+    await expect(inOrg(() => deleteFact('p-2', 'own-1'))).rejects.toBeInstanceOf(NotFoundError);
+
+    expect(state.current.assessments.find((a) => a.id === 'a-read')?.projectContext).toEqual(
+      record
+    );
+  });
+
   it('deletes a fact in reach', async () => {
     expect(await inOrg(() => deleteFact('p-2', 'workspace'))).toEqual({ id: 'workspace' });
     expect(ids(state.current.facts)).not.toContain('workspace');

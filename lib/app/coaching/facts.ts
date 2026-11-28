@@ -30,6 +30,7 @@ import { requireOrgId } from '@/lib/tenancy/context';
 import {
   factReachSchema,
   factStatementSchema,
+  MAX_FACT_STATEMENT,
   type FactReachWire,
   type UpdateFactBody,
 } from '@/lib/app/coaching/wire';
@@ -196,14 +197,44 @@ export async function updateFact(
   return toView(row);
 }
 
-/** Delete a fact in reach of the project. 404 as {@link updateFact}. */
+/**
+ * Delete a fact in reach of the project, and its words from every review
+ * that read it. 404 as {@link updateFact}.
+ *
+ * A review records the facts it read, words and all (`contextUsed.facts`),
+ * and a fact may be about someone outside the workspace, so deleting one
+ * takes it out of those records too, in the same transaction: the API, the
+ * org export and a re-driven run then read it nowhere. An edit does not:
+ * older reviews keep the words they read, which is what they were given.
+ * A review gathering its context in the same moment may still store the
+ * fact it read just before the delete; that is the one gap.
+ */
 export async function deleteFact(projectId: string, factId: string): Promise<{ id: string }> {
   const orgId = requireOrgId();
   await requireProject(projectId, orgId);
-  const { count } = await prisma.coachingFact.deleteMany({
-    where: { id: factId, ...reachWhere(orgId, projectId) },
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.coachingFact.deleteMany({
+      where: { id: factId, ...reachWhere(orgId, projectId) },
+    });
+    if (count === 0) throw new NotFoundError('Fact not found');
+    // Only this workspace's reviews whose record names the fact.
+    await tx.$executeRaw`
+      UPDATE "app_assessment"
+      SET "projectContext" = jsonb_set(
+        "projectContext",
+        '{facts}',
+        COALESCE(
+          (
+            SELECT jsonb_agg(f)
+            FROM jsonb_array_elements("projectContext"->'facts') AS f
+            WHERE f->>'id' <> ${factId}
+          ),
+          '[]'::jsonb
+        )
+      )
+      WHERE "orgId" = ${orgId}
+        AND "projectContext"->'facts' @> jsonb_build_array(jsonb_build_object('id', ${factId}::text))`;
   });
-  if (count === 0) throw new NotFoundError('Fact not found');
   return { id: factId };
 }
 
@@ -237,9 +268,12 @@ export async function saveFact(
   const orgId = requireOrgId();
   const statement = factStatementSchema.safeParse(input.statement);
   if (!statement.success) {
-    throw new ValidationError('A fact needs a statement of 1 to 500 characters.', {
-      statement: statement.error.issues.map((i) => i.message),
-    });
+    throw new ValidationError(
+      `A fact needs a statement of 1 to ${MAX_FACT_STATEMENT} characters.`,
+      {
+        statement: statement.error.issues.map((i) => i.message),
+      }
+    );
   }
   const reach = factReachSchema.parse(
     input.reach ?? (input.projectId === null ? 'workspace' : 'project')

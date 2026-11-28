@@ -73,6 +73,22 @@ function checkReach(row: Row): void {
 
 export function factTables(state: FactsState) {
   let seq = 0;
+  /**
+   * `deleteFact`'s scrub, as its SQL does: in `orgId`'s reviews whose stored
+   * record names the fact, the fact is taken out of `projectContext.facts`.
+   * Its values arrive in the SQL's order: the fact's id, the org's, the fact's.
+   */
+  const executeRaw = vi.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+    const [factId, orgId] = values;
+    let count = 0;
+    for (const review of state.assessments) {
+      const context = review.projectContext as { facts?: Array<{ id: string }> } | undefined;
+      if (review.orgId !== orgId || !context?.facts?.some((f) => f.id === factId)) continue;
+      review.projectContext = { ...context, facts: context.facts.filter((f) => f.id !== factId) };
+      count += 1;
+    }
+    return count;
+  });
   const view = (row: Row): Row => {
     const origin = state.projects.find((p) => p.id === row.originProjectId);
     return {
@@ -80,7 +96,8 @@ export function factTables(state: FactsState) {
       originProject: origin ? { id: origin.id, name: origin.name } : null,
     };
   };
-  return {
+  const client = {
+    $executeRaw: executeRaw,
     project: {
       findFirst: vi.fn(
         async ({ where }: { where: Row }) => state.projects.find((r) => matches(r, where)) ?? null
@@ -140,5 +157,11 @@ export function factTables(state: FactsState) {
         return { count: before - state.facts.length };
       }),
     },
+  };
+  return {
+    ...client,
+    // One transaction at a time, on the same store: a throw inside it
+    // stops before the writes that follow, as a rollback would leave them.
+    $transaction: vi.fn(async (fn: (tx: typeof client) => Promise<unknown>) => fn(client)),
   };
 }
