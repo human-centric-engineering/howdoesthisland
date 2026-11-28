@@ -2,7 +2,8 @@
 
 /**
  * /projects/[id] (t-71) — the project, then at once its framework's latest
- * version, its background documents (t-74) and its reviews (t-79), then the
+ * version, its background documents (t-74), its saved facts (t-109) and its
+ * reviews (t-79), then the
  * version's catalogue, which fills the default pickers.
  *
  * @see app/(protected)/projects/[id]/page.tsx
@@ -43,6 +44,22 @@ function answer({
     if (path === '/api/v1/projects/proj-1') return { data: aProject({ archived }), meta: null };
     if (path === '/api/v1/frameworks/howdoesthisland')
       return { data: { name: 'HowDoesThisLand', latestVersion }, meta: null };
+    if (path === '/api/v1/projects/proj-1/facts')
+      return {
+        data: [
+          {
+            id: 'fact-1',
+            statement: 'Harlow & Finch cut picking errors by 40%.',
+            reach: 'project',
+            fromProject: { id: 'proj-1', name: 'Spring launch' },
+            source: 'coaching',
+            sourceAssessmentId: null,
+            savedAt: '2026-11-28T10:00:00.000Z',
+            updatedAt: '2026-11-28T10:00:00.000Z',
+          },
+        ],
+        meta: null,
+      };
     if (path === '/api/v1/projects/proj-1/documents')
       return {
         data: [
@@ -117,28 +134,32 @@ describe('/projects/[id]', () => {
     );
   });
 
-  it('reads the project as a 404-able page, then its documents, reviews and framework at once, then the catalogue', async () => {
+  it('reads the project as a 404-able page, then its documents, facts, reviews and framework at once, then the catalogue', async () => {
     render(await page());
 
     const paths = requireServerData.mock.calls.map(([path]) => path);
     expect(requireServerData).toHaveBeenNthCalledWith(1, '/api/v1/projects/proj-1', {
       notFound: true,
     });
-    // None of these waits on another: all three start before the catalogue,
+    // None of these waits on another: all four start before the catalogue,
     // the one load that needs the framework's answer.
-    expect(paths.slice(1, 4).sort()).toEqual([
+    expect(paths.slice(1, 5).sort()).toEqual([
       '/api/v1/assessments?limit=20&projectId=proj-1',
       '/api/v1/frameworks/howdoesthisland',
       '/api/v1/projects/proj-1/documents',
+      '/api/v1/projects/proj-1/facts',
     ]);
-    expect(paths[4]).toBe('/api/v1/frameworks/howdoesthisland/versions/0.5.1/catalogue');
-    expect(paths).toHaveLength(5);
+    expect(paths[5]).toBe('/api/v1/frameworks/howdoesthisland/versions/0.5.1/catalogue');
+    expect(paths).toHaveLength(6);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Spring launch');
     expect(screen.getByText(/3 reviews · scored with HowDoesThisLand 0\.5\.1/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save project' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archive project' })).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Background documents' })).toHaveTextContent(
       'Brand guide'
+    );
+    expect(screen.getByRole('list', { name: 'Saved facts' })).toHaveTextContent(
+      'Harlow & Finch cut picking errors by 40%.'
     );
   });
 

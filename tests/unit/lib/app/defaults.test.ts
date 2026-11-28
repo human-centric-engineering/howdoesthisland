@@ -460,6 +460,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         vi.spyOn(prisma.rewrite, 'findMany').mockResolvedValue([] as never),
         // FORK (HowDoesThisLand): comparisons (t-87).
         vi.spyOn(prisma.assessmentSet, 'findMany').mockResolvedValue([] as never),
+        // FORK (HowDoesThisLand): saved facts (t-109).
+        vi.spyOn(prisma.coachingFact, 'findMany').mockResolvedValue([] as never),
       ];
       expect(await collectAppSubjectData({ userId: 'user-1', email: 'user@example.com' })).toEqual({
         workspaceInvitations: [],
@@ -474,6 +476,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         codeRedemptions: [],
         rewrites: [],
         comparisons: [],
+        facts: [],
       });
       for (const read of reads) read.mockRestore();
       // The declaration half (#533). The reads trigger the lazy init, so this
@@ -493,6 +496,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['ReviewCode', 'reviewCodes'],
         ['ReviewCodeRedemption', 'codeRedemptions'],
         ['Rewrite', 'rewrites'],
+        // FORK (HowDoesThisLand): facts saved while being coached (t-109).
+        ['CoachingFact', 'facts'],
         // FORK (HowDoesThisLand): comparisons of drafts (t-87).
         ['AssessmentSet', 'comparisons'],
       ]);
@@ -539,6 +544,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['CreditEntry', 'creditEntries'],
         ['ReviewCodeRedemption', 'codeRedemptions'],
         ['Rewrite', 'rewrites'],
+        // FORK (HowDoesThisLand): facts saved while being coached (t-109).
+        ['CoachingFact', 'facts'],
         // FORK (HowDoesThisLand): comparisons and their drafts (t-87).
         ['AssessmentSet', 'comparisons'],
         ['AssessmentSetMember', 'comparisonDrafts'],
@@ -578,6 +585,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['ReviewCode', 'not-personal'],
         ['ReviewCodeRedemption', 'not-personal'],
         ['Rewrite', 'not-personal'],
+        // FORK (HowDoesThisLand): a fact saved while being coached (t-109).
+        ['CoachingFact', 'not-personal'],
         // FORK (HowDoesThisLand): a comparison of drafts (t-87).
         ['AssessmentSet', 'not-personal'],
       ]);

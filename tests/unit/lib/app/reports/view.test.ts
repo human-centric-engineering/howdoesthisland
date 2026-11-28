@@ -515,6 +515,7 @@ describe('buildReportView — round 3 review', () => {
 describe('buildReportView — the context used (t-75)', () => {
   const used = {
     brief: { offer: 'Bicycles' },
+    facts: [{ id: 'fact-1', statement: 'Sarah Lee runs ops at Harlow & Finch.' }],
     documents: [
       { id: 'doc-1', title: 'Brand guide' },
       { id: 'doc-2', title: 'Positioning paper' },
@@ -522,9 +523,10 @@ describe('buildReportView — the context used (t-75)', () => {
     passages: [{ documentId: 'doc-1', chunkId: 'c-1', text: 'Our voice is plain.' }],
   };
 
-  it('lists the brief and the documents the reviewers read, by title', () => {
+  it('lists the brief, how many facts and the documents the reviewers read, by title', () => {
     expect(view(apiAssessment({ contextUsed: used })).contextUsed).toEqual({
       brief: true,
+      facts: 1,
       documents: ['Brand guide', 'Positioning paper'],
     });
   });
@@ -534,7 +536,12 @@ describe('buildReportView — the context used (t-75)', () => {
       ...sharedAssessmentSchema.parse({ ...apiAssessment(), contextUsed: null }),
       contextUsed: { brief: false, documents: [{ title: 'Brand guide' }] },
     });
-    expect(view(shared).contextUsed).toEqual({ brief: false, documents: ['Brand guide'] });
+    // A link served before t-109 says nothing of facts: none.
+    expect(view(shared).contextUsed).toEqual({
+      brief: false,
+      facts: 0,
+      documents: ['Brand guide'],
+    });
   });
 
   it('lists none outside a project, or for an answer from before it was served', () => {
