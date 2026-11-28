@@ -47,12 +47,15 @@ in the components:
   is no culture section. With nothing to score there are no influence
   perspectives, and with no notes there is no marked-up copy.
 - **Context used** (§8.5 item 9, t-75) is a section, just before the method, when the
-  review's project gave the AI reviewers anything (`assessment.contextUsed`): it says
-  whether they read the brief and lists the background documents a passage came from,
-  by their titles at the time. Outside a project, or when the project gave nothing,
-  there is no section. A share link serves whether a brief was read and the titles,
-  never the brief's words, the passages or the ids (`sharedContextUsed`,
-  `lib/app/projects/wire.ts`).
+  review's context gave the AI reviewers anything (`assessment.contextUsed`): it says
+  whether they read the brief, how many [saved facts](./coaching.md#saved-facts) they
+  read (t-109), and lists the background documents a passage came from, by their titles
+  at the time. A review in no project has a section only when it read a fact kept for
+  every review. When nothing was given there is no section. The report counts facts and
+  never quotes them, since a fact may be about someone outside the workspace; the API's
+  `contextUsed.facts` has their words. A share link serves whether a brief was read, the
+  number of facts and the titles, never the brief's or the facts' words, the passages or
+  the ids (`sharedContextUsed`, `lib/app/projects/wire.ts`).
 - The version's **calibration status** (§8.5 item 10) has no data until f-calibration
   ships, so it is not a section yet. There is no stub.
 - **A project's weighting** (t-72) is named on the cover when the review used one

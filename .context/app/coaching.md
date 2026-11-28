@@ -6,10 +6,11 @@ most writers don't know which ones they need until someone asks. Coaching is
 the step between a review and a rewrite that asks them (f-coached-rewrite,
 Path 2 of the rewrite).
 
-This page starts with the first part, **a review's gaps** (t-108): the list of
-missing facts, each with a question for the writer. The conversation that asks
-them (t-110), the facts it keeps (t-109) and the worked example's exchange
-(t-112) add their sections as they land.
+This page covers **a review's gaps** (t-108): the list of missing facts, each
+with a question for the writer; and the **saved facts** (t-109): the answers a
+writer chooses to keep, with the reach they choose. The conversation that asks
+(t-110) and the worked example's exchange (t-112) add their sections as they
+land.
 
 ## A review's gaps
 
@@ -89,7 +90,8 @@ project's brief: a filled field drops its own gap, and the audience drops the
 `reader` topic (who the reader is), whichever source raised it. A field holding
 only spaces counts as empty. A brief that does not parse is read as no project:
 nothing is dropped and no brief field is asked for, and a warning is logged.
-Once facts are saved (t-109), they will drop gaps too.
+A saved fact does not drop a gap here: telling that a free-text fact answers
+a topic would take an AI call. The coach (t-110) is given both and asks once.
 
 ### The model stays private
 
@@ -133,6 +135,88 @@ example's draft they give seven gaps, in order: `reader-moment`,
 adds: the Leeds warehouse, Harlow & Finch and its numbers, connecting rather
 than replacing, the ERP caveat, and the two-page summary.
 
+## Saved facts
+
+Facts that come out of coaching (a customer's result, a reader's objection,
+someone's role) are worth more than one draft. A saved fact is given to every
+later review and rewrite in its **reach**, so they do not ask for it again
+(`lib/app/coaching/facts.ts`, model `CoachingFact`).
+
+### Reach
+
+The writer sets it, and can change it at any time (owner ruling, 2026-11-28):
+
+| Reach       | On the page   | Which reviews read it                                         |
+| ----------- | ------------- | ------------------------------------------------------------- |
+| `project`   | This project  | Reviews in the project it is kept in. The default.            |
+| `projects`  | Every project | A review in any of the workspace's projects, archived or not. |
+| `workspace` | Every review  | Every review in the workspace, in a project or not.           |
+
+A fact saved from a review in no project defaults to `workspace`, so the review
+it came from would read it; `project` reach needs a project. Made a project's
+own from another project's page, a fact becomes that project's.
+
+**Reach is enforced in the query** (`reachWhere`), never by filtering rows
+afterwards: every read, edit and delete names the workspace the guard entered and
+the reach of the project or review asking. A fact out of reach, or another
+workspace's, reads as not found.
+
+**Deleting a project.** `projectId` is set exactly when the reach is `project`
+(the `app_coaching_fact_reach_project` CHECK) and cascades, so the project's
+own facts go with it. Where the fact was saved is a second column,
+`originProjectId`, SET NULL, so a fact with wider reach outlives the project with
+its origin cleared. No trigger is needed. (Projects are archived, not deleted, in
+the app today; this is what an org erasure or a future delete does.)
+
+### Saving
+
+Only through `saveFact`, which the coach calls (t-110) once the writer accepts a
+fact. There is no public route that creates one. It takes the statement (trimmed,
+1 to 500 characters), the project (or none), the reach, and the review whose
+coaching gave it, and records who saved it and when. A workspace keeps at most
+500 (409 `TOO_MANY_FACTS`); the count is read before the write, so it bounds the
+store rather than being exact under a race.
+
+### What reviews do with them
+
+A review's context block carries the facts in reach after the brief and before
+the passages, inside the same token budget, and records them on
+`contextUsed.facts` with their words as they stood
+([projects](./projects.md#context-for-the-ai-reviewers-t-75-d21)). A review in no
+project gets a block only when some fact is kept for every review. A rewrite reads
+them as they are now, as it reads the brief ([rewrites](./rewrites.md)). The report
+counts them and never quotes them ([report](./report.md)).
+
+The comparison verdict (t-88) reads the brief alone, as before; it is not given
+facts.
+
+### The routes
+
+All take a browser session or an API key with the `projects` scope.
+
+| Route                                         | Does                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects/{id}/facts`             | The facts a review in the project reads: its own, every project's, every review's.    |
+| `PATCH /api/v1/projects/{id}/facts/{factId}`  | Change `statement`, `reach`, or both. 400 for neither, an empty one or another reach. |
+| `DELETE /api/v1/projects/{id}/facts/{factId}` | Delete it, for every review that reads it.                                            |
+
+Each fact is `{ id, statement, reach, fromProject: { id, name } | null, source:
+'coaching', sourceAssessmentId, savedAt, updatedAt }`. 404 `NOT_FOUND` for a
+project not in this workspace, or a fact not in its reach. The project page shows
+them in a **Saved facts** card ([projects](./projects.md#the-pages)).
+
+### Privacy
+
+A fact may be about someone outside the workspace. Facts are the workspace's
+(`not-personal` in `owner-classification.ts`): they are in the org export
+(`facts`), and in the subject export of the person who saved them. Org erasure
+deletes them with the org (`orgId` cascades). The saver's FK
+(`createdByUserId` → `user`) is hand-written and SET NULL, with a drift probe, as is
+the reach CHECK. The table is tenant-owned with the `org_isolation` policy. Facts
+reach a model only inside the review's or rewrite's context, so they go through
+the LLM privacy layer with it. `STALE_WRITERS` does not apply: erasure scrubs no
+column of this table in place.
+
 ## Tests
 
 - `tests/unit/lib/app/coaching/gaps.test.ts`: the worked example's gaps and
@@ -144,3 +228,13 @@ than replacing, the ERP caveat, and the two-page summary.
   the rewrite that finished last, and the brief.
 - `tests/unit/app/api/v1/assessments/gaps.test.ts`: the route's guard (session,
   `assess` key, membership) and its refusals.
+- `tests/unit/lib/app/coaching/facts.test.ts`: reach, saving, editing and
+  deleting, against a stateful fake (`fake-facts.ts`) that evaluates the query over
+  facts in two workspaces and every reach, and refuses a row the CHECK would.
+- `tests/unit/app/api/v1/projects/facts-routes.test.ts`: the routes' guard,
+  validation, 404s and registry entries.
+- `tests/unit/lib/app/assessments/run.test.ts` ("saved facts, by their reach"): a
+  stubbed run in each of two projects and in none, as a fact's reach widens.
+- `tests/unit/lib/app/rewrites/service.test.ts`: a rewrite reads a fact edited
+  after its review, and not one deleted.
+- `tests/unit/components/app/projects/project-facts.test.tsx`: the card.

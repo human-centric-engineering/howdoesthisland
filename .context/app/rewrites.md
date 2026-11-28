@@ -96,7 +96,9 @@ id the draft does not have
 (`details.answers.unknown`, with its ids in `details.answers.placeholders`).
 
 **Answers are not saved.** They reach the new draft and nothing else, not
-the project's brief: keeping them for next time is `f-coached-rewrite`.
+the project's brief. A fact the writer chooses to keep is saved through
+coaching instead ([saved facts](./coaching.md#saved-facts), t-109), which
+every later review and rewrite in its reach reads.
 
 **A fact already given is not a gap.** With project context, the prompt
 tells the editor to use a fact it gives rather than leave a placeholder. Not
@@ -122,9 +124,14 @@ Three things differ from the prototype:
 - **The project's context** is given as background to write with, fenced as
   the judges' is (D21). That is the passages the review's AI reviewers read
   (stored on the review) with the project's brief **as it is now**, so a brief
-  written after the review reaches the rewrite. The documents are not searched
+  written after the review reaches the rewrite. The [saved facts](./coaching.md#saved-facts)
+  in reach are read **as they are now** too (t-109), so a fact corrected after the
+  review reaches the rewrite and a deleted one does not. Brief, facts and passages
+  are kept within the review's token budget in that order, so a stored passage that
+  no longer fits beside the facts is passed over. The documents are not searched
   again: that would cost a search per rewrite and could give passages the
-  judges never saw. A review whose project has gone keeps the brief it stored.
+  judges never saw. A review whose project has gone keeps the brief it stored, and
+  reads only the facts kept for every review.
 - **The content and the context are data**, and the prompt says so.
 
 A fact only the writer knows is left as a placeholder, `[ADD: …]` (below).
