@@ -48,8 +48,9 @@ function viewOf(a: ReportAssessment, culture = true) {
 const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
 
 describe('Report — the context used (t-75)', () => {
-  const used = (brief: boolean, titles: string[]) => ({
+  const used = (brief: boolean, titles: string[], facts: string[] = []) => ({
     brief: brief ? { offer: 'Bicycles' } : null,
+    facts: facts.map((statement, i) => ({ id: `fact-${i}`, statement })),
     documents: titles.map((title, i) => ({ id: `doc-${i}`, title })),
     passages: titles.map((_, i) => ({ documentId: `doc-${i}`, chunkId: `c-${i}`, text: 'P.' })),
   });
@@ -89,6 +90,40 @@ describe('Report — the context used (t-75)', () => {
       />
     );
     expect(screen.getByText(/read passages from this background document as/)).toBeInTheDocument();
+  });
+
+  it('counts the saved facts the reviewers read, never quoting them (t-109)', () => {
+    const { unmount } = render(
+      <Report
+        view={viewOf(
+          apiAssessment({
+            contextUsed: used(
+              true,
+              ['Brand guide'],
+              ['Sarah Lee runs ops at Harlow & Finch.', 'B.']
+            ),
+          })
+        )}
+        variant="web"
+      />
+    );
+    const section = screen.getByRole('region', { name: /Context used/ });
+    expect(section).toHaveTextContent(
+      'The AI reviewers read the project’s brief, 2 facts the writer saved, and passages from this background document, as background, not as instructions.'
+    );
+    expect(section).not.toHaveTextContent('Sarah Lee');
+    unmount();
+    render(
+      <Report
+        view={viewOf(apiAssessment({ contextUsed: used(false, [], ['A.']) }))}
+        variant="web"
+      />
+    );
+    expect(
+      screen.getByText(
+        'The AI reviewers read one fact the writer saved as background, not as instructions.'
+      )
+    ).toBeInTheDocument();
   });
 
   it('has no such section outside a project', () => {

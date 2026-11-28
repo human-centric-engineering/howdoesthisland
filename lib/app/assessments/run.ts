@@ -72,8 +72,9 @@
  * run asks before each judge starts, so no further judge is called; the ones
  * in flight finish and are saved, and the assessment is not written again.
  *
- * **A project's context** (t-75, `lib/app/projects/context.ts`). A run in a
- * project, with judges to call, gathers the project's brief and passages from
+ * **A project's context** (t-75, `lib/app/projects/context.ts`). A run with
+ * judges to call gathers the facts the writer saved that are in reach
+ * (t-109), and in a project the project's brief and passages from
  * its background documents before the first judge, stores what it gathered
  * on `projectContext` under the lease, and gives the same block to every
  * judge and the editor. A re-driven run reads it back instead of searching
@@ -625,7 +626,7 @@ async function drive(
 /**
  * The project's context for this run (t-75, `lib/app/projects/context.ts`):
  * the record an earlier run of it stored, or one built now and stored under
- * the lease before any judge reads it. `null` outside a project; `'lost'`
+ * the lease before any judge reads it. `null` for a quick scan; `'lost'`
  * when the store matched nothing (cancelled, or the lease gone). A project
  * that gives the reviewers nothing is stored as an empty record, so a
  * re-drive does not search again and find what the first judges never read.
@@ -646,8 +647,9 @@ async function projectContextFor(
 ): Promise<ProjectContextRecord | null | 'lost' | 'failed'> {
   const stored = parseProjectContext(row.projectContext);
   if (stored) return stored;
-  // The quick scan alone calls no model, so nothing would read it.
-  if (!row.project || row.judges.length === 0) return null;
+  // The quick scan alone calls no model, so nothing would read it. A review
+  // in no project is still given the facts kept for every review (t-109).
+  if (row.judges.length === 0) return null;
   // Judges already ran with none stored (a run begun before the context was
   // gathered): its later judges read what its first ones did, which was nothing.
   if (row.judgeRuns.length > 0) return await storeContext(row.id, token, EMPTY_CONTEXT);
@@ -677,7 +679,7 @@ async function projectContextFor(
 }
 
 /** What a project that gives the reviewers nothing is stored as. */
-const EMPTY_CONTEXT: ProjectContextRecord = { brief: null, documents: [], passages: [] };
+const EMPTY_CONTEXT: ProjectContextRecord = { brief: null, facts: [], documents: [], passages: [] };
 
 /** Store the run's context under its lease: the record, or `'lost'` when the store matched nothing. */
 async function storeContext(

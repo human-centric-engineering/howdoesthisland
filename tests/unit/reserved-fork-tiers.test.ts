@@ -266,6 +266,10 @@ describe('reserved fork tiers', () => {
       'enum AssessmentSetKind {',
       'enum ComparisonVerdictStatus {',
       'model AssessmentSetMember {',
+      // FORK (HowDoesThisLand): facts saved while being coached (t-109).
+      'model CoachingFact {',
+      'enum FactReach {',
+      'enum FactSource {',
     ]);
   });
 

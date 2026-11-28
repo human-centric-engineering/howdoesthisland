@@ -6,7 +6,9 @@
  * project's context as background: the passages the judges read (stored on
  * the review, `projectContext`) with the project's brief as it is now, not as
  * the review stored it, so a brief written after the review reaches the
- * rewrite (planning ruling on f-rewrite, 2026-11-24). The documents are not
+ * rewrite (planning ruling on f-rewrite, 2026-11-24). The facts the writer
+ * has saved are read the same way, as they are now (t-109), so a fact
+ * corrected after the review reaches the rewrite. The documents are not
  * searched again: that would cost a search per rewrite and could give
  * passages the judges never saw.
  *
@@ -64,7 +66,14 @@ import {
   streamCeilingUsd,
   type StreamStart,
 } from '@/lib/app/judges/run-judge';
-import { parseProjectContext, renderProjectContext } from '@/lib/app/projects/context';
+import {
+  contextNow,
+  MAX_CONTEXT_FACTS,
+  parseProjectContext,
+  renderProjectContext,
+} from '@/lib/app/projects/context';
+import { storedBriefSchema } from '@/lib/app/projects/wire';
+import { factsInReach } from '@/lib/app/coaching/facts';
 import { EventChannel } from '@/lib/app/rewrites/channel';
 import { LOST_REWRITE_CODE, settleRewriteCostRows } from '@/lib/app/rewrites/recover';
 import { DRAFT_SAVE_MS, REWRITE_CALL_MS, REWRITE_COST_TAG } from '@/lib/app/rewrites/limits';
@@ -106,30 +115,32 @@ function notRewritable(message: string): APIError {
 }
 
 /**
- * The project's context for a rewrite of `review`: its stored passages and
- * documents, with the project's brief as it is now. A review whose project is
- * gone keeps the brief it stored. `null` when there is nothing to read.
+ * The context for a rewrite of `review`: its stored passages and documents,
+ * with its project's brief and the facts in reach as they are now (t-109),
+ * so a fact edited since the review is read as it stands. A review whose
+ * project is gone keeps the brief it stored, and reads the facts kept for
+ * every review. `null` when there is nothing to read.
  */
-function rewriteContext(review: {
+async function rewriteContext(review: {
   id: string;
+  projectId: string | null;
   projectContext: Prisma.JsonValue;
   project: { brief: Prisma.JsonValue } | null;
-}): string | null {
+}): Promise<string | null> {
   const stored = parseProjectContext(review.projectContext);
-  if (!review.project) return renderProjectContext(stored);
-  const current = parseProjectContext({
-    documents: stored?.documents ?? [],
-    passages: stored?.passages ?? [],
-    brief: review.project.brief,
-  });
-  if (!current) {
-    // A stored brief this schema no longer reads: the passages still count.
-    logger.warn('Project brief unreadable for a rewrite; using what the review stored', {
-      assessmentId: review.id,
-    });
-    return renderProjectContext(stored);
+  const facts = await factsInReach(review.project ? review.projectId : null, MAX_CONTEXT_FACTS);
+  let brief: unknown = stored?.brief ?? null;
+  if (review.project) {
+    if (storedBriefSchema.safeParse(review.project.brief).success) {
+      brief = review.project.brief;
+    } else {
+      // A brief this schema no longer reads: the one the review stored stands.
+      logger.warn('Project brief unreadable for a rewrite; using what the review stored', {
+        assessmentId: review.id,
+      });
+    }
   }
-  return renderProjectContext(current);
+  return renderProjectContext(contextNow(stored, brief, facts));
 }
 
 /**
@@ -155,6 +166,7 @@ export async function startRewrite(
       context: true,
       projectContext: true,
       frameworkVersionId: true,
+      projectId: true,
       content: { select: { text: true } },
       project: { select: { brief: true } },
     },
@@ -192,7 +204,7 @@ export async function startRewrite(
   const text = review.content.text;
   // Only a page a batch has not fetched yet has none, and it has not finished.
   if (text === null) throw notRewritable('This review has no text to rewrite from yet.');
-  const projectContext = rewriteContext(review);
+  const projectContext = await rewriteContext(review);
   // Built now, so a review the engine cannot read is refused before anything
   // is held or written. A published version never changes, so the call
   // builds the same request again.

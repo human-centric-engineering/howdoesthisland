@@ -626,6 +626,7 @@ describe('a project’s context (t-75)', () => {
     });
     expect(a.projectContext).toEqual({
       brief: { offer: 'Bicycles for commuters' },
+      facts: [],
       documents: [{ id: 'link-guide', title: 'Brand guide' }],
       passages: [{ documentId: 'link-guide', chunkId: 'c-guide', text: 'Our voice is plain.' }],
     });
@@ -658,10 +659,10 @@ describe('a project’s context (t-75)', () => {
     expect(await inOrg(() => runAssessment(String(a.id)))).toBe('completed');
 
     expect(contextOf(mocks.runJudge.mock.calls[0])).toBeNull();
-    expect(a.projectContext).toEqual({ brief: null, documents: [], passages: [] });
+    expect(a.projectContext).toEqual({ brief: null, facts: [], documents: [], passages: [] });
   });
 
-  it('sends no block, and records none, for an assessment outside a project', async () => {
+  it('sends no block for an assessment outside a project with no fact for every review, and records an empty one', async () => {
     const a = fake.seed({ judges: ['judge_a', 'judge_b'] });
 
     expect(await inOrg(() => runAssessment(String(a.id)))).toBe('completed');
@@ -671,7 +672,8 @@ describe('a project’s context (t-75)', () => {
     expect(
       (mocks.runEditor.mock.calls[0]?.[0] as { projectContext?: string | null }).projectContext
     ).toBeNull();
-    expect(a.projectContext ?? null).toBeNull();
+    // Stored empty, so a re-drive does not look again and find what its first judges never read.
+    expect(a.projectContext).toEqual({ brief: null, facts: [], documents: [], passages: [] });
   });
 
   it('hands the run back to the queue, calling no judge, when the search fails', async () => {
@@ -701,7 +703,7 @@ describe('a project’s context (t-75)', () => {
 
     expect(mocks.search).not.toHaveBeenCalled();
     expect(mocks.runJudge.mock.calls.map(contextOf)).toEqual([null]);
-    expect(a.projectContext).toEqual({ brief: null, documents: [], passages: [] });
+    expect(a.projectContext).toEqual({ brief: null, facts: [], documents: [], passages: [] });
   });
 
   it('fails the run saying why, calling no judge, when the embedding setup stops the search', async () => {
@@ -2055,5 +2057,101 @@ describe('the recovery job’s charges when a row moved under it (t-58)', () => 
 
     expect(await inOrg(() => recoverAssessments())).toMatchObject({ chargedCancelled: 0 });
     expect(fake.credits.filter((c) => c.kind === 'CHARGE')).toEqual([]);
+  });
+});
+
+describe('saved facts, by their reach (t-109)', () => {
+  const OWN = 'Harlow & Finch cut picking errors by 40% in a quarter.';
+
+  beforeEach(() => {
+    fake.projects.push(
+      { id: 'project-1', orgId: ORG, brief: {} },
+      { id: 'project-2', orgId: ORG, brief: {} }
+    );
+    // A population around the fact under test: the other project's own, and
+    // another workspace's for every review, which no review here may read.
+    fake.facts.push(
+      {
+        id: 'fact-own',
+        orgId: ORG,
+        statement: OWN,
+        reach: 'PROJECT',
+        projectId: 'project-1',
+        updatedAt: new Date(3),
+      },
+      {
+        id: 'fact-two',
+        orgId: ORG,
+        statement: 'Project two sells to schools.',
+        reach: 'PROJECT',
+        projectId: 'project-2',
+        updatedAt: new Date(2),
+      },
+      {
+        id: 'fact-elsewhere',
+        orgId: 'org-other',
+        statement: 'Another workspace’s fact.',
+        reach: 'WORKSPACE',
+        projectId: null,
+        updatedAt: new Date(1),
+      }
+    );
+  });
+
+  /** Run a review in `projectId` (or none): the block its first judge read, and what it recorded. */
+  async function review(projectId: string | null) {
+    mocks.runJudge.mockClear();
+    const a = fake.seed({ judges: ['judge_a'], ...(projectId ? { projectId } : {}) });
+    expect(await inOrg(() => runAssessment(String(a.id)))).toBe('completed');
+    const call = mocks.runJudge.mock.calls[0] as unknown[] | undefined;
+    const block = (call?.[1] as { projectContext?: string | null } | undefined)?.projectContext;
+    const recorded = (a.projectContext as { facts: Array<{ id: string }> }).facts.map((f) => f.id);
+    return { block: block ?? '', recorded };
+  }
+
+  const reachOf = (reach: string) => {
+    const own = fake.facts.find((f) => f.id === 'fact-own');
+    if (!own) throw new Error('fact-own missing');
+    own.reach = reach;
+    own.projectId = reach === 'PROJECT' ? 'project-1' : null;
+  };
+
+  it('gives a project’s own fact to its reviews alone, and records it as used', async () => {
+    const inOne = await review('project-1');
+    expect(inOne.block).toContain(OWN);
+    expect(inOne.recorded).toEqual(['fact-own']);
+
+    const inTwo = await review('project-2');
+    expect(inTwo.block).not.toContain(OWN);
+    expect(inTwo.recorded).toEqual(['fact-two']);
+
+    const inNone = await review(null);
+    expect(inNone.block).toBe('');
+    expect(inNone.recorded).toEqual([]);
+  });
+
+  it('gives a fact kept for every project to a review in another project, but not to one in none', async () => {
+    reachOf('PROJECTS');
+
+    const inTwo = await review('project-2');
+    expect(inTwo.block).toContain(OWN);
+    // The other project's own fact first: the narrower reach.
+    expect(inTwo.recorded).toEqual(['fact-two', 'fact-own']);
+
+    const inNone = await review(null);
+    expect(inNone.block).not.toContain(OWN);
+    expect(inNone.recorded).toEqual([]);
+  });
+
+  it('gives a fact kept for every review to a review in no project too, and never another workspace’s', async () => {
+    reachOf('WORKSPACE');
+
+    const inNone = await review(null);
+    expect(inNone.block).toContain(OWN);
+    expect(inNone.recorded).toEqual(['fact-own']);
+    expect(inNone.block).not.toContain('Another workspace’s fact.');
+
+    const inTwo = await review('project-2');
+    expect(inTwo.recorded).toEqual(['fact-two', 'fact-own']);
   });
 });

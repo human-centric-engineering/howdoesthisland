@@ -61,6 +61,7 @@ describe('buildEditorRequest', () => {
   it('fences a project’s rendered context, passages and all, for the editor and a judge (t-75)', () => {
     const block = renderProjectContext({
       brief: { offer: 'Bicycles' },
+      facts: [],
       documents: [{ id: 'd1', title: 'Brand guide' }],
       passages: [{ documentId: 'd1', chunkId: 'c1', text: 'Our voice is plain.' }],
     });

@@ -222,6 +222,15 @@ export function initAppOrgSources(): void {
           }),
       },
       {
+        model: 'CoachingFact',
+        section: 'facts',
+        disposition: 'export',
+        description:
+          'Facts saved while being coached (t-109): each statement, its reach, the project and review it came from, and who saved it. They may be about people outside the workspace.',
+        fetch: ({ orgId }) =>
+          prisma.coachingFact.findMany({ where: ownedBy(orgId), orderBy: { createdAt: 'asc' } }),
+      },
+      {
         model: 'AssessmentSet',
         section: 'comparisons',
         disposition: 'export',

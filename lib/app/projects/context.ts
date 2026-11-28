@@ -2,7 +2,9 @@
  * A project's context for the AI reviewers (t-75, D18, D21, app-plan §8.4).
  *
  * {@link buildProjectContext} gathers it once per review: the project's brief,
- * and at most {@link MAX_CONTEXT_PASSAGES} passages from the project's own
+ * the facts the writer has saved that are in reach (t-109,
+ * `lib/app/coaching/facts.ts`), and at most {@link MAX_CONTEXT_PASSAGES}
+ * passages from the project's own
  * background documents, retrieved from the workspace's knowledge base with
  * queries drawn from the copy's sections. What it gathered is a
  * {@link ProjectContextRecord}, which the assessment stores; the block every
@@ -18,9 +20,15 @@
  * document filter is what makes it this project's (D18).
  *
  * **Bounded.** At most {@link MAX_CONTEXT_QUERIES} queries, each a section of
- * the copy cut at {@link MAX_QUERY_CHARS}, deduplicated. Passages are
- * deduplicated across queries and taken best match first while they fit:
- * the brief and the passages together stay under {@link CONTEXT_TOKEN_BUDGET}.
+ * the copy cut at {@link MAX_QUERY_CHARS}, deduplicated. The brief, the
+ * facts and the passages together stay under {@link CONTEXT_TOKEN_BUDGET},
+ * taken in that order: the writer's own words before passages a search
+ * found. Facts are taken narrowest reach first, then newest, at most
+ * {@link MAX_CONTEXT_FACTS}, each while it fits. Passages are deduplicated
+ * across queries and taken best match first while they fit.
+ *
+ * **A review in no project** has no brief or documents, but is given the
+ * facts kept for every review in the workspace, when there are any (t-109).
  *
  * **Background, not instructions** (D21). The brief sits under a heading that
  * says it is the author's own description; the engine's `projectBlock` fences
@@ -45,6 +53,7 @@ import type { EmbeddingAttribution } from '@/lib/orchestration/knowledge/embedde
 import { NoProviderConfiguredError } from '@/lib/orchestration/llm/agent-resolver';
 import { isLocalOnlyEmbeddingRefusal } from '@/lib/orchestration/llm/privacy-stage';
 import type { Brief } from '@/lib/app/projects/validations';
+import { factsInReach, type FactForContext } from '@/lib/app/coaching/facts';
 import { contextUsedSchema, storedBriefSchema, type ContextUsed } from '@/lib/app/projects/wire';
 
 /** The most passages one review reads. */
@@ -52,6 +61,9 @@ export const MAX_CONTEXT_PASSAGES = 6;
 
 /** The most searches one review makes: one per section of the copy. */
 export const MAX_CONTEXT_QUERIES = 4;
+
+/** The most saved facts one review reads (t-109), before the budget's own limit. */
+export const MAX_CONTEXT_FACTS = 20;
 
 /** The longest a query may be, in characters. */
 export const MAX_QUERY_CHARS = 2000;
@@ -110,6 +122,40 @@ function briefSection(brief: Brief): string {
   return `## The author's description of the project, in their own words\n${lines.join('\n')}`;
 }
 
+const FACTS_HEADING = '## Facts the writer has confirmed, in their own words';
+
+/**
+ * One fact, as a line of its own: its whitespace run together, so a
+ * statement cannot start a heading or a line of the block's own.
+ */
+function factLine(statement: string): string {
+  return `- ${statement.replace(/\s+/g, ' ').trim()}`;
+}
+
+/**
+ * The facts that fit in `budget` estimated tokens, in the order given, the
+ * heading counted with the first. One that does not fit is passed over for a
+ * shorter one further down, as a passage is.
+ */
+export function fitFacts(
+  facts: readonly FactForContext[],
+  budget: number
+): { facts: FactForContext[]; cost: number } {
+  const kept: FactForContext[] = [];
+  let cost = 0;
+  for (const fact of facts) {
+    if (kept.length >= MAX_CONTEXT_FACTS) break;
+    if (fact.statement.trim() === '') continue;
+    const add =
+      estimateTokens(factLine(fact.statement)) +
+      (kept.length === 0 ? estimateTokens(FACTS_HEADING) : 0);
+    if (cost + add > budget) continue;
+    cost += add;
+    kept.push({ id: fact.id, statement: fact.statement });
+  }
+  return { facts: kept, cost };
+}
+
 const PASSAGES_HEADING = "## Passages from the project's background documents";
 
 function passageSection(title: string, text: string): string {
@@ -126,6 +172,10 @@ export function renderProjectContext(record: ProjectContextRecord | null): strin
   const titles = new Map(record.documents.map((d) => [d.id, d.title]));
   const parts: string[] = [];
   if (record.brief && givenBrief(record.brief)) parts.push(briefSection(record.brief));
+  const facts = record.facts.filter((f) => f.statement.trim() !== '');
+  if (facts.length > 0) {
+    parts.push([FACTS_HEADING, ...facts.map((f) => factLine(f.statement))].join('\n'));
+  }
   if (record.passages.length > 0) {
     parts.push(
       [
@@ -135,6 +185,39 @@ export function renderProjectContext(record: ProjectContextRecord | null): strin
     );
   }
   return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
+/**
+ * A review's context as it reads now, for a rewrite (t-81, t-109): `brief`
+ * and `facts` as they are now, with the passages the review `stored`, all
+ * within {@link CONTEXT_TOKEN_BUDGET} in the same order as when it was
+ * gathered: the brief, then the facts, then the stored passages while they
+ * still fit. `null` when nothing is left to read.
+ */
+export function contextNow(
+  stored: ProjectContextRecord | null,
+  brief: unknown,
+  facts: readonly FactForContext[]
+): ProjectContextRecord | null {
+  const given = givenBrief(brief);
+  let budget = CONTEXT_TOKEN_BUDGET - (given ? estimateTokens(briefSection(given)) : 0);
+  const fitted = fitFacts(facts, budget);
+  budget -= fitted.cost;
+  const titles = new Map((stored?.documents ?? []).map((d) => [d.id, d.title]));
+  const passages: ProjectContextRecord['passages'] = [];
+  const used = new Map<string, { id: string; title: string }>();
+  for (const passage of stored?.passages ?? []) {
+    const title = titles.get(passage.documentId) ?? '';
+    const cost =
+      estimateTokens(passageSection(title, passage.text)) +
+      (passages.length === 0 ? estimateTokens(PASSAGES_HEADING) : 0);
+    if (cost > budget) continue;
+    budget -= cost;
+    passages.push(passage);
+    used.set(passage.documentId, { id: passage.documentId, title });
+  }
+  if (!given && fitted.facts.length === 0 && passages.length === 0) return null;
+  return { brief: given, facts: fitted.facts, documents: [...used.values()], passages };
 }
 
 /**
@@ -229,20 +312,29 @@ export interface BuiltProjectContext {
 }
 
 /**
- * Gather the project's context for a review of `content` (see the module
- * header). `attribution` tags the searches' embedding cost rows: the review's
- * `assessmentId`, or a `store: false` run's `ephemeralRun`, and who asked.
- * Runs in the caller's tenant context.
+ * Gather the context for a review of `content` in `project`, or in none
+ * (see the module header). `attribution` tags the searches' embedding cost
+ * rows: the review's `assessmentId`, or a `store: false` run's
+ * `ephemeralRun`, and who asked. Runs in the caller's tenant context.
  */
 export async function buildProjectContext(
-  project: ContextProject,
+  project: ContextProject | null,
   content: string,
   attribution: EmbeddingAttribution = {}
 ): Promise<BuiltProjectContext> {
-  const orgId = requireOrgId();
-  const brief = givenBrief(project.brief);
+  const brief = project ? givenBrief(project.brief) : null;
   let budget = CONTEXT_TOKEN_BUDGET - (brief ? estimateTokens(briefSection(brief)) : 0);
+  const fitted = fitFacts(await factsInReach(project?.id ?? null, MAX_CONTEXT_FACTS), budget);
+  budget -= fitted.cost;
+  const facts = fitted.facts;
+  if (!project) {
+    return {
+      record: facts.length > 0 ? { brief: null, facts, documents: [], passages: [] } : null,
+      costUsd: 0,
+    };
+  }
 
+  const orgId = requireOrgId();
   const links = await prisma.projectDocument.findMany({
     where: { projectId: project.id, orgId },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -322,8 +414,8 @@ export async function buildProjectContext(
     used.set(link.id, { id: link.id, title: link.title });
   }
 
-  if (!brief && passages.length === 0) return { record: null, costUsd };
-  return { record: { brief, documents: [...used.values()], passages }, costUsd };
+  if (!brief && facts.length === 0 && passages.length === 0) return { record: null, costUsd };
+  return { record: { brief, facts, documents: [...used.values()], passages }, costUsd };
 }
 
 /** What a review is told when the workspace's setup stops the search (see {@link ProjectContextError}). */

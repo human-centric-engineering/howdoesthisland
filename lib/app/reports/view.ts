@@ -184,7 +184,7 @@ export interface ReportView {
    * its brief was, and the titles of the background documents a passage came
    * from. `null` outside a project, or when it gave them nothing.
    */
-  contextUsed: { brief: boolean; documents: string[] } | null;
+  contextUsed: { brief: boolean; facts: number; documents: string[] } | null;
   method: {
     reviewers: ReviewerView[];
     fellBack: string[];
@@ -274,7 +274,9 @@ function signedPoints(share: number): string {
 /** The context used as the report lists it: the same from the whole record or a share link's. */
 function contextUsedOf(used: ReportAssessment['contextUsed']): ReportView['contextUsed'] {
   const shown = sharedContextUsed(used);
-  return shown ? { brief: shown.brief, documents: shown.documents.map((d) => d.title) } : null;
+  return shown
+    ? { brief: shown.brief, facts: shown.facts, documents: shown.documents.map((d) => d.title) }
+    : null;
 }
 
 /**
