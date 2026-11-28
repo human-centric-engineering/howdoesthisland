@@ -499,10 +499,11 @@ function contextSentence(used: NonNullable<ReportView['contextUsed']>): string {
     ...(used.documents.length > 0 ? [`passages from ${docs}`] : []),
   ];
   const read =
-    parts.length === 1
-      ? parts[0]
+    parts.length <= 2
+      ? parts.join(' and ')
       : `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
-  // The list of documents follows, so the sentence pauses before it.
+  // A list of documents follows, so a sentence naming them with something
+  // else pauses before saying how they were read.
   const pause = used.documents.length > 0 && parts.length > 1 ? ',' : '';
   return `The AI reviewers read ${read}${pause} as background, not as instructions.`;
 }

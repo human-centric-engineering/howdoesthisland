@@ -64,18 +64,21 @@ beforeEach(() => {
     { id: 'p-2', orgId: ORG, name: 'Help centre' },
     { id: 'p-x', orgId: OTHER, name: 'Theirs' }
   );
-  s.assessments.push({ id: 'a-1', orgId: ORG }, { id: 'a-x', orgId: OTHER });
+  s.assessments.push(
+    { id: 'a-1', orgId: ORG, projectId: 'p-1' },
+    { id: 'a-x', orgId: OTHER, projectId: 'p-x' }
+  );
   // Every reach, in two projects and two workspaces.
   s.facts = [
-    fact('own-1', { updatedAt: at(5) }),
-    fact('own-1-older', { updatedAt: at(2) }),
-    fact('own-2', { projectId: 'p-2', originProjectId: 'p-2', updatedAt: at(6) }),
-    fact('projects', { reach: 'PROJECTS', projectId: null, updatedAt: at(7) }),
+    fact('own-1', { createdAt: at(5) }),
+    fact('own-1-older', { createdAt: at(2) }),
+    fact('own-2', { projectId: 'p-2', originProjectId: 'p-2', createdAt: at(6) }),
+    fact('projects', { reach: 'PROJECTS', projectId: null, createdAt: at(7) }),
     fact('workspace', {
       reach: 'WORKSPACE',
       projectId: null,
       originProjectId: null,
-      updatedAt: at(8),
+      createdAt: at(8),
     }),
     fact('theirs-own', { orgId: OTHER, projectId: 'p-x', originProjectId: 'p-x' }),
     fact('theirs-all', {
@@ -119,6 +122,12 @@ describe('factsInReach', () => {
     expect(ids(seen)).not.toContain('theirs-all');
   });
 
+  it('keeps a fact’s place when it is edited: newest saved first, not newest changed', async () => {
+    await inOrg(() => updateFact('p-1', 'own-1-older', { statement: 'Corrected.' }));
+
+    expect(ids(await inOrg(() => factsInReach('p-1', 2)))).toEqual(['own-1', 'own-1-older']);
+  });
+
   it('keeps to `take`', async () => {
     expect(ids(await inOrg(() => factsInReach('p-1', 2)))).toEqual(['own-1', 'own-1-older']);
   });
@@ -136,8 +145,8 @@ describe('listProjectFacts', () => {
       fromProject: { id: 'p-2', name: 'Help centre' },
       source: 'coaching',
       sourceAssessmentId: null,
-      savedAt: at(1),
-      updatedAt: at(6),
+      savedAt: at(6),
+      updatedAt: at(1),
     });
     expect(listed[1]).toMatchObject({
       reach: 'projects',
@@ -324,6 +333,28 @@ describe('saveFact', () => {
     await expect(
       inOrg(() =>
         saveFact({ statement: 'A fact.', projectId: null, reach: 'project' }, { userId: null })
+      )
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(state.current.facts).toHaveLength(7);
+  });
+
+  it('refuses a project that is not the source review’s, and saves nothing', async () => {
+    state.current.assessments.push({ id: 'a-p2', orgId: ORG, projectId: 'p-2' });
+
+    await expect(
+      inOrg(() =>
+        saveFact(
+          { statement: 'A fact.', projectId: 'p-1', sourceAssessmentId: 'a-p2' },
+          { userId: null }
+        )
+      )
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      inOrg(() =>
+        saveFact(
+          { statement: 'A fact.', projectId: null, sourceAssessmentId: 'a-p2' },
+          { userId: null }
+        )
       )
     ).rejects.toBeInstanceOf(ValidationError);
     expect(state.current.facts).toHaveLength(7);

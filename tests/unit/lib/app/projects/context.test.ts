@@ -35,6 +35,7 @@ import {
   MAX_CONTEXT_PASSAGES,
   MAX_CONTEXT_QUERIES,
   MAX_QUERY_CHARS,
+  FACTS_CONSIDERED,
   MAX_CONTEXT_FACTS,
   PROJECT_CONTEXT_NOT_SET_UP,
   ProjectContextError,
@@ -423,8 +424,8 @@ describe('saved facts in the context (t-109)', () => {
           { reach: { in: ['PROJECTS', 'WORKSPACE'] } },
         ],
       },
-      orderBy: [{ reach: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }],
-      take: MAX_CONTEXT_FACTS,
+      orderBy: [{ reach: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      take: FACTS_CONSIDERED,
       select: { id: true, statement: true },
     });
   });
@@ -498,6 +499,20 @@ describe('saved facts in the context (t-109)', () => {
     expect(built.record?.facts.map((f) => f.id)).toEqual(['f1', 'f3']);
     expect(built.record?.passages).toEqual([]);
     expect(estimateTokens(block)).toBeLessThanOrEqual(CONTEXT_TOKEN_BUDGET);
+  });
+
+  it('passes over a fact too long for the budget for a shorter one past the first MAX_CONTEXT_FACTS', async () => {
+    const long = 'f'.repeat(CONTEXT_TOKEN_BUDGET * 4);
+    mocks.facts.mockResolvedValue([
+      fact('too-long', long),
+      ...Array.from({ length: MAX_CONTEXT_FACTS }, (_, i) => fact(`f${i}`, `Fact ${i}.`)),
+    ]);
+
+    const built = await inOrg(() => buildProjectContext(project, 'One.'));
+
+    expect(built.record?.facts).toHaveLength(MAX_CONTEXT_FACTS);
+    expect(built.record?.facts.map((f) => f.id)).not.toContain('too-long');
+    expect(built.record?.facts.at(-1)?.id).toBe(`f${MAX_CONTEXT_FACTS - 1}`);
   });
 
   it('reads at most MAX_CONTEXT_FACTS facts', async () => {

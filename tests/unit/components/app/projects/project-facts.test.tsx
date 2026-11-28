@@ -156,7 +156,10 @@ describe('ProjectFacts', () => {
 
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('read by every review in the workspace');
-    expect(dialog).toHaveTextContent('takes it out of the reviews that already read it');
+    expect(dialog).toHaveTextContent('takes it out of the record of what earlier reviews read');
+    expect(dialog).toHaveTextContent(
+      'Anything a reviewer or the editor wrote that quotes it stays'
+    );
     expect(apiClient.delete).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));

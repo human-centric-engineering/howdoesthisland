@@ -2077,7 +2077,7 @@ describe('saved facts, by their reach (t-109)', () => {
         statement: OWN,
         reach: 'PROJECT',
         projectId: 'project-1',
-        updatedAt: new Date(3),
+        createdAt: new Date(3),
       },
       {
         id: 'fact-two',
@@ -2085,7 +2085,7 @@ describe('saved facts, by their reach (t-109)', () => {
         statement: 'Project two sells to schools.',
         reach: 'PROJECT',
         projectId: 'project-2',
-        updatedAt: new Date(2),
+        createdAt: new Date(2),
       },
       {
         id: 'fact-elsewhere',
@@ -2093,7 +2093,7 @@ describe('saved facts, by their reach (t-109)', () => {
         statement: 'Another workspace’s fact.',
         reach: 'WORKSPACE',
         projectId: null,
-        updatedAt: new Date(1),
+        createdAt: new Date(1),
       }
     );
   });

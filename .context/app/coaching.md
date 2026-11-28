@@ -217,14 +217,21 @@ reach a model only inside the review's or rewrite's context, so they go through
 the LLM privacy layer with it. `STALE_WRITERS` does not apply: erasure scrubs no
 column of this table in place.
 
-**Deleting a fact takes its words out of the reviews that read it.** Each
+**Deleting a fact takes it out of the record of what reviews read.** Each
 review records the facts it was given, words and all (`contextUsed.facts`), so
 `deleteFact` also removes the fact from those records, in the same
-transaction: the API, the org export and a re-driven run then read it nowhere.
+transaction: the API's `contextUsed`, the org export and a re-driven run then
+read it nowhere. What a reviewer or the editor wrote (a note, a
+recommendation, a rewritten draft) may quote it in its own words, and that
+text is not changed.
 An **edit** does not: older reviews keep the words they were given, which is
 what they read. To take a fact's words out of older reviews, delete it. The
 one gap: a review gathering its context at the moment of the delete may still
 store it.
+
+**Where a fact came from is one place.** `saveFact` given a source review
+refuses (400) a project that is not that review's: a fact from a review in no
+project is saved in none.
 
 **Facts are outside the retention window on purpose.** They are a store the
 workspace keeps for its later reviews, as its projects are, not content that

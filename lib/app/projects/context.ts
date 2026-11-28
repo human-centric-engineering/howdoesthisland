@@ -65,6 +65,13 @@ export const MAX_CONTEXT_QUERIES = 4;
 /** The most saved facts one review reads (t-109), before the budget's own limit. */
 export const MAX_CONTEXT_FACTS = 20;
 
+/**
+ * How many facts in reach are read to choose from: more than
+ * {@link MAX_CONTEXT_FACTS}, so a long one passed over for the budget leaves
+ * room for a shorter one further down.
+ */
+export const FACTS_CONSIDERED = 100;
+
 /** The longest a query may be, in characters. */
 export const MAX_QUERY_CHARS = 2000;
 
@@ -324,7 +331,7 @@ export async function buildProjectContext(
 ): Promise<BuiltProjectContext> {
   const brief = project ? givenBrief(project.brief) : null;
   let budget = CONTEXT_TOKEN_BUDGET - (brief ? estimateTokens(briefSection(brief)) : 0);
-  const fitted = fitFacts(await factsInReach(project?.id ?? null, MAX_CONTEXT_FACTS), budget);
+  const fitted = fitFacts(await factsInReach(project?.id ?? null, FACTS_CONSIDERED), budget);
   budget -= fitted.cost;
   const facts = fitted.facts;
   if (!project) {

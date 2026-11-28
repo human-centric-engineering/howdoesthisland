@@ -68,7 +68,7 @@ import {
 } from '@/lib/app/judges/run-judge';
 import {
   contextNow,
-  MAX_CONTEXT_FACTS,
+  FACTS_CONSIDERED,
   parseProjectContext,
   renderProjectContext,
 } from '@/lib/app/projects/context';
@@ -128,7 +128,7 @@ async function rewriteContext(review: {
   project: { brief: Prisma.JsonValue } | null;
 }): Promise<string | null> {
   const stored = parseProjectContext(review.projectContext);
-  const facts = await factsInReach(review.project ? review.projectId : null, MAX_CONTEXT_FACTS);
+  const facts = await factsInReach(review.project ? review.projectId : null, FACTS_CONSIDERED);
   let brief: unknown = stored?.brief ?? null;
   if (review.project) {
     if (storedBriefSchema.safeParse(review.project.brief).success) {

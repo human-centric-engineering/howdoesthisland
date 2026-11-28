@@ -67,12 +67,13 @@ export function reachWhere(orgId: string, projectId: string | null): Prisma.Coac
 
 /**
  * Narrowest reach first (the enum's own order: a project's own facts, then
- * every project's, then every review's), then the most recently changed.
+ * every project's, then every review's), then the most recently saved: an
+ * edit does not move a fact up.
  * The order the reviewers read them in, and the order a budget keeps them by.
  */
 const READ_ORDER: Prisma.CoachingFactOrderByWithRelationInput[] = [
   { reach: 'asc' },
-  { updatedAt: 'desc' },
+  { createdAt: 'desc' },
   { id: 'asc' },
 ];
 
@@ -198,8 +199,8 @@ export async function updateFact(
 }
 
 /**
- * Delete a fact in reach of the project, and its words from every review
- * that read it. 404 as {@link updateFact}.
+ * Delete a fact in reach of the project, and take it out of the record of
+ * what each review read. 404 as {@link updateFact}.
  *
  * A review records the facts it read, words and all (`contextUsed.facts`),
  * and a fact may be about someone outside the workspace, so deleting one
@@ -207,7 +208,9 @@ export async function updateFact(
  * org export and a re-driven run then read it nowhere. An edit does not:
  * older reviews keep the words they read, which is what they were given.
  * A review gathering its context in the same moment may still store the
- * fact it read just before the delete; that is the one gap.
+ * fact it read just before the delete. And what a reviewer or the editor
+ * wrote (a note, a recommendation, a rewritten draft) may quote the fact in
+ * its own words: that text is theirs, and is not changed.
  */
 export async function deleteFact(projectId: string, factId: string): Promise<{ id: string }> {
   const orgId = requireOrgId();
@@ -255,8 +258,8 @@ export interface SaveFactInput {
 
 /**
  * Save a fact the writer has accepted (the coach, t-110). Not behind a route.
- * Throws 400 for a statement that does not fit or `project` reach with no
- * project, 404 for a project or review not in this workspace, and 409
+ * Throws 400 for a statement that does not fit, `project` reach with no
+ * project, or a project that is not the source review's, 404 for a project or review not in this workspace, and 409
  * `TOO_MANY_FACTS` once the workspace keeps {@link MAX_WORKSPACE_FACTS}.
  * The cap is read before the write, so two saves racing at the cap may both
  * land: it bounds a workspace's store, it is not an exact count.
@@ -288,9 +291,15 @@ export async function saveFact(
   if (sourceAssessmentId !== null) {
     const review = await prisma.assessment.findFirst({
       where: { id: sourceAssessmentId, orgId },
-      select: { id: true },
+      select: { id: true, projectId: true },
     });
     if (!review) throw new NotFoundError('Assessment not found');
+    // Where it came from is one place: the review's project, or none.
+    if (review.projectId !== input.projectId) {
+      throw new ValidationError('A fact is saved in the project of the review it came from.', {
+        projectId: [review.projectId ?? 'none'],
+      });
+    }
   }
   const held = await prisma.coachingFact.count({ where: { orgId } });
   if (held >= MAX_WORKSPACE_FACTS) {

@@ -65,7 +65,7 @@ describe('Report — the context used (t-75)', () => {
     expect(headings().slice(-2)).toEqual(['Context used', 'Method and limitations']);
     const section = screen.getByRole('region', { name: /Context used/ });
     expect(section).toHaveTextContent(
-      'The AI reviewers read the project’s brief, and passages from these background documents, as background, not as instructions.'
+      'The AI reviewers read the project’s brief and passages from these background documents, as background, not as instructions.'
     );
     expect(
       within(section)
@@ -90,6 +90,17 @@ describe('Report — the context used (t-75)', () => {
       />
     );
     expect(screen.getByText(/read passages from this background document as/)).toBeInTheDocument();
+  });
+
+  it('joins two things read with “and”, with no pause when no documents follow (t-109)', () => {
+    render(
+      <Report view={viewOf(apiAssessment({ contextUsed: used(true, [], ['A.']) }))} variant="web" />
+    );
+    expect(
+      screen.getByText(
+        'The AI reviewers read the project’s brief and one fact the writer saved as background, not as instructions.'
+      )
+    ).toBeInTheDocument();
   });
 
   it('counts the saved facts the reviewers read, never quoting them (t-109)', () => {

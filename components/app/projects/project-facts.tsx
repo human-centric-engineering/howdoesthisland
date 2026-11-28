@@ -13,8 +13,8 @@
  * reads as the API holds it. A fact made another project's own (from that
  * project's page) leaves this list, which is what its reach now says.
  * Deleting asks first: it applies to every review that reads the fact,
- * in every project its reach covers, and takes its words out of the reviews
- * that already read it. Nothing here can make it again.
+ * in every project its reach covers, and takes it out of the record of what
+ * earlier reviews read. Nothing here can make it again.
  */
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -308,8 +308,9 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
               <AlertDialogTitle>Delete this fact?</AlertDialogTitle>
               <AlertDialogDescription>
                 &ldquo;{fact.statement}&rdquo; is read by {reachWord}. Deleting it stops every
-                review there being given it, and takes it out of the reviews that already read it.
-                It can&rsquo;t be undone.
+                review there being given it, and takes it out of the record of what earlier reviews
+                read. Anything a reviewer or the editor wrote that quotes it stays. It can&rsquo;t
+                be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <SaveError failure={removal.failure} />

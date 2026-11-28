@@ -182,8 +182,10 @@ every review, when there are any, and nothing else.
 - **The budget.** The brief, the facts and the passages stay under 4,000 estimated
   tokens (four characters a token), taken in that order: the writer's own words
   before what a search found. Facts are taken narrowest reach first (the project's
-  own, then every project's, then every review's), newest first within each, at most
+  own, then every project's, then every review's), most recently saved first within each (an edit does not move one up), at most
   20, each while it fits; one that does not fit is passed over for a shorter one.
+  The first 100 in reach are read to choose from, so a long one passed over leaves
+  room for one further down.
 - **Once per review.** The stored run gathers it before its first judge and stores
   it on `Assessment.projectContext` (`{ brief, facts: [{ id, statement }],
 documents: [{ id, title }], passages: [{ documentId, chunkId, text }] }`; a record

@@ -384,7 +384,7 @@ describe('startRewrite on a finished review', () => {
         statement: 'We are based in Leeds.',
         reach: 'WORKSPACE',
         projectId: null,
-        updatedAt: new Date(2),
+        createdAt: new Date(2),
       },
       {
         id: 'fact-own',
@@ -392,7 +392,7 @@ describe('startRewrite on a finished review', () => {
         statement: 'Project one only.',
         reach: 'PROJECT',
         projectId: 'project-1',
-        updatedAt: new Date(1),
+        createdAt: new Date(1),
       }
     );
     const started = await inOrg(() =>
