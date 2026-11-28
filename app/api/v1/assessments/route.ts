@@ -16,10 +16,12 @@
  * default — or a catalogue group) or a `judges` list, `framework`,
  * `version`, `context`, `title`, `wait`, `store`, and `projectId` (t-70): the workspace's project, whose defaults fill what
  * `context` and the profile leave out, and which the review records. A
- * review in a project that calls a judge gives the AI reviewers its brief
- * and passages from its background documents (t-75), and answers them as
- * `contextUsed`: the brief, the documents used (id and title) and the
- * passages, or `null`.
+ * review that calls a judge gives the AI reviewers the saved facts in its
+ * reach (t-109) and, in a project, its brief and passages from its
+ * background documents (t-75), and answers them as `contextUsed`: the brief,
+ * the facts (id and words), the documents used (id and title) and the
+ * passages, or `null`. A review in no project has one when it read a fact
+ * kept for every review.
  *
  * - Default: stored and queued; 202 with the assessment. Follow it with
  *   `GET …/{id}` or `GET …/{id}/events`. A review that calls judges carries

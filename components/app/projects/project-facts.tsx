@@ -88,7 +88,8 @@ export function ProjectFacts({ projectId, facts }: ProjectFactsProps) {
         ) : (
           <>
             {/* Over the reach column: as wide as its picker, clear of the two buttons after it. */}
-            <div className="text-muted-foreground mr-[7.25rem] ml-auto flex w-40 items-center gap-1 text-xs font-medium">
+            {/* On a phone the rows wrap, so it sits at the start instead. */}
+            <div className="text-muted-foreground flex w-40 items-center gap-1 text-xs font-medium sm:mr-[7.25rem] sm:ml-auto">
               <span>Read by</span>
               <FieldHelp title="Which reviews read a fact" ariaLabel="About who reads a fact">
                 <p>
@@ -199,7 +200,7 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
   return (
     <li className="space-y-2 px-3 py-2">
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
           {editing ? (
             <div className="space-y-2">
               <div className="text-muted-foreground flex items-center gap-1 text-xs font-medium">
@@ -275,21 +276,23 @@ function FactRow({ projectId, fact }: { projectId: string; fact: FactWire }) {
             ))}
           </SelectContent>
         </Select>
-        {editing ? null : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy !== null}
-            onClick={() => {
-              setDraft(fact.statement);
-              setEditing(true);
-            }}
-            aria-label={`Edit: ${fact.statement}`}
-          >
-            <Pencil className="h-4 w-4" />
-          </Button>
-        )}
+        {/* Kept in place while editing, unseen, so the column stays under its heading. */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={editing ? 'invisible' : undefined}
+          aria-hidden={editing || undefined}
+          tabIndex={editing ? -1 : undefined}
+          disabled={busy !== null || editing}
+          onClick={() => {
+            setDraft(fact.statement);
+            setEditing(true);
+          }}
+          aria-label={`Edit: ${fact.statement}`}
+        >
+          <Pencil className="h-4 w-4" />
+        </Button>
         <AlertDialog open={confirming} onOpenChange={removeDialog.onOpenChange}>
           <AlertDialogTrigger asChild>
             <Button

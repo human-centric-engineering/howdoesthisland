@@ -227,7 +227,15 @@ text is not changed.
 An **edit** does not: older reviews keep the words they were given, which is
 what they read. To take a fact's words out of older reviews, delete it. The
 one gap: a review gathering its context at the moment of the delete may still
-store it.
+store it. Only `deleteFact` scrubs. Projects are archived, not deleted, today;
+a path that ever deletes a project must scrub the facts its CASCADE removes
+from its reviews' records the same way, since those reviews are kept.
+
+**Who can read a fact's words.** The fact routes take the `projects` scope.
+A review's `contextUsed` also carries the words of the facts it read, as it
+carries the brief's words and the passages, so a key with the `assess` or
+`reports` scope that reads the review reads them too. That is deliberate: the
+caller asked for, or may read, the review those facts shaped.
 
 **Where a fact came from is one place.** `saveFact` given a source review
 refuses (400) a project that is not that review's: a fact from a review in no
