@@ -24,6 +24,7 @@
  * fact made a project's from another project's page becomes that project's.
  */
 import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { APIError, NotFoundError, ValidationError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId } from '@/lib/tenancy/context';
@@ -220,26 +221,38 @@ export async function deleteFact(projectId: string, factId: string): Promise<{ i
       where: { id: factId, ...reachWhere(orgId, projectId) },
     });
     if (count === 0) throw new NotFoundError('Fact not found');
-    // Only this workspace's reviews whose record names the fact.
-    await tx.$executeRaw`
-      UPDATE "app_assessment"
-      SET "projectContext" = jsonb_set(
-        "projectContext",
-        '{facts}',
-        COALESCE(
-          (
-            SELECT jsonb_agg(f)
-            FROM jsonb_array_elements("projectContext"->'facts') AS f
-            WHERE f->>'id' <> ${factId}
-          ),
-          '[]'::jsonb
-        )
-      )
-      WHERE "orgId" = ${orgId}
-        AND "projectContext"->'facts' @> jsonb_build_array(jsonb_build_object('id', ${factId}::text))`;
+    // Only this workspace's reviews whose record names the fact, read and
+    // rewritten through the client, so the workspace filter is the app's own
+    // as well as row isolation's.
+    const reviews = await tx.assessment.findMany({
+      where: { orgId, projectContext: { path: ['facts'], array_contains: [{ id: factId }] } },
+      select: { id: true, projectContext: true },
+    });
+    for (const review of reviews) {
+      const record = storedRecordSchema.safeParse(review.projectContext);
+      // The filter found the fact in it, so a record this cannot read is not one this wrote.
+      if (!record.success) continue;
+      await tx.assessment.updateMany({
+        where: { id: review.id, orgId },
+        data: {
+          projectContext: {
+            ...record.data,
+            facts: record.data.facts.filter((fact) => fact.id !== factId),
+          },
+        },
+      });
+    }
   });
   return { id: factId };
 }
+
+/**
+ * A review's stored context record (`Assessment.projectContext`), as much as
+ * a delete needs: its facts by id, everything else kept as it is.
+ */
+const storedRecordSchema = z
+  .object({ facts: z.array(z.object({ id: z.string() }).catchall(z.json())) })
+  .catchall(z.json());
 
 /** What {@link saveFact} takes. */
 export interface SaveFactInput {

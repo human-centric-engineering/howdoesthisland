@@ -73,22 +73,6 @@ function checkReach(row: Row): void {
 
 export function factTables(state: FactsState) {
   let seq = 0;
-  /**
-   * `deleteFact`'s scrub, as its SQL does: in `orgId`'s reviews whose stored
-   * record names the fact, the fact is taken out of `projectContext.facts`.
-   * Its values arrive in the SQL's order: the fact's id, the org's, the fact's.
-   */
-  const executeRaw = vi.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
-    const [factId, orgId] = values;
-    let count = 0;
-    for (const review of state.assessments) {
-      const context = review.projectContext as { facts?: Array<{ id: string }> } | undefined;
-      if (review.orgId !== orgId || !context?.facts?.some((f) => f.id === factId)) continue;
-      review.projectContext = { ...context, facts: context.facts.filter((f) => f.id !== factId) };
-      count += 1;
-    }
-    return count;
-  });
   const view = (row: Row): Row => {
     const origin = state.projects.find((p) => p.id === row.originProjectId);
     return {
@@ -97,13 +81,41 @@ export function factTables(state: FactsState) {
     };
   };
   const client = {
-    $executeRaw: executeRaw,
     project: {
       findFirst: vi.fn(
         async ({ where }: { where: Row }) => state.projects.find((r) => matches(r, where)) ?? null
       ),
     },
     assessment: {
+      /**
+       * `deleteFact`'s read: `orgId`, and a review whose stored record names
+       * the fact (`projectContext: { path: ['facts'], array_contains: [{ id }] }`),
+       * as Postgres's `@>` on that path answers it.
+       */
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { orgId: string; projectContext: { path: string[]; array_contains: Row[] } };
+        }) => {
+          const wanted = where.projectContext.array_contains;
+          return state.assessments.filter((review) => {
+            const facts = (review.projectContext as { facts?: Row[] } | null | undefined)?.facts;
+            return (
+              review.orgId === where.orgId &&
+              Array.isArray(facts) &&
+              wanted.every((w) =>
+                facts.some((f) => Object.entries(w).every(([k, v]) => f[k] === v))
+              )
+            );
+          });
+        }
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+        const hit = state.assessments.filter((r) => matches(r, where));
+        for (const row of hit) Object.assign(row, data);
+        return { count: hit.length };
+      }),
       findFirst: vi.fn(
         async ({ where }: { where: Row }) =>
           state.assessments.find((r) => matches(r, where)) ?? null
