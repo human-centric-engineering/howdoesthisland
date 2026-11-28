@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { projectDocumentSchema, projectSchema } from '@/lib/app/projects/wire';
+import { factSchema } from '@/lib/app/coaching/wire';
 
 export const PROJECTS_ENDPOINT = '/api/v1/projects';
 
@@ -22,6 +23,14 @@ export const projectDocumentsEndpoint = (id: string): string => `${projectEndpoi
 
 export const projectDocumentEndpoint = (id: string, documentId: string): string =>
   `${projectDocumentsEndpoint(id)}/${encodeURIComponent(documentId)}`;
+
+/** A project's saved facts (t-109). */
+export const projectFactsEndpoint = (id: string): string => `${projectEndpoint(id)}/facts`;
+
+export const projectFactEndpoint = (id: string, factId: string): string =>
+  `${projectFactsEndpoint(id)}/${encodeURIComponent(factId)}`;
+
+export const projectFactListSchema = z.array(factSchema);
 
 export { projectDocumentSchema };
 export type ProjectDocumentWire = z.infer<typeof projectDocumentSchema>;

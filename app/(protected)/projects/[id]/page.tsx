@@ -1,11 +1,12 @@
 /**
  * `/projects/[id]` (t-71): a project's brief and the defaults its reviews
  * take, written down once, its adjustment to the weights when the version
- * allows one (t-72), its background documents (t-74), archiving it, and its
- * own reviews, newest first (t-79).
+ * allows one (t-72), its background documents (t-74), the facts saved
+ * while being coached that reach it (t-109), archiving it, and its own
+ * reviews, newest first (t-79).
  *
  * Read through the API (API-first): the project, then at once its documents,
- * its reviews and its framework's latest version, then that version's
+ * its facts, its reviews and its framework's latest version, then that version's
  * catalogue, which fills the default pickers.
  * Those are the ids the API checks a project's defaults against
  * (`lib/app/projects/service.ts`). Its reviews are one call to
@@ -26,6 +27,8 @@ import {
   frameworkLatestSchema,
   projectDocumentListSchema,
   projectDocumentsEndpoint,
+  projectFactListSchema,
+  projectFactsEndpoint,
   projectEndpoint,
   projectSchema,
 } from '@/components/app/projects/schemas';
@@ -33,6 +36,7 @@ import { ProjectForm } from '@/components/app/projects/project-form';
 import { ProjectArchive } from '@/components/app/projects/project-archive';
 import { ProjectWeights } from '@/components/app/projects/project-weights';
 import { ProjectDocuments } from '@/components/app/projects/project-documents';
+import { ProjectFacts } from '@/components/app/projects/project-facts';
 import { reviewCount } from '@/components/app/projects/project-list';
 import {
   pageFromSearch,
@@ -61,10 +65,13 @@ export default async function ProjectPage({
   );
   // The rest needs only the project, so it loads at once; only the catalogue
   // waits, for the framework's latest version.
-  const [{ framework, catalogue }, documents, loadedReviews] = await Promise.all([
+  const [{ framework, catalogue }, documents, facts, loadedReviews] = await Promise.all([
     loadFrameworkAndCatalogue(project.framework),
     requireServerData<unknown>(projectDocumentsEndpoint(project.id)).then(({ data }) =>
       projectDocumentListSchema.parse(data)
+    ),
+    requireServerData<unknown>(projectFactsEndpoint(project.id)).then(({ data }) =>
+      projectFactListSchema.parse(data)
     ),
     requireServerData<unknown>(reviewListEndpoint({ projectId: project.id }, page)),
   ]);
@@ -141,6 +148,7 @@ export default async function ProjectPage({
         projectId={project.id}
         documents={documents}
       />
+      <ProjectFacts key={`facts-${project.id}`} projectId={project.id} facts={facts} />
     </div>
   );
 }

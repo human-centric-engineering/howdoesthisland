@@ -87,7 +87,7 @@ beforeEach(() => {
   ];
 });
 
-const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id);
+const ids = (rows: ReadonlyArray<{ id?: unknown }>) => rows.map((r) => String(r.id));
 
 describe('factsInReach', () => {
   it('gives a review in a project its own facts, then every project’s, then every review’s, newest first', async () => {
