@@ -23,7 +23,7 @@ vi.mock('@/lib/api/client', async (importOriginal) => ({
   apiClient: { patch: vi.fn() },
 }));
 
-import { FeedbackPanel, conversationHref } from '@/components/app/admin/feedback/feedback-panel';
+import { FeedbackPanel } from '@/components/app/admin/feedback/feedback-panel';
 import { apiClient, APIClientError } from '@/lib/api/client';
 import type { AdminFeedbackList, AdminFeedbackReport } from '@/lib/app/feedback/wire';
 
@@ -93,7 +93,7 @@ const rowOf = (words: string) => {
 beforeEach(() => vi.clearAllMocks());
 
 describe('the list', () => {
-  it('shows each report’s words, summary, target, review access and conversation', () => {
+  it('shows each report’s words, summary, target, review access, and that it came from a conversation', () => {
     setup();
     const dispute = rowOf(DISPUTE.message);
     expect(dispute.getByText(/They want it judged for a regulator\./)).toBeInTheDocument();
@@ -101,20 +101,19 @@ describe('the list', () => {
     expect(dispute.getByText('recommendations · rec-3')).toBeInTheDocument();
     expect(dispute.getByText('Acme copy')).toBeInTheDocument();
     expect(dispute.getByText('Granted')).toBeInTheDocument();
-    expect(dispute.getByRole('link', { name: 'The conversation' })).toHaveAttribute(
-      'href',
-      conversationHref('cmconv0000000000000000001')
-    );
+    expect(dispute.getByText('Sent after a conversation')).toBeInTheDocument();
+    // The conversation is the writer's: nothing links to it.
+    expect(dispute.queryByRole('link')).not.toBeInTheDocument();
   });
 
-  it('says a review, rewrite or workspace since deleted is gone, and offers no conversation it lacks', () => {
+  it('says a review, rewrite or workspace since deleted is gone, and says nothing of a conversation it lacks', () => {
     setup();
     const gone = rowOf(GONE.message);
     expect(gone.getByText('Review no longer available')).toBeInTheDocument();
     expect(gone.getByText('Rewrite no longer available')).toBeInTheDocument();
     expect(gone.getByText('Workspace since deleted')).toBeInTheDocument();
     expect(gone.getByText('Not granted')).toBeInTheDocument();
-    expect(gone.queryByRole('link')).not.toBeInTheDocument();
+    expect(gone.queryByText('Sent after a conversation')).not.toBeInTheDocument();
   });
 
   it('says when the list is empty, and whether filters emptied it', () => {

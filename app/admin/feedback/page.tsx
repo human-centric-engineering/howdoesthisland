@@ -41,7 +41,7 @@ export default async function FeedbackInboxPage({
             <p>
               Every report writers sent the team: from &ldquo;Doesn&rsquo;t land with me&rdquo; on a
               review or a rewrite, and from the Feedback page. A report sent after a short
-              conversation carries the summary the writer confirmed, and links to it.
+              conversation carries the summary the writer confirmed.
             </p>
             <p className="mt-2">
               The review behind a report is never shown here. Review access says whether the writer

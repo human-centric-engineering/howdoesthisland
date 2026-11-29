@@ -343,7 +343,11 @@ export const adminFeedbackReportSchema = z.object({
   target: adminFeedbackTargetSchema,
   /** Whether the writer lets the team look at the review: off once the review is gone. */
   reviewAccess: z.boolean(),
-  /** Its feedback conversation in core's conversations, or `null` (a note sent as written). */
+  /**
+   * The feedback conversation it came from, or `null` (a note sent as
+   * written). Says only that there was one: the conversation is the writer's,
+   * and the inbox does not show it.
+   */
   conversationId: z.string().nullable(),
   status: feedbackStatusSchema,
   statusNote: z.string().nullable(),

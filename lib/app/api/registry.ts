@@ -1801,7 +1801,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'GET',
     path: '/api/v1/admin/feedback',
     summary:
-      'List every writer’s feedback reports, newest first: what each says, its confirmed summary, what it is about (the review’s framework version, section and item, the workspace by name, or a review since deleted as `unavailable`), whether the writer lets the team look at the review, its conversation and its status. Never the review’s content. Filter by `kind`, `status`, `frameworkVersionId`, `section`, `from` and `to` (UTC days, both included) and `q` (the words or the summary). At most 200, with `truncated` when more match. Answers every framework version too, for the filter.',
+      'List every writer’s feedback reports, newest first: what each says, its confirmed summary, what it is about (the review’s framework version, section and item, the workspace by name, or a review since deleted as `unavailable`), whether the writer lets the team look at the review, whether it came from a feedback conversation (its id, never its messages) and its status. Never the review’s content. Filter by `kind`, `status`, `frameworkVersionId`, `section`, `from` and `to` (UTC days, both included) and `q` (the words or the summary). At most 200, with `truncated` when more match. Answers every framework version too, for the filter.',
     auth: { who: 'platform-admin' },
     request: { query: adminFeedbackQuerySchema },
     response: { status: 200, data: adminFeedbackListSchema },

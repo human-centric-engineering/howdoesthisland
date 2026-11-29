@@ -17,7 +17,6 @@
  */
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 
 import { SaveError } from '@/components/forms/form-error';
@@ -63,11 +62,6 @@ export const STATUS_TEXT: Readonly<Record<AdminFeedbackReport['status'], string>
 /** The route that moves a report's status. */
 export function inboxItemEndpoint(id: string): string {
   return `${ADMIN_FEEDBACK_ENDPOINT}/${encodeURIComponent(id)}`;
-}
-
-/** A report's conversation in core's admin conversations. */
-export function conversationHref(id: string): string {
-  return `/admin/orchestration/conversations/${encodeURIComponent(id)}`;
 }
 
 const selectClass = 'border-input bg-background h-9 w-full rounded-md border px-3 text-sm';
@@ -415,13 +409,10 @@ export function FeedbackPanel({ initial, filters }: FeedbackPanelProps) {
                       {report.summary}
                     </p>
                   ) : null}
+                  {/* The conversation itself is the writer's: the team sees it only
+                      with their agreement, which is not built yet. */}
                   {report.conversationId ? (
-                    <Link
-                      href={conversationHref(report.conversationId)}
-                      className="text-primary block text-xs underline-offset-4 hover:underline"
-                    >
-                      The conversation
-                    </Link>
+                    <p className="text-muted-foreground text-xs">Sent after a conversation</p>
                   ) : null}
                 </TableCell>
                 <TableCell>

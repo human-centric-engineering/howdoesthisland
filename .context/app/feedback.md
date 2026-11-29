@@ -254,8 +254,11 @@ and a search too long is cut to fit.
 
 Each report shows:
 
-- **its words and summary**, and a link to its conversation in
-  `/admin/orchestration/conversations`, when it came from one;
+- **its words and summary**, and whether it was sent after a feedback
+  conversation. Not the conversation itself: it is the writer's, and core's
+  admin conversations page shows a conversation only to its owner, so a link
+  there would not open. Showing it waits on the writer's agreement, still to
+  be planned;
 - **what it is about**: the review's framework version, the section and item,
   and the workspace by name. A report that named a review since deleted or
   purged says "Review no longer available" (likewise a rewrite, and a
