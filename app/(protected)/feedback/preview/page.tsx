@@ -5,15 +5,16 @@
  *
  * A thin shell over `GET /api/v1/feedback/preview`, which builds it with the
  * same code as the team's view. The query is what the note is about, or the
- * writer's feedback conversation, passed through as given; the route checks
- * it. Under `/feedback`, which `lib/app/protected-routes.ts` protects.
+ * writer's feedback conversation, checked here as the route checks it, so a
+ * malformed link is the not-found page rather than an error. Under `/feedback`, which `lib/app/protected-routes.ts` protects.
  */
 import type { Metadata } from 'next';
 import { requireAuth } from '@/lib/auth/utils';
 import { requireServerData } from '@/lib/api/server-load';
 import { FeedbackContextView } from '@/components/app/feedback/feedback-context-view';
 import { FEEDBACK_ENDPOINT } from '@/components/app/feedback/schemas';
-import { adminFeedbackContextSchema } from '@/lib/app/feedback/wire';
+import { notFound } from 'next/navigation';
+import { adminFeedbackContextSchema, feedbackPreviewQuerySchema } from '@/lib/app/feedback/wire';
 
 export const metadata: Metadata = {
   title: 'What the team would see',
@@ -30,12 +31,16 @@ export default async function FeedbackPreviewPage({
 }) {
   await requireAuth();
   const given = await searchParams;
-  const query = new URLSearchParams();
+  const picked: Record<string, string> = {};
   for (const key of PREVIEW_KEYS) {
     const value = given[key];
     const first = Array.isArray(value) ? value[0] : value;
-    if (first) query.set(key, first);
+    if (first) picked[key] = first;
   }
+  // A link this app did not make (a conversation and a kind together, say)
+  // names nothing to preview.
+  if (!feedbackPreviewQuerySchema.safeParse(picked).success) notFound();
+  const query = new URLSearchParams(picked);
   const { data } = await requireServerData<unknown>(
     `${FEEDBACK_ENDPOINT}/preview?${query.toString()}`,
     { notFound: true }

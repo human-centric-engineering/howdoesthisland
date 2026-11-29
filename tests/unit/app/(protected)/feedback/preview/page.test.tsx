@@ -100,6 +100,16 @@ describe('FeedbackPreviewPage', () => {
     expect(notFound).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for the not-found page for a link this app did not make, before reading anything', async () => {
+    // A conversation and a kind together: the route would refuse it (400).
+    vi.mocked(notFound).mockImplementationOnce(() => {
+      throw new Error('NEXT_NOT_FOUND');
+    });
+
+    await expect(open({ conversationId: 'conv_1', kind: 'bug' })).rejects.toThrow('NEXT_NOT_FOUND');
+    expect(serverFetch).not.toHaveBeenCalled();
+  });
+
   it('refuses an answer that is not a context, rather than rendering it', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ nope: true }));
     await expect(open({ conversationId: 'conv_1' })).rejects.toThrow();

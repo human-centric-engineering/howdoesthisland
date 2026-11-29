@@ -417,6 +417,20 @@ describe('confirming the summary', () => {
     expect(calls(DIRECT)).toEqual([expect.objectContaining({ contextAccess: true })]);
   });
 
+  it('sends a note about no review as written without the agreement, so it is never refused for it', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm({ about: null, kind: 'request' });
+    await talk('Let me export to Word.');
+    // Turned on for the conversation, which a note sent as written does not carry.
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'The team may see our conversation' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send my note as written' }));
+
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(DIRECT)).toEqual([{ kind: 'request', message: 'Let me export to Word.' }]);
+  });
+
   it('sends nothing until the writer confirms: they can keep talking instead', async () => {
     turns.push(() => stream(proposal('A first summary.')));
     turns.push(() => stream(proposal('A better summary.')));

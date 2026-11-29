@@ -192,6 +192,21 @@ function opOf(r: RouteContract): Record<string, unknown> {
 const responsesOf = (r: RouteContract) =>
   z.record(z.string(), z.looseObject({})).parse(opOf(r).responses);
 
+describe('the feedback preview (t-118)', () => {
+  it('lists every query parameter: the either-or is one object, not a union the document cannot read', () => {
+    const preview = APP_ROUTES.find((r) => r.path === '/api/v1/feedback/preview');
+    if (!preview) throw new Error('no preview route');
+    const names = z
+      .array(z.looseObject({ name: z.string(), in: z.string() }))
+      .parse(opOf(preview).parameters)
+      .filter((p) => p.in === 'query')
+      .map((p) => p.name);
+    expect(names.sort()).toEqual(
+      ['assessmentId', 'conversationId', 'item', 'kind', 'rewriteId', 'section'].sort()
+    );
+  });
+});
+
 describe('what each registry property becomes', () => {
   it('params: required path parameters, and a 400 when they fail', () => {
     const op = opOf(route());

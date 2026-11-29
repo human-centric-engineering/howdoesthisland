@@ -25,7 +25,7 @@
  * read there, by its id and the writer's id.
  */
 import type { FeedbackReport } from '@prisma/client';
-import { NotFoundError } from '@/lib/api/errors';
+import { NotFoundError, ValidationError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { readAssessment } from '@/lib/app/assessments/api/views';
@@ -243,19 +243,23 @@ export async function previewContext(
   const workspaceId = requireOrgId();
   let about: Omit<ContextSource, 'userId' | 'workspaceId' | 'namedReview' | 'conversationId'>;
   let conversationId: string | null = null;
-  if ('conversationId' in query) {
+  if (query.conversationId !== undefined) {
+    const { conversationId: asked } = query;
     const held = await asPlatform(async () => {
       const listener = await findListener({ switchedOffToo: true });
       if (!listener) return null;
-      return findListenerConversation(userId, listener.id, query.conversationId, {
+      return findListenerConversation(userId, listener.id, asked, {
         archivedToo: true,
       });
     });
     if (!held) throw new NotFoundError('Conversation not found');
     conversationId = held.id;
     about = aboutOf(held.about);
+  } else if (query.kind !== undefined) {
+    about = aboutOf({ ...query, kind: query.kind });
   } else {
-    about = aboutOf(query);
+    // The schema refuses this; held here too, so nothing is guessed.
+    throw new ValidationError('Say what kind of note it is', { kind: ['Required'] });
   }
   if (about.assessmentId !== null) {
     await assertTargetInWorkspace(workspaceId, about.assessmentId, about.rewriteId ?? undefined);

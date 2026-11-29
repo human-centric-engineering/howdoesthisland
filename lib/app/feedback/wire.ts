@@ -517,21 +517,39 @@ export type AdminFeedbackContext = z.infer<typeof adminFeedbackContextSchema>;
  * note), or `conversationId` alone: the writer's own feedback conversation,
  * which already holds what it is about.
  */
-export const feedbackPreviewQuerySchema = z.union([
-  z.object({ conversationId: id }).strict(),
-  z
-    .object({
-      kind: feedbackKindSchema,
-      assessmentId: id.optional(),
-      rewriteId: id.optional(),
-      section: reportSectionSchema.optional(),
-      item: reportItemSchema.optional(),
-    })
-    .strict()
+export const feedbackPreviewQuerySchema = z
+  .object({
+    conversationId: id.optional(),
+    kind: feedbackKindSchema.optional(),
+    assessmentId: id.optional(),
+    rewriteId: id.optional(),
+    section: reportSectionSchema.optional(),
+    item: reportItemSchema.optional(),
+  })
+  .strict()
+  // One object, not a union, so the API document lists every parameter; the
+  // either-or is held here.
+  .superRefine((query, ctx) => {
+    if (query.conversationId !== undefined) {
+      for (const field of ['kind', 'assessmentId', 'rewriteId', 'section', 'item'] as const) {
+        if (query[field] !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [field],
+            message: 'A conversation already holds what it is about',
+          });
+        }
+      }
+      return;
+    }
+    if (query.kind === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'Say what kind of note it is' });
+      return;
+    }
     // What sending it as written would accept, so the preview never shows a
     // report that could not be sent.
-    .superRefine((query, ctx) => aboutRules(query, ctx)),
-]);
+    aboutRules({ ...query, kind: query.kind }, ctx);
+  });
 
 export type FeedbackPreviewQuery = z.infer<typeof feedbackPreviewQuerySchema>;
 
