@@ -184,9 +184,13 @@ note is about:
   failed, since a turn also checks for its report). An archived conversation can still be
   confirmed, and so can one whose listener was switched off after it proposed
   the summary. Archived conversations stay on the admin conversations page.
-- A reply refused for now (a 429, or no answer) goes back in the box to send
-  again, and the conversation carries on; any other refusal, a budget cap or a
-  broken stream ends it, with the note as written on offer.
+- A reply refused by a rate limit (429, answered before anything is stored)
+  goes back in the box to send again, and the conversation carries on. Any
+  other refusal, no answer at all (the server may already hold the reply), a
+  budget cap or a broken stream ends it, with the note as written on offer,
+  and with a summary the listener already proposed still there to send.
+- A writer whose erasure has been asked for takes no turns (403
+  `ACCOUNT_BEING_DELETED`), as they send no reports.
 - The listener may call its tool more than once in a reply; the batched
   `capability_results` event is read as well, and the last summary stands.
 - "Back to my note" returns to the form with its answers as they were, to

@@ -20,7 +20,8 @@
  *
  * Errors, before the stream starts:
  * - 400 `VALIDATION_ERROR` — a malformed draft or turn.
- * - 401; 403 for an API key.
+ * - 401; 403 for an API key; 403 `ACCOUNT_BEING_DELETED` once the writer's
+ *   erasure has been asked for.
  * - 404 `NOT_FOUND` — no such review in this workspace, or no such open
  *   conversation of the writer's with the listener: one that has made its
  *   report, or was archived when the writer started another, takes no turns.
@@ -57,6 +58,7 @@ import { FEEDBACK_DRAFT_CONTEXT, FEEDBACK_LISTENER_SLUG } from '@/lib/app/feedba
 import {
   archiveListenerConversations,
   asPlatform,
+  assertNotBeingErased,
   encodeAbout,
   findListener,
   findListenerConversation,
@@ -74,6 +76,7 @@ export const POST = withAuth(async (request: NextRequest, session) => {
   if (!userLimit.success) return createRateLimitResponse(userLimit);
 
   const body = await validateRequestBody(request, feedbackTurnSchema);
+  await assertNotBeingErased(userId);
   // Checked in the writer's own workspace, before leaving it: the listener
   // is never asked about a review the writer could not send a report on.
   if ('draft' in body && body.draft.assessmentId) {
@@ -111,10 +114,10 @@ export const POST = withAuth(async (request: NextRequest, session) => {
         });
       }
       if (!turnsLeft(conversation)) {
-        return errorResponse(
-          `This conversation has reached its ${FEEDBACK_TURN_CAP} turns. Send your note as written.`,
-          { code: 'FEEDBACK_TURN_CAP', status: 409 }
-        );
+        return errorResponse(`This conversation has reached its ${FEEDBACK_TURN_CAP} turns.`, {
+          code: 'FEEDBACK_TURN_CAP',
+          status: 409,
+        });
       }
       turn = {
         message: body.message,

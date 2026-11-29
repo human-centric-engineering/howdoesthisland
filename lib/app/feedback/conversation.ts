@@ -20,6 +20,7 @@
 import { prisma } from '@/lib/db/client';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { runAsOrg } from '@/lib/tenancy/context';
+import { AccountBeingDeletedError } from '@/lib/app/feedback/reports';
 import { FEEDBACK_DRAFT_CONTEXT, FEEDBACK_LISTENER_SLUG } from '@/lib/app/feedback/listener';
 import {
   FEEDBACK_TURN_CAP,
@@ -122,7 +123,7 @@ export function findListener(
 
 /**
  * Archive the writer's listener conversations that are still open: all of
- * them when a new one starts (`except` none), or one once its report is
+ * them when a new one starts (no `only`), or just `only` once its report is
  * stored. Call inside {@link asPlatform}.
  *
  * The listener is `internal`, so a writer can never archive a conversation
@@ -203,6 +204,19 @@ export async function hasReport(conversationId: string): Promise<boolean> {
     select: { id: true },
   });
   return report !== null;
+}
+
+/**
+ * Refuse a writer whose erasure has been asked for (403
+ * `ACCOUNT_BEING_DELETED`), as sending a report does: a turn would write
+ * conversation, message and cost rows for the erasure to chase.
+ */
+export async function assertNotBeingErased(userId: string): Promise<void> {
+  const writer = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { erasureRequestedAt: true },
+  });
+  if (!writer || writer.erasureRequestedAt) throw new AccountBeingDeletedError();
 }
 
 /** Whether the writer may take another turn. */

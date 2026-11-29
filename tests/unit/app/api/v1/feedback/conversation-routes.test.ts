@@ -46,6 +46,8 @@ const db = vi.hoisted(() => ({
   assessments: [] as Row[],
   rewrites: [] as Row[],
   costLogs: [] as Row[],
+  /** Writers whose erasure has been asked for. */
+  erasing: new Set<string>(),
   nextId: 1,
 }));
 
@@ -126,7 +128,7 @@ vi.mock('@/lib/db/client', () => {
     user: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
         id: where.id,
-        erasureRequestedAt: null,
+        erasureRequestedAt: db.erasing.has(where.id) ? new Date() : null,
       })),
     },
     org: { findUnique: vi.fn(async () => null) },
@@ -257,6 +259,7 @@ beforeEach(() => {
   db.messages = [];
   db.reports = [];
   db.costLogs = [];
+  db.erasing.clear();
   db.assessments = [
     { id: 'as-a', orgId: WS_A },
     { id: 'as-b', orgId: 'org-b' },
@@ -401,6 +404,16 @@ describe('POST /api/v1/feedback/conversation', () => {
 
     expect(res.status).toBe(200);
     expect(await eventTypes(res)).toEqual(['start', 'error']);
+  });
+
+  it('refuses a writer whose erasure has been asked for, before anything runs', async () => {
+    db.erasing.add(ALICE);
+
+    const res = await send({ draft: DRAFT });
+
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe('ACCOUNT_BEING_DELETED');
+    expect(turn.calls).toHaveLength(0);
   });
 
   it('applies the per-user chat limit, keyed on the writer, before anything runs', async () => {

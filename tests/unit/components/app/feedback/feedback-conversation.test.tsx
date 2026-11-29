@@ -237,39 +237,73 @@ describe('going back', () => {
 });
 
 describe('a reply refused for now', () => {
-  it.each([
-    ['a rate limit', () => refused(429, 'RATE_LIMIT_EXCEEDED', 'Too many requests.')],
-    [
-      'no answer',
-      () => {
-        throw new TypeError('Failed to fetch');
-      },
-    ],
-  ])(
-    'after %s, puts the reply back to send again, and keeps the conversation',
-    async (_what, answer) => {
-      turns.push(() => stream(reply('Who is the reader?')));
-      turns.push(answer);
-      turns.push(() => stream(reply('How much does it matter?')));
-      renderForm();
-      await talk();
+  it('after a rate limit, puts the reply back to send again, and keeps the conversation', async () => {
+    turns.push(() => stream(reply('Who is the reader?')));
+    turns.push(() => refused(429, 'RATE_LIMIT_EXCEEDED', 'Too many requests.'));
+    turns.push(() => stream(reply('How much does it matter?')));
+    renderForm();
+    await talk();
 
-      fireEvent.change(await screen.findByLabelText('Your reply'), {
-        target: { value: 'A regulator.' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    fireEvent.change(await screen.findByLabelText('Your reply'), {
+      target: { value: 'A regulator.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
 
-      expect(await screen.findByText(/That reply didn’t go/)).toBeInTheDocument();
-      expect(screen.getByLabelText('Your reply')).toHaveValue('A regulator.');
-      expect(within(conversation()).queryByText('A regulator.')).not.toBeInTheDocument();
+    expect(await screen.findByText(/That reply didn’t go/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Your reply')).toHaveValue('A regulator.');
+    expect(within(conversation()).queryByText('A regulator.')).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
 
-      await within(conversation()).findByText('How much does it matter?');
-      expect(screen.queryByText(/That reply didn’t go/)).not.toBeInTheDocument();
-      expect(calls(TURNS)[2]).toEqual({ conversationId: 'conv_1', message: 'A regulator.' });
-    }
-  );
+    await within(conversation()).findByText('How much does it matter?');
+    expect(screen.queryByText(/That reply didn’t go/)).not.toBeInTheDocument();
+    expect(calls(TURNS)[2]).toEqual({ conversationId: 'conv_1', message: 'A regulator.' });
+  });
+
+  it('does not send a reply again after no answer, which the server may already hold', async () => {
+    turns.push(() => stream(reply('Who is the reader?')));
+    turns.push(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    renderForm();
+    await talk();
+
+    fireEvent.change(await screen.findByLabelText('Your reply'), {
+      target: { value: 'A regulator.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+
+    expect(await screen.findByText(/You can still send your note/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Your reply')).not.toBeInTheDocument();
+  });
+});
+
+describe('a summary already proposed', () => {
+  it('can still be sent when a later turn stops the conversation', async () => {
+    turns.push(() => stream(proposal('My reader is a regulator.')));
+    turns.push(() =>
+      stream([
+        { type: 'start', conversationId: 'conv_1' },
+        { type: 'error', code: 'budget_exceeded', message: 'Over budget.' },
+      ])
+    );
+    renderForm();
+    await talk();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep talking' }));
+    fireEvent.change(screen.getByLabelText('Your reply'), { target: { value: 'And one more.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+
+    expect(await screen.findByText(/can’t go on just now/)).toBeInTheDocument();
+    expect(screen.getByLabelText('The summary the team will read')).toHaveValue(
+      'My reader is a regulator.'
+    );
+    expect(screen.queryByRole('button', { name: 'Keep talking' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
+
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(CONFIRM)).toEqual([{ summary: 'My reader is a regulator.', reviewAccess: false }]);
+  });
 });
 
 describe('confirming the summary', () => {

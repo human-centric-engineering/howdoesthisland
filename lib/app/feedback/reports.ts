@@ -148,7 +148,11 @@ export async function createFeedback(
     .catch((err: unknown) => {
       if (conversation && isUniqueFailure(err)) throw new FeedbackAlreadySentError();
       if (isForeignKeyFailure(err)) {
-        throw new NotFoundError('The review or workspace this feedback names no longer exists');
+        throw new NotFoundError(
+          conversation
+            ? 'The conversation, review or workspace this feedback names no longer exists'
+            : 'The review or workspace this feedback names no longer exists'
+        );
       }
       throw err;
     });

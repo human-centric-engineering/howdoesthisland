@@ -59,9 +59,13 @@ type Phase =
   /** It cannot go on: only the note as written can be sent. */
   | 'stopped';
 
-/** A refusal worth trying again in a moment: a rate limit, or no answer at all. */
+/**
+ * A refusal worth sending again: a rate limit, which the route answers
+ * before anything is stored. Not a network failure: the request may have
+ * reached the server, which would then hold the reply twice.
+ */
 function isRetryable(err: unknown): boolean {
-  return err instanceof APIClientError && (err.status === 429 || err.code === 'NETWORK_ERROR');
+  return err instanceof APIClientError && err.status === 429;
 }
 
 /** A refusal's words as a sentence: a route's message may end without a full stop. */
@@ -215,6 +219,14 @@ export function FeedbackConversation({
   };
 
   const outOfTurns = writerTurns >= FEEDBACK_TURN_CAP;
+  /**
+   * The summary panel: while a proposal waits, and still once the
+   * conversation cannot go on, so a summary the writer could have confirmed
+   * is not lost to a later turn that failed (an archived conversation can
+   * still be confirmed).
+   */
+  const ended = phase === 'stopped' || (phase === 'waiting' && outOfTurns);
+  const showSummary = phase === 'proposed' || (ended && summary.trim() !== '');
   const replyId = `${idPrefix}-reply`;
   const summaryId = `${idPrefix}-summary`;
   const accessId = `${idPrefix}-summary-review-access`;
@@ -254,7 +266,7 @@ export function FeedbackConversation({
         ) : null}
       </div>
 
-      {phase === 'proposed' ? (
+      {showSummary ? (
         <div className="space-y-3 rounded-md border p-4">
           <div className="flex items-center gap-1">
             <Label htmlFor={summaryId}>The summary the team will read</Label>
@@ -297,7 +309,7 @@ export function FeedbackConversation({
             </div>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2">
-            {outOfTurns ? null : (
+            {outOfTurns || ended ? null : (
               <Button
                 type="button"
                 variant="outline"
