@@ -1,18 +1,25 @@
 import type { ReportView } from '@/lib/app/reports/view';
+import { DoesntLand } from '@/components/app/feedback/doesnt-land';
 
 /**
  * The copy, marked up: each note's words marked in place, numbered as in the
  * notes list beside it. Each number links to the note, and each note to its
  * dimension and, where there is one, its recommendation. Plain anchors, so it
  * needs no client script and the links survive into the PDF.
+ *
+ * With `feedbackFor` (the web report's review), each note carries "Doesn't
+ * land with me", keyed on `note-<number>` (t-115).
  */
 export function MarkedUpCopy({
   copy,
   idPrefix = '',
+  feedbackFor = null,
 }: {
   copy: ReportView['copy'];
   /** Prefixes every id and link, so the copy can appear more than once on a page. */
   idPrefix?: string;
+  /** The review the notes' feedback is about; none renders no control. */
+  feedbackFor?: string | null;
 }) {
   const byNumber = new Map(copy.notes.map((n) => [n.number, n]));
   return (
@@ -79,6 +86,14 @@ export function MarkedUpCopy({
               >
                 See recommendation {n.recommendation}
               </a>
+            ) : null}
+            {feedbackFor ? (
+              <div className="mt-1">
+                <DoesntLand
+                  about={{ assessmentId: feedbackFor, section: 'copy', item: `note-${n.number}` }}
+                  what={`note ${n.number}`}
+                />
+              </div>
             ) : null}
           </li>
         ))}

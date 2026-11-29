@@ -6,9 +6,9 @@ gives them a way to tell the HowDoesThisLand team that a review or rewrite
 doesn't land, what they want next, or what broke, right where it happens
 (f-feedback).
 
-This page covers **the report and the writer's routes** (t-114). The
-"Doesn't land with me" control and the Feedback entry (t-115), the feedback
-conversation (t-116), the admin inbox (t-117), the review behind a report
+This page covers **the report and the writer's routes** (t-114), and the
+"Doesn't land with me" control, the Feedback entry and Your feedback
+(t-115). The feedback conversation (t-116), the admin inbox (t-117), the review behind a report
 (t-118) and calibration candidates (t-119) add their sections as they land.
 
 ## The report
@@ -79,6 +79,35 @@ writer who has left from opening its review to the team. Withdrawing works
 from anywhere. Granting on a report whose review is gone (none, deleted or
 purged) is 409 `NO_REVIEW_TO_SHARE`, and such a report reads `reviewAccess:
 false` whatever the stored flag says.
+
+## Where a writer sends it (t-115)
+
+Two ways in, one form (`components/app/feedback/feedback-form.tsx`):
+
+- **"Doesn't land with me"** (`DoesntLand`, a client island) on a review's
+  web report, never in its `print` or `shared` variant: on the verdict, each
+  margin note (`copy`, `note-N`), each recommendation (`recommendations`,
+  `rec-N`), each appeal (`dimensions`, the appeal's id, under its heading)
+  and each dimension (`dimensions`, `dim-<id>`, in its row). The report
+  renders them only when the page gives it the review's id
+  (`<Report assessmentId>`); it stays a server component. The rewrite drawer
+  puts one on each rewrite that has ended, as a `rewrite` report naming it.
+- **Feedback** in the app nav: `/feedback`, the same form with no review,
+  for requests, bugs, praise and anything else. The nav holds links only, so
+  it is a page rather than a dialog opened in place.
+
+The form offers `review` and `rewrite` only where there is one to name
+(`kindsFor`), presets the kind from the way in, and, about a review, asks
+**"You may look at this review"**: off unless ticked, and sent as chosen. It
+says the HowDoesThisLand team reads it, and shows a failed send with
+`<SaveError>`.
+
+**Your feedback** (`/settings/feedback`, linked from a section at the foot of
+`/settings`) lists what the writer sent, newest first, from one
+`GET /api/v1/feedback`, with a switch granting or withdrawing review access
+through `PATCH /api/v1/feedback/{id}`. A refused grant (from another
+workspace, or for a review since deleted) shows the route's words. A report
+there cannot be withdrawn: only its review access changes.
 
 ## Erasure: the report stays, the person goes
 

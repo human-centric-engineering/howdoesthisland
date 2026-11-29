@@ -40,6 +40,9 @@
  *
  * A refusal (no credits, over budget, too many at once) is shown beside the
  * button that was pressed, with `<SaveError>`, in the assess page's words.
+ *
+ * **Doesn't land with me** (t-115). A rewrite that has ended, finished or
+ * stopped, carries the feedback control, naming the review and that rewrite.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -82,6 +85,7 @@ import {
   type RewriteWire,
 } from '@/components/app/report/rewrite-client';
 import { BALANCED, type RewriteFocusOption } from '@/components/app/report/rewrite-focuses';
+import { DoesntLand } from '@/components/app/feedback/doesnt-land';
 
 const createdIdSchema = z.object({ id: z.string().min(1) });
 
@@ -538,6 +542,12 @@ export function RewriteDrawer({
                 {WORDS.review} calls enough {WORDS.aiReviewers} for one. The original is not
                 reviewed again.
               </FieldHelp>
+              {phase === 'ended' && shown ? (
+                <DoesntLand
+                  about={{ assessmentId, rewriteId: shown.id }}
+                  what={`the ${nameOf(shown.focus).toLowerCase()} rewrite`}
+                />
+              ) : null}
             </div>
             <SaveError failure={review.failure} />
             {review.failure && offerReviewAgain ? (
