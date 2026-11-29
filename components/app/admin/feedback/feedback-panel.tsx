@@ -36,7 +36,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { FILTER_KEYS, filterHref } from '@/components/app/admin/feedback/filters';
 import { KIND_SHORT } from '@/components/app/feedback/schemas';
-import { apiClient } from '@/lib/api/client';
+import { apiClient, APIClientError } from '@/lib/api/client';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import {
   ADMIN_FEEDBACK_ENDPOINT,
@@ -182,7 +182,9 @@ function Filters({
           Sent from{' '}
           <FieldHelp title="Dates">
             <p>
-              Reports sent on or after this day, and on or before the next one. Days are in UTC.
+              Reports sent from the start of &ldquo;Sent from&rdquo; to the end of &ldquo;Sent
+              to&rdquo;, both days included. Leave either empty for no limit that way. Days are in
+              UTC.
             </p>
           </FieldHelp>
         </Label>
@@ -263,9 +265,20 @@ function StatusForm({
   report: AdminFeedbackReport;
   onChanged: (report: AdminFeedbackReport) => void;
 }) {
+  const router = useRouter();
   const [status, setStatus] = useState(report.status);
   const [note, setNote] = useState(report.statusNote ?? '');
   const [saving, setSaving] = useState(false);
+  // The report as this form last took it. When a new read brings another
+  // version (another admin's save, erasure's scrub, or this form's own), the
+  // form takes its status and note: a draft of the old one, sent with the new
+  // version's If-Match, would pass the check and undo the change.
+  const [takenAt, setTakenAt] = useState(report.version);
+  if (takenAt !== report.version) {
+    setTakenAt(report.version);
+    setStatus(report.status);
+    setNote(report.statusNote ?? '');
+  }
   const save = useSaveFailure({
     fallback: 'The status could not be saved. Try again in a moment.',
     fields: NO_SERVER_FIELDS,
@@ -289,6 +302,9 @@ function StatusForm({
       onChanged(updated);
     } catch (err) {
       save.report(err);
+      // Changed since this page read it: read it again, so the row shows
+      // what changed and the next save carries the current version.
+      if (err instanceof APIClientError && err.code === 'STALE_RECORD') router.refresh();
     } finally {
       setSaving(false);
     }

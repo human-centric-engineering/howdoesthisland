@@ -269,6 +269,50 @@ describe('changing a status', () => {
     await user.click(row.getByRole('button', { name: 'Save' }));
 
     expect(await row.findByText(/This changed since you opened it/)).toBeInTheDocument();
+    // Read again, so the row can take the report as it now is.
+    expect(nav.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the status and note of a newer read, so a draft of the old one is not sent with the new version', async () => {
+    const { user, rerender } = (() => {
+      const u = userEvent.setup();
+      const r = render(<FeedbackPanel initial={LIST} filters={{}} />);
+      return { user: u, rerender: r.rerender };
+    })();
+    // Another admin moved it and wrote a note; the page was read again.
+    const moved = {
+      ...DISPUTE,
+      status: 'actioned' as const,
+      statusNote: 'Fixed in 0.7',
+      version: '"v2"',
+    };
+    rerender(<FeedbackPanel initial={{ ...LIST, reports: [moved, GONE] }} filters={{}} />);
+
+    const row = rowOf(DISPUTE.message);
+    expect(row.getByLabelText('Status')).toHaveValue('actioned');
+    expect(row.getByLabelText(/Note/, { selector: 'textarea' })).toHaveValue('Fixed in 0.7');
+    // Nothing of the admin's own to send.
+    expect(row.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.selectOptions(row.getByLabelText('Status'), 'triaged');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+    expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${DISPUTE.id}`, {
+      body: { status: 'triaged' },
+      options: { headers: { 'If-Match': '"v2"' } },
+    });
+  });
+
+  it('does not read again for a refusal that is not about the version', async () => {
+    vi.mocked(apiClient.patch).mockRejectedValue(
+      new APIClientError('Feedback not found', 'NOT_FOUND', 404)
+    );
+    const { user } = setup();
+    const row = rowOf(GONE.message);
+
+    await user.selectOptions(row.getByLabelText('Status'), 'actioned');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    await row.findByText('Feedback not found');
+    expect(nav.refresh).not.toHaveBeenCalled();
   });
 
   it('shows a refused save beside Save, and keeps what was typed', async () => {
