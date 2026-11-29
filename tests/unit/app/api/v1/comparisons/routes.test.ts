@@ -55,6 +55,12 @@ vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSessio
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
 let fake: FakeDb;
+// The Insights facts (t-120) are their own module (tests/unit/lib/app/insights/facts.test.ts);
+// here only that a delete records them first.
+vi.mock('@/lib/app/insights/facts', () => ({
+  recordFactsBeforeDelete: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock('@/lib/db/client', () => ({
   get prisma() {
     return {
@@ -151,6 +157,7 @@ import { JudgeRunError } from '@/lib/app/judges/run-judge';
 import { comparisonDetailSchema, comparisonSummarySchema } from '@/lib/app/api/registry';
 import { forgetSpendCaps } from '@/lib/orchestration/llm/spend-caps';
 import { RUNNING_PER_WORKSPACE } from '@/lib/app/assessments/limits';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 
 const WS_A = 'org-a';
 const WS_B = 'org-b';
@@ -914,6 +921,16 @@ describe('POST /api/v1/comparisons — a draft that is a review the workspace ha
       [1, 'Rewrite'],
     ]);
     expect(created.drafts[0]).toMatchObject({ assessmentId: original, status: 'completed' });
+    // The original is marked as joined, the new draft not: the score lift reads it (t-120).
+    expect(
+      fake.setMembers
+        .filter((m) => m.setId === created.id)
+        .map((m) => [m.position, m.reused])
+        .sort()
+    ).toEqual([
+      [0, true],
+      [1, false],
+    ]);
     // One new review, of the rewrite; the original is not run again.
     expect(fake.assessments).toHaveLength(reviewsBefore + 1);
     expect(fake.contents.at(-1)).toMatchObject({ text: DRAFT_B, title: 'Rewrite' });
@@ -1176,5 +1193,21 @@ describe('GET and DELETE', () => {
     expect(fake.assessments).toHaveLength(2);
     expect((await getOne(id)).status).toBe(404);
     expect((await del(id)).status).toBe(404);
+  });
+
+  it('records its Insights fact while the comparison still exists, before deleting it (t-120)', async () => {
+    const { id } = await compare({ drafts: drafts(DRAFT_A, DRAFT_B) });
+    await settle();
+    let present: string[] = [];
+    vi.mocked(recordFactsBeforeDelete).mockImplementationOnce(() => {
+      present = fake.sets.map((s) => String(s.id));
+      return Promise.resolve();
+    });
+
+    expect((await del(id)).status).toBe(200);
+
+    expect(recordFactsBeforeDelete).toHaveBeenCalledWith({ setIds: [id] });
+    expect(present).toEqual([id]);
+    expect(fake.sets).toEqual([]);
   });
 });

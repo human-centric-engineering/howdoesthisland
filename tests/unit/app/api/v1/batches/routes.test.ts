@@ -61,6 +61,12 @@ vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSessio
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
 let fake: FakeDb;
+// The Insights facts (t-120) are their own module (tests/unit/lib/app/insights/facts.test.ts);
+// here only that a delete records them first.
+vi.mock('@/lib/app/insights/facts', () => ({
+  recordFactsBeforeDelete: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock('@/lib/db/client', () => ({
   get prisma() {
     return {
@@ -175,6 +181,7 @@ import { sweepFinishedEvents } from '@/lib/app/events/notify';
 import { purgeExpiredContent } from '@/lib/app/retention/purge';
 import { recoverAssessments } from '@/lib/app/assessments/recover';
 import { BATCH_FINISHED } from '@/lib/app/events/types';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 
 const WS_A = 'org-a';
 const WS_B = 'org-b';
@@ -1225,5 +1232,21 @@ describe('GET and DELETE', () => {
     expect(fake.sets).toEqual([]);
     expect(fake.assessments).toHaveLength(2);
     expect((await getOne(id)).status).toBe(404);
+  });
+
+  it('records its Insights fact while the batch still exists, before deleting it (t-120)', async () => {
+    const { id } = await batch({ items: texts(DRAFT_A, DRAFT_B) });
+    await settle();
+    let present: string[] = [];
+    vi.mocked(recordFactsBeforeDelete).mockImplementationOnce(() => {
+      present = fake.sets.map((s) => String(s.id));
+      return Promise.resolve();
+    });
+
+    expect((await del(id)).status).toBe(200);
+
+    expect(recordFactsBeforeDelete).toHaveBeenCalledWith({ setIds: [id] });
+    expect(present).toEqual([id]);
+    expect(fake.sets).toEqual([]);
   });
 });

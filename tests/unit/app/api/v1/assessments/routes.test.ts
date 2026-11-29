@@ -51,6 +51,12 @@ vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSessio
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
 let fake: FakeDb;
+// The Insights facts (t-120) are their own module (tests/unit/lib/app/insights/facts.test.ts);
+// here only that a delete records them first.
+vi.mock('@/lib/app/insights/facts', () => ({
+  recordFactsBeforeDelete: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock('@/lib/db/client', () => ({
   get prisma() {
     return {
@@ -152,6 +158,7 @@ import { assessmentDetailSchema, ephemeralAssessmentSchema } from '@/lib/app/api
 import { forgetSpendCaps } from '@/lib/orchestration/llm/spend-caps';
 import { MAX_REVIEW_FILE_BYTES } from '@/lib/app/assessments/limits';
 import { MAX_UPLOAD_BODY_BYTES } from '@/lib/app/intake/upload';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 
 const WS_A = 'org-a';
 const WS_B = 'org-b';
@@ -1657,6 +1664,21 @@ describe('DELETE /api/v1/assessments/{id}', () => {
 
     expect(await code(await del(String(a.id)))).toEqual({ status: 404, code: 'NOT_FOUND' });
     expect(await code(await getOne(String(a.id)))).toEqual({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('records its Insights facts while the review still exists, before deleting it (t-120)', async () => {
+    const a = fake.seed({ status: 'COMPLETED' });
+    let present: string[] = [];
+    vi.mocked(recordFactsBeforeDelete).mockImplementationOnce(() => {
+      present = fake.assessments.map((r) => String(r.id));
+      return Promise.resolve();
+    });
+
+    expect((await del(String(a.id))).status).toBe(200);
+
+    expect(recordFactsBeforeDelete).toHaveBeenCalledWith({ assessmentIds: [String(a.id)] });
+    expect(present).toContain(String(a.id));
+    expect(fake.assessments).toEqual([]);
   });
 
   it('404, not 500, for a delete that lost a race with another', async () => {
