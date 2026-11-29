@@ -141,4 +141,37 @@ describe('CandidateForm', () => {
     expect(screen.getByText(/only while the writer lets the team see/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark as a candidate' })).not.toBeInTheDocument();
   });
+
+  it('keeps the draft after a stale save when the stored note did not change', async () => {
+    vi.mocked(apiClient.put).mockRejectedValue(
+      new APIClientError('This changed since you opened it.', 'STALE_RECORD', 412)
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(<CandidateForm report={MARKED} />);
+    await user.clear(noteBox());
+    await user.type(noteBox(), 'Ethos should be high.');
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await screen.findByText(/This changed since you opened it/);
+
+    // Another admin changed only the status: the note is as it was.
+    rerender(<CandidateForm report={{ ...MARKED, status: 'triaged', version: '"v5"' }} />);
+
+    expect(noteBox()).toHaveValue('Ethos should be high.');
+  });
+
+  it('gives the draft way to a note another admin saved', () => {
+    const { rerender } = render(<CandidateForm report={MARKED} />);
+
+    rerender(
+      <CandidateForm
+        report={{
+          ...MARKED,
+          calibration: { ...MARKED.calibration!, note: 'Pathos is the problem.' },
+          version: '"v6"',
+        }}
+      />
+    );
+
+    expect(noteBox()).toHaveValue('Pathos is the problem.');
+  });
 });

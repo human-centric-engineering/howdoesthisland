@@ -39,12 +39,18 @@ export function CandidateForm({ report: initial }: CandidateFormProps) {
   const [report, setReport] = useState(initial);
   const [note, setNote] = useState(initial.calibration?.note ?? '');
   const [saving, setSaving] = useState(false);
-  // A new read (a refresh after a stale save) brings the report as it now is.
+  // A new read (a refresh after a refused save) brings the report as it now
+  // is, with its version. The draft is kept unless the stored note itself
+  // changed: then the conflict was elsewhere (a status change), and saving
+  // the draft under the new version undoes nobody's note. When another admin
+  // (or erasure) changed the note, the draft gives way to theirs.
   const [readFrom, setReadFrom] = useState(initial);
   if (readFrom !== initial) {
     setReadFrom(initial);
     setReport(initial);
-    setNote(initial.calibration?.note ?? '');
+    if ((initial.calibration?.note ?? null) !== (report.calibration?.note ?? null)) {
+      setNote(initial.calibration?.note ?? '');
+    }
   }
   const save = useSaveFailure({
     fallback: 'The calibration mark could not be saved. Try again in a moment.',
