@@ -84,6 +84,7 @@ export function FeedbackForm({
   idPrefix = 'feedback',
   onSent,
   onCancel,
+  onSendingChange,
 }: {
   /** The review, and the part of it, the report is about; none from the Feedback page. */
   about?: FeedbackAbout | null;
@@ -95,6 +96,12 @@ export function FeedbackForm({
   onSent?: () => void;
   /** Shown as Cancel when given: the dialog's way out. */
   onCancel?: () => void;
+  /**
+   * Told when a send starts and ends, so the dialog can refuse to close
+   * mid-send: closed then, the writer never sees it was stored, and sends it
+   * again.
+   */
+  onSendingChange?: (sending: boolean) => void;
 }) {
   const kinds = kindsFor(about);
   const [isSending, setIsSending] = useState(false);
@@ -121,18 +128,23 @@ export function FeedbackForm({
     setError,
   });
 
+  const sending = (on: boolean) => {
+    setIsSending(on);
+    onSendingChange?.(on);
+  };
+
   const onSubmit = async (data: FeedbackFormInput) => {
-    setIsSending(true);
+    sending(true);
     try {
       await apiClient.post<unknown>(FEEDBACK_ENDPOINT, { body: feedbackBody(data, about) });
     } catch (err) {
       save.report(err);
-      setIsSending(false);
+      sending(false);
       return;
     }
     // Stored from here: nothing below may read as a failed send, or sending
     // again would make a second report.
-    setIsSending(false);
+    sending(false);
     setSent(true);
     onSent?.();
   };
@@ -179,7 +191,8 @@ export function FeedbackForm({
       onSubmit={save.submit(handleSubmit(onSubmit, save.invalid))}
       className="space-y-5"
     >
-      <fieldset className="space-y-2" disabled={isSending}>
+      {/* Not disabled as a whole: its help stays open to the writer mid-send. */}
+      <fieldset className="space-y-2">
         <legend className="mb-2 flex items-center gap-1 text-sm font-medium">
           What is it about?
           <FieldHelp title="What it is about" ariaLabel="About what it is about">
@@ -203,7 +216,13 @@ export function FeedbackForm({
         </legend>
         {kinds.map((k) => (
           <div key={k} className="flex items-center gap-2 text-sm">
-            <input type="radio" id={`${idPrefix}-kind-${k}`} value={k} {...register('kind')} />
+            <input
+              type="radio"
+              id={`${idPrefix}-kind-${k}`}
+              value={k}
+              disabled={isSending}
+              {...register('kind')}
+            />
             <label htmlFor={`${idPrefix}-kind-${k}`}>{KIND_LABEL[k]}</label>
           </div>
         ))}
@@ -211,7 +230,17 @@ export function FeedbackForm({
       </fieldset>
 
       <div className="space-y-2">
-        <Label htmlFor={messageId}>Your note</Label>
+        <div className="flex items-center gap-1">
+          <Label htmlFor={messageId}>Your note</Label>
+          <FieldHelp title="Your note" ariaLabel="About your note">
+            <p>
+              What you think, in your own words, up to{' '}
+              {MAX_FEEDBACK_MESSAGE.toLocaleString('en-GB')} characters. The HowDoesThisLand team
+              reads it, and it is kept even if you later delete your account, with your name and
+              contact details taken out.
+            </p>
+          </FieldHelp>
+        </div>
         <Textarea
           id={messageId}
           rows={5}

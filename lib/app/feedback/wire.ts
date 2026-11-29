@@ -5,6 +5,12 @@
  */
 import { z } from 'zod';
 
+/**
+ * The most reports a writer may list at once, newest first. Here, not with
+ * the query, so Your feedback can say when it shows only these (t-115).
+ */
+export const MAX_LISTED_REPORTS = 200;
+
 /** The longest a feedback message may be, in characters. */
 export const MAX_FEEDBACK_MESSAGE = 4000;
 

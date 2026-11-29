@@ -18,6 +18,7 @@ import { lockSubjects } from '@/lib/privacy/erased-subjects';
 import { isForeignKeyFailure } from '@/lib/app/assessments/prisma-errors';
 import { requireOrgId } from '@/lib/tenancy/context';
 import {
+  MAX_LISTED_REPORTS,
   reportSectionSchema,
   type CreateFeedbackBody,
   type FeedbackKindWire,
@@ -49,9 +50,6 @@ const STATUS_FROM_DB: Record<FeedbackStatus, FeedbackReportWire['status']> = {
   ACTIONED: 'actioned',
   WONT_DO: 'wont_do',
 };
-
-/** The most reports a writer may list at once, newest first. */
-export const MAX_LISTED_REPORTS = 200;
 
 /** A stored report, as its writer sees it. */
 export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {

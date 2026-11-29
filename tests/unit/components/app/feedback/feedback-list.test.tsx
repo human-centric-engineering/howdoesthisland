@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { FeedbackList } from '@/components/app/feedback/feedback-list';
+import { MAX_LISTED_REPORTS } from '@/lib/app/feedback/wire';
 import { YourFeedbackSection } from '@/components/app/feedback/your-feedback-section';
 import {
   feedbackFetch,
@@ -121,8 +122,9 @@ describe('FeedbackList', () => {
   it('links to a review only in the workspace the writer is in, and says where the others are', () => {
     vi.stubGlobal('fetch', feedbackFetch({}));
     const workspaces = [
-      { id: 'ws_a', name: 'Acme', active: true },
-      { id: 'ws_b', name: 'Bravo', active: false },
+      { id: 'ws_a', name: 'Acme', status: 'ACTIVE' as const, active: true },
+      { id: 'ws_b', name: 'Bravo', status: 'ACTIVE' as const, active: false },
+      { id: 'ws_s', name: 'Sierra', status: 'SUSPENDED' as const, active: false },
     ];
     render(
       <FeedbackList
@@ -131,10 +133,12 @@ describe('FeedbackList', () => {
           report({ id: 'here', workspaceId: 'ws_a', assessmentId: 'asm_here' }),
           report({ id: 'there', workspaceId: 'ws_b', assessmentId: 'asm_there' }),
           report({ id: 'gone', workspaceId: 'ws_left', assessmentId: 'asm_gone' }),
+          report({ id: 'held', workspaceId: 'ws_s', assessmentId: 'asm_held' }),
+          report({ id: 'on', workspaceId: 'ws_b', assessmentId: 'asm_on', reviewAccess: true }),
         ]}
       />
     );
-    const [here, there, gone] = rows();
+    const [here, there, gone, held, on] = rows();
     expect(within(here).getByRole('link', { name: 'The review it is about' })).toHaveAttribute(
       'href',
       '/assessments/asm_here'
@@ -143,8 +147,13 @@ describe('FeedbackList', () => {
     expect(there).toHaveTextContent('The review is in Bravo. Switch to that workspace to open it.');
     expect(within(gone).queryByRole('link', { name: 'The review it is about' })).toBeNull();
     expect(gone).toHaveTextContent('The review is in a workspace you have left.');
-    // Withdrawing works from anywhere, so each keeps its switch.
-    expect(screen.getAllByRole('switch')).toHaveLength(3);
+    // A suspended workspace refuses a switch, so the row does not suggest one.
+    expect(held).toHaveTextContent('The review is in Sierra, which is suspended.');
+    expect(held).not.toHaveTextContent('Switch to that workspace');
+    // A grant works only where the writer is; withdrawing works from anywhere.
+    expect(within(here).getByRole('switch')).toBeEnabled();
+    for (const row of [there, gone, held]) expect(within(row).getByRole('switch')).toBeDisabled();
+    expect(within(on).getByRole('switch')).toBeEnabled();
   });
 
   it('names a refused report by the text its row shows, cut by character', async () => {
@@ -160,6 +169,39 @@ describe('FeedbackList', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(`${'a'.repeat(39)}😀…`);
     expect(alert).not.toHaveTextContent('The long original words');
+  });
+
+  it('keeps one row’s refusal shown while another row’s change lands', async () => {
+    const fetchMock = feedbackFetch({
+      patch: (id) =>
+        id === 'a'
+          ? refused(409, 'NOT_IN_REVIEW_WORKSPACE', 'Switch to the workspace this review is in')
+          : ok(report({ id, reviewAccess: true })),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <FeedbackList
+        initialReports={[report({ id: 'a', message: 'Row A.' }), report({ id: 'b' })]}
+      />
+    );
+    const [a, b] = screen.getAllByRole('switch');
+    fireEvent.click(a);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Row A.');
+    fireEvent.click(b);
+    await waitFor(() => expect(b).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Row A.');
+  });
+
+  it('says when it shows only the most recent reports', () => {
+    vi.stubGlobal('fetch', feedbackFetch({}));
+    const many = Array.from({ length: MAX_LISTED_REPORTS }, (_, i) => report({ id: `r${i}` }));
+    const { unmount } = render(<FeedbackList initialReports={many} />);
+    expect(
+      screen.getByText(`Showing the ${MAX_LISTED_REPORTS} you sent most recently.`)
+    ).toBeInTheDocument();
+    unmount();
+    render(<FeedbackList initialReports={many.slice(1)} />);
+    expect(screen.queryByText(/you sent most recently/)).toBeNull();
   });
 
   it('says where to send feedback when there is none', () => {

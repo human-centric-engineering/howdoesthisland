@@ -18,7 +18,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { apiClient } from '@/lib/api/client';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
-import { feedbackReportSchema, type FeedbackReportWire } from '@/lib/app/feedback/wire';
+import {
+  MAX_LISTED_REPORTS,
+  feedbackReportSchema,
+  type FeedbackReportWire,
+} from '@/lib/app/feedback/wire';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ClientDate } from '@/components/ui/client-date';
@@ -46,11 +50,20 @@ function opening(text: string): string {
 export interface FeedbackWorkspace {
   id: string;
   name: string;
+  status: 'ACTIVE' | 'SUSPENDED';
   active: boolean;
 }
 
-/** Where a report's review can be opened from, for the writer now. */
-type ReviewPlace = { kind: 'here' } | { kind: 'elsewhere'; name: string } | { kind: 'left' };
+/**
+ * Where a report's review can be opened from, for the writer now. Only
+ * `here` can grant the team access: the route refuses a grant from any other
+ * workspace (409), so the switch turns on only there. It turns off anywhere.
+ */
+type ReviewPlace =
+  | { kind: 'here' }
+  | { kind: 'elsewhere'; name: string }
+  | { kind: 'suspended'; name: string }
+  | { kind: 'left' };
 
 function placeOf(
   report: FeedbackReportWire,
@@ -60,7 +73,11 @@ function placeOf(
   if (!workspaces) return { kind: 'here' };
   const sentFrom = workspaces.find((w) => w.id === report.workspaceId);
   if (!sentFrom) return { kind: 'left' };
-  return sentFrom.active ? { kind: 'here' } : { kind: 'elsewhere', name: sentFrom.name };
+  if (sentFrom.active) return { kind: 'here' };
+  // A suspended workspace refuses the switch, so the row does not suggest it.
+  return sentFrom.status === 'SUSPENDED'
+    ? { kind: 'suspended', name: sentFrom.name }
+    : { kind: 'elsewhere', name: sentFrom.name };
 }
 
 export function FeedbackList({
@@ -75,9 +92,18 @@ export function FeedbackList({
   /** The reports whose change is in flight: each switch waits on its own. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const save = useSaveFailure({ fallback: 'That could not be changed. Try again in a moment.' });
+  /**
+   * The report the refusal shown is about. Switches on different rows run at
+   * once, so another row's change leaves it shown; only its own row's next
+   * change clears it.
+   */
+  const [failedFor, setFailedFor] = useState<string | null>(null);
 
   const setAccess = async (report: FeedbackReportWire, reviewAccess: boolean) => {
-    save.clear();
+    if (failedFor === null || failedFor === report.id) {
+      save.clear();
+      setFailedFor(null);
+    }
     setBusy((ids) => new Set(ids).add(report.id));
     try {
       const updated = feedbackReportSchema.parse(
@@ -88,6 +114,7 @@ export function FeedbackList({
       setReports((list) => list.map((r) => (r.id === updated.id ? updated : r)));
     } catch (err) {
       save.report(err, `Couldn’t change “${opening(shownText(report))}”`);
+      setFailedFor(report.id);
     } finally {
       setBusy((ids) => {
         const next = new Set(ids);
@@ -113,9 +140,15 @@ export function FeedbackList({
   return (
     <div className="space-y-4">
       <SaveError failure={save.failure} />
+      {initialReports.length >= MAX_LISTED_REPORTS ? (
+        <p className="text-muted-foreground text-sm">
+          Showing the {MAX_LISTED_REPORTS} you sent most recently.
+        </p>
+      ) : null}
       <ul className="divide-y rounded-md border">
         {reports.map((r) => {
           const switchId = `feedback-access-${r.id}`;
+          const place = placeOf(r, workspaces);
           return (
             <li key={r.id} className="space-y-2 p-4" data-testid="feedback-row">
               <p className="text-muted-foreground flex flex-wrap gap-x-2 font-mono text-xs uppercase">
@@ -128,12 +161,13 @@ export function FeedbackList({
               <p className="whitespace-pre-wrap">{shownText(r)}</p>
               {r.assessmentId ? (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                  <ReviewLink assessmentId={r.assessmentId} place={placeOf(r, workspaces)} />
+                  <ReviewLink assessmentId={r.assessmentId} place={place} />
                   <div className="flex items-center gap-2">
                     <Switch
                       id={switchId}
                       checked={r.reviewAccess}
-                      disabled={busy.has(r.id)}
+                      // On, it can always be turned off; off, only where a grant can work.
+                      disabled={busy.has(r.id) || (!r.reviewAccess && place.kind !== 'here')}
                       onCheckedChange={(on) => void setAccess(r, on)}
                     />
                     <Label htmlFor={switchId} className="font-normal">
@@ -171,7 +205,9 @@ function ReviewLink({ assessmentId, place }: { assessmentId: string; place: Revi
     <span className="text-muted-foreground">
       {place.kind === 'elsewhere'
         ? `The review is in ${place.name}. Switch to that workspace to open it.`
-        : 'The review is in a workspace you have left.'}
+        : place.kind === 'suspended'
+          ? `The review is in ${place.name}, which is suspended.`
+          : 'The review is in a workspace you have left.'}
     </span>
   );
 }

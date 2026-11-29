@@ -34,8 +34,12 @@ export function FeedbackDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(0);
+  /** A send in flight: closing now would hide whether it was stored. */
+  const [sending, setSending] = useState(false);
 
   const onOpenChange = (next: boolean) => {
+    // Escape, the overlay and the X all come through here: none closes it mid-send.
+    if (!next && sending) return;
     if (next) setOpened((n) => n + 1);
     setOpen(next);
   };
@@ -54,6 +58,7 @@ export function FeedbackDialog({
           kind={kind}
           idPrefix={`feedback-${opened}`}
           onCancel={() => setOpen(false)}
+          onSendingChange={setSending}
         />
       </DialogContent>
     </Dialog>
