@@ -11,10 +11,14 @@ import { render, screen } from '@testing-library/react';
 
 const requireAuth = vi.fn();
 const requireServerData = vi.fn();
+const loadServerData = vi.fn();
+const isMultiTenant = vi.fn(() => false);
 vi.mock('@/lib/auth/utils', () => ({ requireAuth: () => requireAuth() }));
 vi.mock('@/lib/api/server-load', () => ({
   requireServerData: (path: string) => requireServerData(path),
+  loadServerData: (path: string) => loadServerData(path),
 }));
+vi.mock('@/lib/tenancy/context', () => ({ isMultiTenant: () => isMultiTenant() }));
 
 import YourFeedbackPage from '@/app/(protected)/settings/feedback/page';
 import { report } from '@/tests/unit/components/app/feedback/helpers';
@@ -36,6 +40,38 @@ describe('YourFeedbackPage', () => {
       'href',
       '/feedback'
     );
+  });
+
+  it('reads the writer’s workspaces in a multi-workspace install, and links only where they are', async () => {
+    isMultiTenant.mockReturnValue(true);
+    requireServerData.mockResolvedValue({
+      data: [report({ id: 'a', workspaceId: 'ws_b' })],
+      meta: undefined,
+    });
+    loadServerData.mockResolvedValue({
+      ok: true,
+      data: {
+        orgs: [
+          { id: 'ws_a', name: 'Acme', status: 'ACTIVE', role: 'OWNER', active: true },
+          { id: 'ws_b', name: 'Bravo', status: 'ACTIVE', role: 'MEMBER', active: false },
+        ],
+      },
+      meta: undefined,
+    });
+    render(await YourFeedbackPage());
+    expect(loadServerData).toHaveBeenCalledWith('/api/v1/orgs');
+    expect(screen.getByTestId('feedback-row')).toHaveTextContent('The review is in Bravo');
+  });
+
+  it('links every review when the workspaces cannot be read', async () => {
+    isMultiTenant.mockReturnValue(true);
+    requireServerData.mockResolvedValue({
+      data: [report({ id: 'a', workspaceId: 'ws_b' })],
+      meta: undefined,
+    });
+    loadServerData.mockResolvedValue({ ok: false, failure: { kind: 'server' } });
+    render(await YourFeedbackPage());
+    expect(screen.getByRole('link', { name: 'The review it is about' })).toBeInTheDocument();
   });
 
   it('refuses a list the API answered in another shape', async () => {

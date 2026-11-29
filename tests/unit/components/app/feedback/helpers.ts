@@ -30,6 +30,7 @@ export const report = (over: Partial<FeedbackReportWire> = {}): FeedbackReportWi
   summary: null,
   assessmentId: 'asm_1',
   rewriteId: null,
+  workspaceId: 'ws_a',
   section: 'verdict',
   item: null,
   reviewAccess: false,

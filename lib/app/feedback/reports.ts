@@ -63,6 +63,7 @@ export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
     summary: row.summary,
     assessmentId: row.assessmentId,
     rewriteId: row.rewriteId,
+    workspaceId: row.workspaceId,
     section: section.success ? section.data : null,
     item: row.item,
     // A review since deleted or purged takes its access with it: there is

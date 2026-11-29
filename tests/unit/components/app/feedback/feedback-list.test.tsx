@@ -118,6 +118,50 @@ describe('FeedbackList', () => {
     );
   });
 
+  it('links to a review only in the workspace the writer is in, and says where the others are', () => {
+    vi.stubGlobal('fetch', feedbackFetch({}));
+    const workspaces = [
+      { id: 'ws_a', name: 'Acme', active: true },
+      { id: 'ws_b', name: 'Bravo', active: false },
+    ];
+    render(
+      <FeedbackList
+        workspaces={workspaces}
+        initialReports={[
+          report({ id: 'here', workspaceId: 'ws_a', assessmentId: 'asm_here' }),
+          report({ id: 'there', workspaceId: 'ws_b', assessmentId: 'asm_there' }),
+          report({ id: 'gone', workspaceId: 'ws_left', assessmentId: 'asm_gone' }),
+        ]}
+      />
+    );
+    const [here, there, gone] = rows();
+    expect(within(here).getByRole('link', { name: 'The review it is about' })).toHaveAttribute(
+      'href',
+      '/assessments/asm_here'
+    );
+    expect(within(there).queryByRole('link', { name: 'The review it is about' })).toBeNull();
+    expect(there).toHaveTextContent('The review is in Bravo: switch to it to open the review.');
+    expect(within(gone).queryByRole('link', { name: 'The review it is about' })).toBeNull();
+    expect(gone).toHaveTextContent('The review is in a workspace you have left.');
+    // Withdrawing works from anywhere, so each keeps its switch.
+    expect(screen.getAllByRole('switch')).toHaveLength(3);
+  });
+
+  it('names a refused report by the text its row shows, cut by character', async () => {
+    const fetchMock = feedbackFetch({
+      patch: () => refused(409, 'NO_REVIEW_TO_SHARE', 'Nothing to share'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const summary = `${'a'.repeat(39)}😀 and more after the cut`;
+    render(
+      <FeedbackList initialReports={[report({ message: 'The long original words.', summary })]} />
+    );
+    fireEvent.click(screen.getByRole('switch'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`${'a'.repeat(39)}😀…`);
+    expect(alert).not.toHaveTextContent('The long original words');
+  });
+
   it('says where to send feedback when there is none', () => {
     render(<FeedbackList initialReports={[]} />);
     expect(screen.getByRole('link', { name: 'send feedback' })).toHaveAttribute(

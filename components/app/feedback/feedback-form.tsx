@@ -22,6 +22,7 @@ import { z } from 'zod';
 
 import { apiClient } from '@/lib/api/client';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { WORDS } from '@/lib/app/reports/words';
 import {
   FEEDBACK_KINDS,
   MAX_FEEDBACK_MESSAGE,
@@ -179,7 +180,27 @@ export function FeedbackForm({
       className="space-y-5"
     >
       <fieldset className="space-y-2" disabled={isSending}>
-        <legend className="mb-2 text-sm font-medium">What is it about?</legend>
+        <legend className="mb-2 flex items-center gap-1 text-sm font-medium">
+          What is it about?
+          <FieldHelp title="What it is about" ariaLabel="About what it is about">
+            {about ? (
+              <p>
+                Whichever you pick, the team sees which {WORDS.review} and which part of it you sent
+                this from.
+                {about.rewriteId
+                  ? ' Only “This rewrite got it wrong” also names the rewrite you were reading.'
+                  : ''}{' '}
+                Pick what fits best: it is how the team sorts what comes in.
+              </p>
+            ) : (
+              <p>
+                Pick what fits best: it is how the team sorts what comes in. To say a {WORDS.review}{' '}
+                doesn&rsquo;t land, use &ldquo;Doesn&rsquo;t land with me&rdquo; on its report, so
+                the team knows which part you mean.
+              </p>
+            )}
+          </FieldHelp>
+        </legend>
         {kinds.map((k) => (
           <div key={k} className="flex items-center gap-2 text-sm">
             <input type="radio" id={`${idPrefix}-kind-${k}`} value={k} {...register('kind')} />

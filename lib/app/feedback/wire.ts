@@ -144,6 +144,12 @@ export const feedbackReportSchema = z.object({
   summary: z.string().nullable(),
   assessmentId: z.string().nullable(),
   rewriteId: z.string().nullable(),
+  /**
+   * The workspace it was sent from, where its review lives: the list of a
+   * writer's reports spans every workspace, and a review opens only in its
+   * own (t-115). `null` once that workspace is deleted.
+   */
+  workspaceId: z.string().nullable(),
   section: reportSectionSchema.nullable(),
   item: z.string().nullable(),
   reviewAccess: z.boolean(),

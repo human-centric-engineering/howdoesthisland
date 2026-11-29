@@ -9,6 +9,10 @@
  * A grant is asked in the review's own workspace; from another, or for a
  * review since deleted, the route refuses (409), and its words are shown
  * above the list, naming the report. Withdrawing works from anywhere.
+ *
+ * The list spans every workspace, but a review opens only in its own, so
+ * "The review it is about" links only where the writer is now; elsewhere the
+ * row names the workspace to switch to, or says they have left it.
  */
 import { useState } from 'react';
 import Link from 'next/link';
@@ -29,11 +33,44 @@ const STATUS_LABEL: Readonly<Record<FeedbackReportWire['status'], string>> = {
   wont_do: 'Read, not acted on',
 };
 
-/** The first words of a note, to name its report in a refusal. */
-const opening = (message: string): string =>
-  message.length > 40 ? `${message.slice(0, 40).trimEnd()}…` : message;
+/** What a row shows of a report: the summary the writer confirmed, else what they wrote. */
+const shownText = (r: FeedbackReportWire): string => r.summary ?? r.message;
 
-export function FeedbackList({ initialReports }: { initialReports: FeedbackReportWire[] }) {
+/** The first words of what a row shows, to name its report in a refusal. Cut by character, never mid-emoji. */
+function opening(text: string): string {
+  const chars = Array.from(text);
+  return chars.length > 40 ? `${chars.slice(0, 40).join('').trimEnd()}…` : text;
+}
+
+/** One of the writer's workspaces, as `GET /api/v1/orgs` lists them. */
+export interface FeedbackWorkspace {
+  id: string;
+  name: string;
+  active: boolean;
+}
+
+/** Where a report's review can be opened from, for the writer now. */
+type ReviewPlace = { kind: 'here' } | { kind: 'elsewhere'; name: string } | { kind: 'left' };
+
+function placeOf(
+  report: FeedbackReportWire,
+  workspaces: readonly FeedbackWorkspace[] | null
+): ReviewPlace {
+  // One workspace, or the list could not be read: every review is linked.
+  if (!workspaces) return { kind: 'here' };
+  const sentFrom = workspaces.find((w) => w.id === report.workspaceId);
+  if (!sentFrom) return { kind: 'left' };
+  return sentFrom.active ? { kind: 'here' } : { kind: 'elsewhere', name: sentFrom.name };
+}
+
+export function FeedbackList({
+  initialReports,
+  workspaces = null,
+}: {
+  initialReports: FeedbackReportWire[];
+  /** The writer's workspaces in a multi-workspace install; `null` links every review. */
+  workspaces?: readonly FeedbackWorkspace[] | null;
+}) {
   const [reports, setReports] = useState(initialReports);
   /** The reports whose change is in flight: each switch waits on its own. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -50,7 +87,7 @@ export function FeedbackList({ initialReports }: { initialReports: FeedbackRepor
       );
       setReports((list) => list.map((r) => (r.id === updated.id ? updated : r)));
     } catch (err) {
-      save.report(err, `Couldn’t change “${opening(report.message)}”`);
+      save.report(err, `Couldn’t change “${opening(shownText(report))}”`);
     } finally {
       setBusy((ids) => {
         const next = new Set(ids);
@@ -88,15 +125,10 @@ export function FeedbackList({ initialReports }: { initialReports: FeedbackRepor
                 <span aria-hidden="true">·</span>
                 <span>{STATUS_LABEL[r.status]}</span>
               </p>
-              <p className="whitespace-pre-wrap">{r.summary ?? r.message}</p>
+              <p className="whitespace-pre-wrap">{shownText(r)}</p>
               {r.assessmentId ? (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                  <Link
-                    href={`/assessments/${encodeURIComponent(r.assessmentId)}`}
-                    className="underline"
-                  >
-                    The review it is about
-                  </Link>
+                  <ReviewLink assessmentId={r.assessmentId} place={placeOf(r, workspaces)} />
                   <div className="flex items-center gap-2">
                     <Switch
                       id={switchId}
@@ -123,5 +155,23 @@ export function FeedbackList({ initialReports }: { initialReports: FeedbackRepor
         })}
       </ul>
     </div>
+  );
+}
+
+/** "The review it is about": a link where it opens, otherwise where it is. */
+function ReviewLink({ assessmentId, place }: { assessmentId: string; place: ReviewPlace }) {
+  if (place.kind === 'here') {
+    return (
+      <Link href={`/assessments/${encodeURIComponent(assessmentId)}`} className="underline">
+        The review it is about
+      </Link>
+    );
+  }
+  return (
+    <span className="text-muted-foreground">
+      {place.kind === 'elsewhere'
+        ? `The review is in ${place.name}: switch to it to open the review.`
+        : 'The review is in a workspace you have left.'}
+    </span>
   );
 }

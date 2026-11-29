@@ -100,6 +100,8 @@ describe('FeedbackForm — about a review', () => {
     const onRewrite = { assessmentId: 'asm_1', rewriteId: 'rw_1' };
     const { unmount } = render(<FeedbackForm about={onRewrite} kind="rewrite" />);
     expect(screen.getByRole('radio', { name: 'This rewrite got it wrong' })).toBeChecked();
+    // What each kind attaches is said beside the choice.
+    expect(screen.getByRole('button', { name: 'About what it is about' })).toBeInTheDocument();
     write('It lost the offer.');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(posts()).toHaveLength(1));

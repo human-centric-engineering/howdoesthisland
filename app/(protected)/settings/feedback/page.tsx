@@ -5,11 +5,20 @@
  *
  * A thin shell over `GET /api/v1/feedback` (t-114); `FeedbackList` does the
  * writes. Under `/settings`, which core's proxy already protects.
+ *
+ * In a multi-workspace install it also reads the writer's workspaces
+ * (`GET /api/v1/orgs`), as the API-keys page does: a review opens only in its
+ * own workspace, so the list links to one only there and otherwise names the
+ * workspace to switch to. A read that fails links to every review, as a
+ * single-workspace install does.
  */
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth/utils';
-import { requireServerData } from '@/lib/api/server-load';
+import { API } from '@/lib/api/endpoints';
+import { loadServerData, requireServerData } from '@/lib/api/server-load';
+import { isMultiTenant } from '@/lib/tenancy/context';
+import { workspaceListSchema } from '@/components/app/workspaces/schemas';
 import { FeedbackList } from '@/components/app/feedback/feedback-list';
 import {
   FEEDBACK_ENDPOINT,
@@ -24,8 +33,13 @@ export const metadata: Metadata = {
 
 export default async function YourFeedbackPage() {
   await requireAuth();
-  const loaded = await requireServerData<unknown>(FEEDBACK_ENDPOINT);
+  const [loaded, orgs] = await Promise.all([
+    requireServerData<unknown>(FEEDBACK_ENDPOINT),
+    isMultiTenant() ? loadServerData<unknown>(API.ORGS.LIST) : null,
+  ]);
   const reports = feedbackListSchema.parse(loaded.data);
+  const parsedOrgs = orgs?.ok ? workspaceListSchema.safeParse(orgs.data) : null;
+  const workspaces = parsedOrgs?.success ? parsedOrgs.data.orgs : null;
 
   return (
     <div className="space-y-8">
@@ -45,7 +59,7 @@ export default async function YourFeedbackPage() {
           .
         </p>
       </div>
-      <FeedbackList initialReports={reports} />
+      <FeedbackList initialReports={reports} workspaces={workspaces} />
     </div>
   );
 }
