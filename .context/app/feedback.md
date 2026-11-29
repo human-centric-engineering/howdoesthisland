@@ -9,8 +9,8 @@ doesn't land, what they want next, or what broke, right where it happens
 This page covers **the report and the writer's routes** (t-114), the
 "Doesn't land with me" control, the Feedback entry and Your feedback
 (t-115), the feedback conversation (t-116) and the feedback inbox (t-117).
-What a report is about, shared with the writer's agreement (t-118), has its
-section; calibration candidates (t-119) add theirs as they land.
+What a report is about, shared with the writer's agreement (t-118), and
+calibration candidates (t-119) have their sections.
 
 ## The report
 
@@ -31,6 +31,9 @@ section; calibration candidates (t-119) add theirs as they land.
 | `status`                 | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
 | `statusNote`             | The team's note on where it stands, set in the inbox (t-117).                                                                        |
 | `statusChangedAt`        | When `status` last changed, or none if it never has.                                                                                 |
+| `calibrationCandidate`   | Whether the team marked it as a calibration candidate (t-119).                                                                       |
+| `calibrationNote`        | The team's note on what the judges should have said (t-119).                                                                         |
+| `calibrationMarkedAt`    | When it was marked, or none while it is not a candidate.                                                                             |
 | `userId`, `workspaceId`  | Who sent it, and the workspace they sent it from.                                                                                    |
 
 A section or item is keyed on the report's ids, never on a section's
@@ -386,13 +389,63 @@ what they say.
 the review alone, and carrying it over would have widened their consent to
 their conversation without asking.
 
+## Calibration candidates (t-119)
+
+A writer's disagreement with a review is a test case for the judges. **The
+team marks a disputed review as a calibration candidate, with a note on what
+the judges should have said** (owner ruling, 2026-11-29), and turns it into a
+case by hand later (`.context/app/calibration.md`).
+
+| Route                                            | What it does                                                                                 |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/feedback/{id}`                | One report as the inbox lists it, with its `version`.                                        |
+| `PUT /api/v1/admin/feedback/{id}/calibration`    | `{ note }`: mark it, or change the note on one already marked. The date it was marked stays. |
+| `DELETE /api/v1/admin/feedback/{id}/calibration` | Take the mark and its note off.                                                              |
+
+Both writes need `If-Match`, like the status change. The version covers the
+status and its note and the mark and its note, so a page loaded before
+another admin's save, or before erasure scrubbed a note, is refused (412).
+Every write takes the same row lock (`lockedSave` in
+`lib/app/feedback/admin.ts`).
+
+**Marked only while the team can see the review.** `PUT` asks
+`reportContext` (the rule the team's view applies) and refuses with 409
+`REVIEW_NOT_SHARED` unless the review itself is shown: the writer agreed,
+has not been erased, is still in the workspace, and the review is there
+with its report. A report whose review is gone but whose conversation is
+still shared does not count, because calibration tests the judges. The
+grant is checked again under the row lock, so a withdrawal that lands in
+between is not written over. `DELETE` needs none of that, so a mark on a
+review the writer has since withdrawn can be cleared.
+
+**Withdrawal keeps the mark and flags it.** The inbox computes
+`stillShared` for each candidate the same way it computes
+`canMarkCandidate`: the grant, the writer, their membership (one query for
+the page) and the review. Once it is false, the inbox and the report's page
+say not to make it into a case. Clearing it automatically was rejected,
+because that would quietly drop the team's note. A case already merged into
+the set stays, since it never held the writer's text.
+
+**Nothing of the review is stored.** Only the mark, the note and the date
+are written. The review is read to check it, then dropped. The note is the
+team's words, not the writer's copy.
+
+**The note is the writer's too**, like the status note: it is in their
+subject export, and erasure scrubs it. The mark itself stays after erasure.
+With the grant withdrawn, it reads as no longer shared.
+
+**Where.** "Calibration candidate" on `/admin/feedback/{id}` (the page "See
+what it's about" opens) marks it, changes the note and takes it off. The
+inbox shows the mark and the note in the row, with a "Calibration" filter
+(`candidate=yes`).
+
 ## Erasure: the report stays, the person goes
 
 Erasing a writer keeps their reports, so the inbox and its counts stay true
 (owner, 2026-11-29). `userId` sets null with the user row, which drops the
 link but not the words, so first `lib/app/feedback/erasure.ts`, the app's
 erasure hook (`lib/app/erasure.ts`), scrubs each report's `message` and
-`summary`, and the team's `statusNote` (t-117), inside the erasure
+`summary`, the team's `statusNote` (t-117) and `calibrationNote` (t-119), inside the erasure
 transaction, replacing with `[removed]`:
 
 - the writer's name, and the parts of it that follow it (a surname alone);
