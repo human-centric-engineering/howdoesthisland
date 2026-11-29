@@ -76,8 +76,9 @@ are still arriving, and every row the purge deletes was already eligible.
 **What a writer deletes is recorded as it stands.**
 
 - A review that has ended is recorded as it goes, settled or not, since
-  nothing will settle it later. So are its rewrites, a running one included,
-  since they go with it.
+  nothing will settle it later. So are its rewrites that have ended. One still
+  running has nothing final to record: it goes with the review, and its delete
+  is counted (t-121).
 - A comparison or batch being deleted is recorded even with reviews still
   running, with the scores it has, because its row is about to go. Only a set
   of the kind the delete is for is recorded: `DELETE /api/v1/batches/{id}`
@@ -156,10 +157,24 @@ reviews kept nowhere (`store: false`, which leave no row) are counted actions
   comparison. When the comparison is recorded later, it counts the draft in
   `members` but its scores are gone from the lift. The draft's own `REVIEW`
   fact keeps them.
+- **A delete that fails after its facts are written** leaves the row with a
+  fact recorded as it stood. For a cancelled review whose last judges were
+  still landing, that fact misses whatever they add. Writing the facts inside
+  the delete instead would let a failure to write them stop the writer's
+  delete.
 - **An original deleted from a comparison that is still running** takes the
   lift with it: when the comparison is recorded, it has no original to
   measure against. Recording the comparison early instead would freeze it
   before its drafts finish, which loses more.
+
+## Cost
+
+The hourly pass finds what is unrecorded by an anti-join (`insightFact: null`)
+over everything the workspace still keeps: its settled reviews, ended
+rewrites, shares and sets. That stays small while workspaces keep months, not
+years. Bound it by a watermark once a workspace keeps more than about 100,000
+reviews, or once the tick's log line shows the pass taking more than a few
+seconds.
 
 ## Tests
 

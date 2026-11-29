@@ -127,16 +127,25 @@ const fake = vi.hoisted(() => {
     return [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(0, take);
   };
   type Args = { where: Record<string, unknown>; take?: number; orderBy?: unknown };
-  const LIVE = ['QUEUED', 'RUNNING'];
-  /** The set filter the code sends for "ended": none of its members' reviews live. */
-  const ENDED_SET = JSON.stringify({ none: { assessment: { status: { in: LIVE } } } });
-  const ended = (set: SetRow) =>
-    db.members
+  /**
+   * The set filter the code sends for "ended": no member whose review is not
+   * settled (`{ none: { assessment: { is: { NOT: settled } } } }`).
+   */
+  const settledOf = (members: unknown) => {
+    const c = members as { none?: { assessment?: { is?: { NOT?: Record<string, unknown> } } } };
+    const rule = c.none?.assessment?.is?.NOT;
+    if (!rule || Object.keys(c).join() !== 'none') throw new Error('unmodelled members filter');
+    return rule;
+  };
+  const ended = (set: SetRow, members: unknown) => {
+    const rule = settledOf(members);
+    return db.members
       .filter((m) => m.setId === set.id)
       .every((m) => {
         const r = db.reviews.find((x) => x.id === m.assessmentId);
-        return !r || !LIVE.includes(r.status);
+        return !r || reviewMatches(r, rule);
       });
+  };
   const holds = (set: SetRow, ids: string[]) =>
     db.members.some(
       (m) => m.setId === set.id && m.assessmentId !== null && ids.includes(m.assessmentId)
@@ -146,18 +155,13 @@ const fake = vi.hoisted(() => {
     if (where.id !== undefined) {
       return inList(where.id, set.id) && (where.kind === undefined || where.kind === set.kind);
     }
-    if (where.members !== undefined) {
-      if (JSON.stringify(where.members) !== ENDED_SET) throw new Error('unmodelled members filter');
-      return ended(set);
-    }
+    if (where.members !== undefined) return ended(set, where.members);
     const and = where.AND as [
       Record<string, unknown>,
       { members: { some: { assessmentId: { in: string[] } } } },
     ];
-    if (!Array.isArray(and) || JSON.stringify(and[0].members) !== ENDED_SET) {
-      throw new Error('unmodelled set filter');
-    }
-    return ended(set) && holds(set, and[1].members.some.assessmentId.in);
+    if (!Array.isArray(and)) throw new Error('unmodelled set filter');
+    return ended(set, and[0].members) && holds(set, and[1].members.some.assessmentId.in);
   };
   /**
    * A review's `where`: scoped (`id` and `status: { in }`), or the shared
@@ -592,7 +596,7 @@ describe('recordInsightFacts: rewrites and shares', () => {
     expect(byId.get('w-plain')).toMatchObject({ coached: false });
   });
 
-  it('records a rewrite still running as it stands when its review is deleted, and not otherwise', async () => {
+  it('records no rewrite still running, even when its review is being deleted', async () => {
     db.reviews = [review('r-1')];
     db.rewrites = [
       {
@@ -607,13 +611,25 @@ describe('recordInsightFacts: rewrites and shares', () => {
       },
     ];
 
-    await recordInsightFacts();
+    await recordFactsBeforeDelete({ assessmentIds: ['r-1'] });
+
+    // The review is recorded; the rewrite had nothing final to record.
+    expect(factsOf('REVIEW')).toHaveLength(1);
     expect(factsOf('REWRITE')).toHaveLength(0);
+  });
+
+  it("records every share of a review being deleted, past one round's worth", async () => {
+    db.reviews = [review('r-1')];
+    db.shares = Array.from({ length: FACTS_BATCH + 2 }, (_, i) => ({
+      id: `s-${i}`,
+      orgId: A,
+      assessmentId: 'r-1',
+      createdAt: new Date(at(11).getTime() + i * 1000),
+    }));
 
     await recordFactsBeforeDelete({ assessmentIds: ['r-1'] });
-    expect(factsOf('REWRITE')).toEqual([
-      expect.objectContaining({ rewriteId: 'w-running', status: 'RUNNING', finishedAt: null }),
-    ]);
+
+    expect(factsOf('SHARE')).toHaveLength(FACTS_BATCH + 2);
   });
 
   it('records each share link as it is made', async () => {
@@ -733,6 +749,27 @@ describe('recordInsightFacts: comparisons and batches', () => {
 
     expect(factsOf('COMPARISON')).toHaveLength(0);
     expect(factsOf('REVIEW').map((f) => f.assessmentId)).toEqual(['d-1']);
+  });
+
+  it('waits for a cancelled draft to settle before recording its comparison', async () => {
+    comparison([
+      { id: 'orig', reused: true, overall: 17 },
+      { id: 'd-1', reused: false, overall: 40, status: 'CANCELLED' },
+    ]);
+    const draft = db.reviews.find((r) => r.id === 'd-1')!;
+    draft.leaseExpiresAt = new Date(Date.now() + 60_000);
+    draft.completedAt = new Date();
+
+    await recordInsightFacts();
+    expect(factsOf('COMPARISON')).toHaveLength(0);
+
+    // Its last judge lands and lifts the score; the run clears the lease.
+    draft.result = result(55);
+    draft.leaseExpiresAt = null;
+    await recordInsightFacts();
+    expect(factsOf('COMPARISON')).toEqual([
+      expect.objectContaining({ baseOverall: 17, overall: 55 }),
+    ]);
   });
 
   it('records a batch with its size and no lift', async () => {

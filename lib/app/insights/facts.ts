@@ -40,21 +40,19 @@
  *
  * Runs in the workspace's scope (`requireOrgId`).
  */
-import { z } from 'zod';
 import type { AssessmentSetKind, AssessmentStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId } from '@/lib/tenancy/context';
 import { logger } from '@/lib/logging';
 import { scoresOf } from '@/lib/app/assessments/scores';
 import { settled } from '@/lib/app/assessments/settled';
+import { appealScores } from '@/lib/app/frameworks/howdoesthisland/engine/appeal-scores';
 
 /** Rows read per round in a full pass. */
 export const FACTS_BATCH = 500;
 
 /** A review that has ended (a delete records one as it stands). */
 const ENDED: AssessmentStatus[] = ['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED'];
-/** A review whose run can still change it. */
-const LIVE: AssessmentStatus[] = ['QUEUED', 'RUNNING'];
 
 /**
  * Which rows a pass looks at: the whole workspace, or rows about to be
@@ -80,23 +78,10 @@ export interface FactsRecorded {
   shares: number;
 }
 
-const appealsSchema = z.object({
-  scores: z.object({
-    ethos: z.number(),
-    pathos: z.number(),
-    logos: z.number(),
-    kairos: z.number(),
-  }),
-});
-
-/** The four appeal scores a result carries, or null for one with none (a failed run). */
-export function appealsOf(
-  result: unknown
-): { ethos: number; pathos: number; logos: number; kairos: number } | null {
-  const parsed = appealsSchema.safeParse(result);
-  if (!parsed.success) return null;
-  const { ethos, pathos, logos, kairos } = parsed.data.scores;
-  return { ethos, pathos, logos, kairos };
+/** A result's appeal scores as `{ ethos: 72, … }`, or null for one with none (a failed run). */
+export function appealsOf(result: unknown): Record<string, number> | null {
+  const scores = appealScores(result);
+  return scores ? Object.fromEntries(scores.map(({ appeal, score }) => [appeal, score])) : null;
 }
 
 /**
@@ -120,7 +105,7 @@ export async function recordInsightFacts(
   const reviews = await recordReviews(orgId, scope, now);
   const rewrites = await recordRewrites(orgId, scope);
   const shares = await recordShares(orgId, scope);
-  const sets = await recordSets(orgId, scope);
+  const sets = await recordSets(orgId, scope, now);
   return { reviews, rewrites, sets, shares };
 }
 
@@ -142,19 +127,20 @@ export async function recordFactsBeforeDelete(scope: FactsScope): Promise<void> 
 }
 
 /**
- * Run `round` until it reads less than a batch, or (scoped) once. Each round
- * reads only rows with no fact, so it moves on whoever recorded the last
- * round's rows: this pass, or another beside it whose insert this one's
- * skipped. Stopping on a round that wrote nothing would end a backfill early
- * whenever another pass got there first, and the purge after it would delete
- * rows neither had reached.
+ * Run `round` until it reads less than a batch. Each round reads only rows
+ * with no fact, so it moves on whoever recorded the last round's rows: this
+ * pass, or another beside it whose insert this one's skipped. Stopping on a
+ * round that wrote nothing would end a backfill early whenever another pass
+ * got there first, and the purge after it would delete rows neither had
+ * reached. A delete's pass loops too: a review can have more shares than one
+ * round reads, and the rest go with it.
  */
-async function inRounds(scoped: boolean, round: () => Promise<[read: number, wrote: number]>) {
+async function inRounds(round: () => Promise<[read: number, wrote: number]>): Promise<number> {
   let total = 0;
   for (;;) {
     const [read, wrote] = await round();
     total += wrote;
-    if (scoped || read < FACTS_BATCH) return total;
+    if (read < FACTS_BATCH) return total;
   }
 }
 
@@ -164,7 +150,7 @@ async function recordReviews(
   now: Date
 ): Promise<number> {
   if (scope && !scope.assessmentIds?.length) return 0;
-  return inRounds(scope !== undefined, async () => {
+  return inRounds(async () => {
     const rows = await prisma.assessment.findMany({
       where: {
         orgId,
@@ -216,16 +202,15 @@ async function recordReviews(
 
 async function recordRewrites(orgId: string, scope?: FactsScope): Promise<number> {
   if (scope && !scope.assessmentIds?.length) return 0;
-  return inRounds(scope !== undefined, async () => {
+  return inRounds(async () => {
     const rows = await prisma.rewrite.findMany({
       where: {
         orgId,
+        // Ended only, even when its review is being deleted: one still running
+        // then has nothing final to record, and its delete is counted (t-121).
+        status: { in: ['COMPLETED', 'FAILED'] },
         insightFact: null,
-        // Being deleted with its review: as it stands, running or not, since
-        // it goes with the review. Otherwise once it has ended.
-        ...(scope
-          ? { assessmentId: { in: scope.assessmentIds } }
-          : { status: { in: ['COMPLETED' as const, 'FAILED' as const] } }),
+        ...(scope ? { assessmentId: { in: scope.assessmentIds } } : {}),
       },
       select: {
         id: true,
@@ -285,7 +270,7 @@ async function firstCoachingFacts(orgId: string, assessmentIds: string[]) {
 
 async function recordShares(orgId: string, scope?: FactsScope): Promise<number> {
   if (scope && !scope.assessmentIds?.length) return 0;
-  return inRounds(scope !== undefined, async () => {
+  return inRounds(async () => {
     const rows = await prisma.reportShare.findMany({
       where: {
         orgId,
@@ -310,10 +295,15 @@ async function recordShares(orgId: string, scope?: FactsScope): Promise<number> 
   });
 }
 
-async function recordSets(orgId: string, scope?: FactsScope): Promise<number> {
-  // Ended: none of its reviews can still change.
+async function recordSets(
+  orgId: string,
+  scope: FactsScope | undefined,
+  now: Date
+): Promise<number> {
+  // Ended: every review it still has is settled, by the rule a review's own
+  // fact waits for, so none of its scores can still change.
   const ended: Prisma.AssessmentSetWhereInput = {
-    members: { none: { assessment: { status: { in: LIVE } } } },
+    members: { none: { assessment: { is: { NOT: settled(now) } } } },
   };
   let which: Prisma.AssessmentSetWhereInput;
   if (scope?.setIds?.length) {
@@ -327,7 +317,7 @@ async function recordSets(orgId: string, scope?: FactsScope): Promise<number> {
   } else {
     which = ended;
   }
-  return inRounds(scope !== undefined, async () => {
+  return inRounds(async () => {
     const rows = await prisma.assessmentSet.findMany({
       where: { orgId, insightFact: null, ...which },
       select: {
