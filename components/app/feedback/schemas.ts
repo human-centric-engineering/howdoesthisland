@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import {
   feedbackReportSchema,
+  type CreateFeedbackBody,
   type FeedbackKindWire,
   type ReportSectionId,
 } from '@/lib/app/feedback/wire';
@@ -66,4 +67,28 @@ export function kindsFor(about: FeedbackAbout | null): FeedbackKindWire[] {
   const anywhere: FeedbackKindWire[] = ['request', 'bug', 'praise', 'other'];
   if (!about) return anywhere;
   return about.rewriteId ? ['rewrite', 'review', ...anywhere] : ['review', ...anywhere];
+}
+
+/** What the form asks: the kind, the note, and review access. */
+export interface FeedbackDraft {
+  kind: FeedbackKindWire;
+  message: string;
+  reviewAccess: boolean;
+}
+
+/** What is sent, for what the report is about. Only a `rewrite` report names its rewrite. */
+export function feedbackBody(
+  draft: FeedbackDraft,
+  about: FeedbackAbout | null
+): CreateFeedbackBody {
+  const body: CreateFeedbackBody = { kind: draft.kind, message: draft.message.trim() };
+  if (!about) return body;
+  return {
+    ...body,
+    assessmentId: about.assessmentId,
+    ...(about.section ? { section: about.section } : {}),
+    ...(about.item ? { item: about.item } : {}),
+    ...(draft.kind === 'rewrite' && about.rewriteId ? { rewriteId: about.rewriteId } : {}),
+    reviewAccess: draft.reviewAccess,
+  };
 }

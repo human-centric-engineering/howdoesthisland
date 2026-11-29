@@ -26,7 +26,6 @@ import { WORDS } from '@/lib/app/reports/words';
 import {
   FEEDBACK_KINDS,
   MAX_FEEDBACK_MESSAGE,
-  type CreateFeedbackBody,
   type FeedbackKindWire,
 } from '@/lib/app/feedback/wire';
 import { Button } from '@/components/ui/button';
@@ -35,10 +34,12 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { FieldHelp } from '@/components/ui/field-help';
 import { FormError, SaveError } from '@/components/forms/form-error';
+import { FeedbackConversation } from '@/components/app/feedback/feedback-conversation';
 import {
   FEEDBACK_ENDPOINT,
   KIND_LABEL,
   YOUR_FEEDBACK_PAGE,
+  feedbackBody,
   kindsFor,
   type FeedbackAbout,
 } from '@/components/app/feedback/schemas';
@@ -60,23 +61,6 @@ const SERVER_FIELDS: Partial<Record<string, keyof FeedbackFormInput>> = {
   message: 'message',
   reviewAccess: 'reviewAccess',
 };
-
-/** What is sent, for what the report is about. Only a `rewrite` report names its rewrite. */
-export function feedbackBody(
-  data: FeedbackFormInput,
-  about: FeedbackAbout | null
-): CreateFeedbackBody {
-  const body: CreateFeedbackBody = { kind: data.kind, message: data.message.trim() };
-  if (!about) return body;
-  return {
-    ...body,
-    assessmentId: about.assessmentId,
-    ...(about.section ? { section: about.section } : {}),
-    ...(about.item ? { item: about.item } : {}),
-    ...(data.kind === 'rewrite' && about.rewriteId ? { rewriteId: about.rewriteId } : {}),
-    reviewAccess: data.reviewAccess,
-  };
-}
 
 export function FeedbackForm({
   about = null,
@@ -106,6 +90,8 @@ export function FeedbackForm({
   const kinds = kindsFor(about);
   const [isSending, setIsSending] = useState(false);
   const [sent, setSent] = useState(false);
+  /** The form's answers, once the writer chose to talk them through (t-116). */
+  const [talking, setTalking] = useState<FeedbackFormInput | null>(null);
   const {
     register,
     control,
@@ -171,6 +157,7 @@ export function FeedbackForm({
             variant="outline"
             onClick={() => {
               reset();
+              setTalking(null);
               setSent(false);
             }}
           >
@@ -178,6 +165,21 @@ export function FeedbackForm({
           </Button>
         )}
       </div>
+    );
+  }
+
+  if (talking) {
+    return (
+      <FeedbackConversation
+        draft={talking}
+        about={about}
+        idPrefix={idPrefix}
+        onSendingChange={onSendingChange}
+        onSent={() => {
+          setSent(true);
+          onSent?.();
+        }}
+      />
     );
   }
 
@@ -285,12 +287,27 @@ export function FeedbackForm({
       ) : null}
 
       <SaveError failure={save.failure} />
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {onCancel ? (
           <Button type="button" variant="outline" disabled={isSending} onClick={onCancel}>
             Cancel
           </Button>
         ) : null}
+        <FieldHelp title="Talking it through" ariaLabel="About talking it through">
+          <p>
+            A short conversation about your note: a listener asks two or three questions, then
+            writes a summary for you to confirm or change. The team reads the summary beside your
+            note. You can send the note as you wrote it at any point.
+          </p>
+        </FieldHelp>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isSending}
+          onClick={() => void handleSubmit((data) => setTalking(data), save.invalid)()}
+        >
+          Talk it through first
+        </Button>
         <Button type="submit" disabled={isSending}>
           {isSending ? (
             <>
