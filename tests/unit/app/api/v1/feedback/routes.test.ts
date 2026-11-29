@@ -467,6 +467,16 @@ describe('PATCH /api/v1/feedback/{id}', () => {
     expect(listed.find((r) => r.id === 'alice-old')?.reviewAccess).toBe(false);
   });
 
+  it('changes nothing, the date included, withdrawing a grant whose review is gone', async () => {
+    db.reports[0].reviewAccess = true;
+    db.reports[0].assessmentId = null;
+
+    const res = await send('alice-old', { reviewAccess: false });
+
+    expect(res.status).toBe(200);
+    expect(db.reports[0].reviewAccessChangedAt).toBeNull();
+  });
+
   it('is 409 granting access on a review the workspace no longer has', async () => {
     db.assessments = db.assessments.filter((a) => a.id !== 'as-a');
 

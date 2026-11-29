@@ -128,6 +128,24 @@ describe('scrubFeedbackOf', () => {
     expect(reports[2].message).toBe('Bob Hale here, also Alice Mercer’s colleague.');
   });
 
+  it('withdraws the review access the writer gave, though nothing in it needed scrubbing', async () => {
+    const reports: Row[] = [
+      {
+        id: 'a1',
+        userId: ALICE.id,
+        message: 'The score is wrong.',
+        summary: null,
+        reviewAccess: true,
+      },
+    ];
+    const tx = fakeTx(reports, [ALICE]);
+
+    await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
+
+    expect(reports[0]).toMatchObject({ message: 'The score is wrong.', reviewAccess: false });
+    expect(reports[0].reviewAccessChangedAt).toBeInstanceOf(Date);
+  });
+
   it('does nothing for a writer with no reports', async () => {
     const tx = fakeTx([], [ALICE]);
 

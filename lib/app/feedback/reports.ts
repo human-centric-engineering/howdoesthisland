@@ -141,7 +141,7 @@ export async function createFeedback(
     // the insert's foreign key refuses it, and it reads as not found.
     .catch((err: unknown) => {
       if (isForeignKeyFailure(err)) {
-        throw new NotFoundError('Assessment not found');
+        throw new NotFoundError('The review or workspace this feedback names no longer exists');
       }
       throw err;
     });
@@ -177,8 +177,8 @@ export async function setReviewAccess(
   if (!row) throw new NotFoundError('Feedback not found');
   // Already so, and a grant whose review is still there: nothing to change,
   // from whichever workspace it is asked.
-  const unchanged =
-    row.reviewAccess === reviewAccess && (!reviewAccess || row.assessmentId !== null);
+  // Compared as the writer sees it: a grant whose review is gone reads as off.
+  const unchanged = toFeedbackWire(row).reviewAccess === reviewAccess;
   if (unchanged) return toFeedbackWire(row);
   if (reviewAccess) await assertCanGrant(row);
   // `userId` in the where as well as the read: the write is the caller's alone.

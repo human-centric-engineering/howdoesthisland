@@ -106,6 +106,19 @@ ordinary words out of what the team reads. A detector that fails, or is not regi
 then find nothing and report nothing), throws, which rolls the erasure back
 for the maintenance tick to try again.
 
+**Review access goes with the writer.** The scrub also withdraws every
+grant they gave (`reviewAccess` off, dated now): it was theirs to give and
+take back, and once they are gone nobody can. A writer who leaves a
+workspace keeps their account, so their grant is stored still; t-118, which
+reads it, treats leaving as withdrawal.
+
+**What it cannot find.** Only the name and address the account holds at the
+moment of erasure are known values: a name the writer used before renaming
+themselves is not (the platform keeps no history of names), and the
+known-values detector skips name parts shorter than three letters, so a
+surname like "Li" written alone stays. Emails and phones are found whoever's
+they are.
+
 **No report slips in behind it.** `createFeedback` takes the writer's
 erasure lock (shared, `lib/privacy/erased-subjects.ts`), which erasure takes
 at the start of its transaction, and refuses an account whose erasure has

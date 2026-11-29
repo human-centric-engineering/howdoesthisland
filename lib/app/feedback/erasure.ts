@@ -113,7 +113,11 @@ export async function scrubIdentifyingDetails(
   return out;
 }
 
-/** Scrub every report of `userId`'s, inside the erasure transaction. */
+/**
+ * Scrub every report of `userId`'s, inside the erasure transaction, and
+ * withdraw the review access each gave. The grant was the writer's to give
+ * and to take back; once they are gone nobody can, so it goes with them.
+ */
 export async function scrubFeedbackOf(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -121,7 +125,7 @@ export async function scrubFeedbackOf(
 ): Promise<void> {
   const reports = await tx.feedbackReport.findMany({
     where: { userId },
-    select: { id: true, message: true, summary: true },
+    select: { id: true, message: true, summary: true, reviewAccess: true },
   });
   if (reports.length === 0) return;
   const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
@@ -130,8 +134,16 @@ export async function scrubFeedbackOf(
     const message = await scrubIdentifyingDetails(report.message, subject);
     const summary =
       report.summary === null ? null : await scrubIdentifyingDetails(report.summary, subject);
-    if (message === report.message && summary === report.summary) continue;
-    await tx.feedbackReport.update({ where: { id: report.id }, data: { message, summary } });
+    const scrubbed = message !== report.message || summary !== report.summary;
+    if (!scrubbed && !report.reviewAccess) continue;
+    await tx.feedbackReport.update({
+      where: { id: report.id },
+      data: {
+        message,
+        summary,
+        ...(report.reviewAccess ? { reviewAccess: false, reviewAccessChangedAt: new Date() } : {}),
+      },
+    });
   }
 }
 
