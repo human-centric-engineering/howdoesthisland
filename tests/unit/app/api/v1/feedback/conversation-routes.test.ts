@@ -490,6 +490,22 @@ describe('POST /api/v1/feedback/conversation/{id}/report', () => {
     expect(db.reports).toEqual([]);
   });
 
+  it('reads a conversation as not found while the listener is not there', async () => {
+    const id = await started();
+    db.agents = db.agents.filter((a) => a.slug !== FEEDBACK_LISTENER_SLUG);
+
+    expect((await confirm(id, { summary: 'No listener.' })).status).toBe(404);
+    expect(db.reports).toEqual([]);
+  });
+
+  it('reads a conversation with no note of the writer’s as not found', async () => {
+    const id = await started();
+    db.messages = db.messages.filter((m) => m.conversationId !== id);
+
+    expect((await confirm(id, { summary: 'No note.' })).status).toBe(404);
+    expect(db.reports).toEqual([]);
+  });
+
   it('refuses an empty summary', async () => {
     const id = await started();
 
