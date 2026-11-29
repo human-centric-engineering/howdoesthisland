@@ -287,8 +287,8 @@ export const MAX_FEEDBACK_SEARCH = 100;
 /** The longest note the team may put on a report's status, in characters. */
 export const MAX_STATUS_NOTE = 1000;
 
-/** A day, `YYYY-MM-DD`, read as a UTC day. */
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day is YYYY-MM-DD');
+/** A day, `YYYY-MM-DD`, read as a UTC day: a real one, so `2026-13-01` is refused. */
+const day = z.iso.date('A day is a real YYYY-MM-DD date');
 
 /**
  * `GET /api/v1/admin/feedback`: every filter is optional. `q` matches the
@@ -349,6 +349,12 @@ export const adminFeedbackReportSchema = z.object({
   statusNote: z.string().nullable(),
   statusChangedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
+  /**
+   * The version of what a status change writes (status and note), sent back
+   * as `If-Match` by `PATCH /api/v1/admin/feedback/{id}`
+   * (`lib/api/record-version.ts`). It changes when erasure scrubs the note.
+   */
+  version: z.string(),
 });
 
 export type AdminFeedbackReport = z.infer<typeof adminFeedbackReportSchema>;
@@ -365,7 +371,8 @@ export type AdminFeedbackList = z.infer<typeof adminFeedbackListSchema>;
 /**
  * `PATCH /api/v1/admin/feedback/{id}`: move a report to `status`. `note`
  * replaces the note, `null` or an empty one clears it, and leaving it out
- * keeps it. The status may be the one it has, to change only the note.
+ * keeps it. The status may be the one it has, to change only the note. Sent
+ * with `If-Match`: the report's `version` as it was read.
  */
 export const updateFeedbackStatusSchema = z
   .object({

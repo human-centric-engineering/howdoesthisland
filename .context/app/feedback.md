@@ -29,7 +29,7 @@ their sections as they land.
 | `reviewAccessChangedAt` | When that last changed.                                                                                                              |
 | `status`                | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
 | `statusNote`            | The team's note on where it stands, set in the inbox (t-117).                                                                        |
-| `statusChangedAt`       | When `status` last changed, or none while it is still `new`.                                                                         |
+| `statusChangedAt`       | When `status` last changed, or none if it never has.                                                                                 |
 | `userId`, `workspaceId` | Who sent it, and the workspace they sent it from.                                                                                    |
 
 A section or item is keyed on the report's ids, never on a section's
@@ -281,6 +281,16 @@ filter joins `Assessment` too. So the list and the status change run in
 **Any status may follow any other**, so a report triaged by mistake goes back
 to new. The date moves only when the status does, so changing only the note
 keeps it.
+
+**A save from a page that has fallen behind is refused.** Each report carries
+a `version` (`lib/api/record-version.ts`): a hash of its status and note. The
+PATCH must send it as `If-Match` (428 without), and the route locks the row,
+compares, and refuses a report that has moved on with 412 `STALE_RECORD`,
+writing nothing. So another admin's change is not overwritten, and nor is
+erasure's scrub of the note: a page loaded before the writer was erased cannot
+put their name back. The panel also sends the note only when the admin edited
+it. No `STALE_WRITERS` entry: that manifest covers the columns core's erasure
+scrubs, and this one is the app's own.
 
 **The note is the writer's too.** It is part of the report's row, so their
 subject export carries it, and erasure scrubs it with the rest. The page says

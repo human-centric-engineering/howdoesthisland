@@ -15,6 +15,7 @@
  */
 import type { FeedbackReport, Prisma } from '@prisma/client';
 import { NotFoundError } from '@/lib/api/errors';
+import { assertCurrentVersion, recordVersion } from '@/lib/api/record-version';
 import { prisma } from '@/lib/db/client';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { likeLiteral } from '@/lib/app/credits/admin';
@@ -103,7 +104,18 @@ function toAdminView(row: InboxRow, workspaces: Map<string, string>): AdminFeedb
     statusNote: row.statusNote,
     statusChangedAt: row.statusChangedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
+    version: inboxVersion(row),
   };
+}
+
+/**
+ * The version of what a status change writes: the status and the team's note
+ * (`lib/api/record-version.ts`). Erasure scrubbing the note changes it, so a
+ * save from a page loaded before the scrub is refused rather than putting the
+ * writer's name back.
+ */
+export function inboxVersion(row: Pick<FeedbackReport, 'status' | 'statusNote'>): string {
+  return recordVersion(['feedback-status', row.status, row.statusNote]);
 }
 
 /** The names of the workspaces `rows` were sent from. Call inside the system scope. */
@@ -186,34 +198,43 @@ export async function listInbox(query: AdminFeedbackQuery): Promise<AdminFeedbac
  * `statusChangedAt` moves only when the status does, so changing the note
  * alone keeps the date. Any status may follow any other: a report triaged by
  * mistake goes back to `new`.
+ *
+ * **Refused once the report has moved on** (412, `lib/api/record-version.ts`):
+ * `loadedAt` is the `If-Match` the save was sent with. The row is locked and
+ * its version checked in the transaction that writes, so another admin's save
+ * and erasure's scrub of the note (an update of this row, which waits on the
+ * lock) are ordered against it, and a page loaded before either cannot write
+ * over them.
  */
 export async function setInboxStatus(
   reportId: string,
-  { status, note }: UpdateFeedbackStatusBody
+  { status, note }: UpdateFeedbackStatusBody,
+  loadedAt: readonly string[]
 ): Promise<AdminFeedbackReport> {
   return runAsSystem('app.feedback: admin status', async () => {
-    const current = await prisma.feedbackReport.findUnique({
-      where: { id: reportId },
-      select: { status: true },
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM app_feedback_report WHERE id = ${reportId} FOR NO KEY UPDATE`;
+      const current = await tx.feedbackReport.findUnique({
+        where: { id: reportId },
+        select: { status: true, statusNote: true },
+      });
+      if (!current) throw new NotFoundError('Feedback not found');
+      assertCurrentVersion(loadedAt, inboxVersion(current));
+      const next = STATUS_TO_DB[status];
+      await tx.feedbackReport.update({
+        where: { id: reportId },
+        data: {
+          status: next,
+          ...(next !== current.status ? { statusChangedAt: new Date() } : {}),
+          ...(note !== undefined ? { statusNote: note } : {}),
+        },
+      });
     });
-    if (!current) throw new NotFoundError('Feedback not found');
-    const next = STATUS_TO_DB[status];
-    const { count } = await prisma.feedbackReport.updateMany({
+    const row = await prisma.feedbackReport.findUnique({
       where: { id: reportId },
-      data: {
-        status: next,
-        ...(next !== current.status ? { statusChangedAt: new Date() } : {}),
-        ...(note !== undefined ? { statusNote: note } : {}),
-      },
+      include: WITH_FRAMEWORK_VERSION,
     });
-    const row =
-      count === 0
-        ? null
-        : await prisma.feedbackReport.findUnique({
-            where: { id: reportId },
-            include: WITH_FRAMEWORK_VERSION,
-          });
-    // Deleted between the read and the write.
+    // Deleted since the write committed.
     if (!row) throw new NotFoundError('Feedback not found');
     return toAdminView(row, await workspaceNames([row]));
   });

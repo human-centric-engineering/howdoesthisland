@@ -977,7 +977,7 @@ model FeedbackReport {
   /// The team's note on where it stands, set with a status in the inbox
   /// (t-117). Part of the writer's subject export, and scrubbed on erasure.
   statusNote            String?
-  /// When `status` last changed, or none while it is still `NEW`.
+  /// When `status` last changed, or none if it never has.
   statusChangedAt       DateTime?
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt

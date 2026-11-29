@@ -17,15 +17,19 @@ const mockGetSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mockGetSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
-vi.mock('@/lib/db/client', () => ({
-  prisma: {
+vi.mock('@/lib/db/client', () => {
+  const prisma: Record<string, unknown> = {
     orgMembership: { findUnique: vi.fn() },
     aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
-    feedbackReport: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    feedbackReport: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     frameworkVersion: { findMany: vi.fn() },
     org: { findMany: vi.fn() },
-  },
-}));
+    $queryRaw: vi.fn(),
+  };
+  // The status change's transaction runs on the same client.
+  prisma.$transaction = vi.fn((fn: (tx: unknown) => unknown) => fn(prisma));
+  return { prisma };
+});
 
 const mockLog = vi.hoisted(() => ({
   info: vi.fn(),
@@ -40,6 +44,7 @@ import { GET } from '@/app/api/v1/admin/feedback/route';
 import { PATCH } from '@/app/api/v1/admin/feedback/[id]/route';
 import { adminPageTierOf, reachesAdminPage } from '@/lib/auth/admin-tier';
 import { namedTierAdminPages, orgTierAdminPages } from '@/lib/auth/org-tier-admin-pages';
+import { inboxVersion } from '@/lib/app/feedback/admin';
 import { prisma } from '@/lib/db/client';
 import { createMockAuthSession } from '@/tests/helpers/auth';
 
@@ -55,11 +60,17 @@ function session(role: 'USER' | 'ADMIN') {
 const get = (query = '') =>
   GET(new Request(`http://localhost/api/v1/admin/feedback${query}`) as unknown as NextRequest);
 
-const patch = (body: unknown, id = REPORT_ID) =>
+/** The version of a NEW report with no note: what the inbox listed for `row()`. */
+const LOADED = inboxVersion({ status: 'NEW', statusNote: null });
+
+const patch = (body: unknown, id = REPORT_ID, ifMatch: string | null = LOADED) =>
   PATCH(
     new Request(`http://localhost/api/v1/admin/feedback/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(ifMatch === null ? {} : { 'If-Match': ifMatch }),
+      },
       body: JSON.stringify(body),
     }) as unknown as NextRequest,
     { params: Promise.resolve({ id }) }
@@ -114,7 +125,7 @@ describe('who may call them', () => {
     expect((await get()).status).toBe(401);
     expect((await patch({ status: 'triaged' })).status).toBe(401);
     expect(db.findMany).not.toHaveBeenCalled();
-    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   it('refuses a USER, before any read or write', async () => {
@@ -122,7 +133,7 @@ describe('who may call them', () => {
     expect((await get()).status).toBe(403);
     expect((await patch({ status: 'triaged' })).status).toBe(403);
     expect(db.findMany).not.toHaveBeenCalled();
-    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -137,7 +148,7 @@ describe('who may call them', () => {
       expect((await patch({ status: 'triaged' })).status).toBe(403);
       expect(db.findMany).not.toHaveBeenCalled();
       expect(db.findUnique).not.toHaveBeenCalled();
-      expect(db.updateMany).not.toHaveBeenCalled();
+      expect(db.update).not.toHaveBeenCalled();
     }
   );
 
@@ -181,6 +192,7 @@ describe('GET /api/v1/admin/feedback', () => {
           statusNote: null,
           statusChangedAt: null,
           createdAt: SENT.toISOString(),
+          version: LOADED,
         },
       ],
       truncated: false,
@@ -292,6 +304,8 @@ describe('GET /api/v1/admin/feedback', () => {
     ['an unknown kind', '?kind=complaint'],
     ['an unknown section', '?section=everything'],
     ['a day that is not a day', '?from=28/11/2026'],
+    ['a month that does not exist', '?from=2026-13-01'],
+    ['a day the month does not have', '?to=2026-02-31'],
     ['a last day before the first', '?from=2026-11-28&to=2026-11-01'],
     ['a search over 100 characters', `?q=${'a'.repeat(101)}`],
   ])('refuses %s', async (_label, query) => {
@@ -304,32 +318,36 @@ describe('GET /api/v1/admin/feedback', () => {
 describe('PATCH /api/v1/admin/feedback/{id}', () => {
   beforeEach(() => {
     db.findUnique
-      .mockResolvedValueOnce({ status: 'NEW' } as never)
+      // Under the row lock: what the version is read from.
+      .mockResolvedValueOnce({ status: 'NEW', statusNote: null } as never)
+      // After the write: the report as the inbox shows it.
       .mockResolvedValueOnce(
         row({ status: 'TRIAGED', statusNote: 'Asked the judges', statusChangedAt: SENT }) as never
       );
-    db.updateMany.mockResolvedValue({ count: 1 });
+    db.update.mockResolvedValue({} as never);
   });
 
-  it('moves the status with a note, dates the change and answers the report', async () => {
+  it('moves the status with a note under the row lock, dates the change and answers the report', async () => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
     const res = await patch({ status: 'triaged', note: '  Asked the judges  ' });
 
     expect(res.status).toBe(200);
-    const data = (await res.json()).data;
-    expect(data).toMatchObject({
+    expect((await res.json()).data).toMatchObject({
       id: REPORT_ID,
       status: 'triaged',
       statusNote: 'Asked the judges',
       statusChangedAt: SENT.toISOString(),
+      version: inboxVersion({ status: 'TRIAGED', statusNote: 'Asked the judges' }),
     });
-    const update = db.updateMany.mock.calls[0]?.[0];
-    expect(update?.where).toEqual({ id: REPORT_ID });
-    expect(update?.data).toEqual({
-      status: 'TRIAGED',
-      statusChangedAt: expect.any(Date),
-      statusNote: 'Asked the judges',
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(db.update).toHaveBeenCalledWith({
+      where: { id: REPORT_ID },
+      data: {
+        status: 'TRIAGED',
+        statusChangedAt: expect.any(Date),
+        statusNote: 'Asked the judges',
+      },
     });
   });
 
@@ -338,7 +356,7 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
 
     await patch({ status: 'new' });
 
-    expect(db.updateMany.mock.calls[0]?.[0]?.data).toEqual({ status: 'NEW' });
+    expect(db.update.mock.calls[0]?.[0]?.data).toEqual({ status: 'NEW' });
   });
 
   it.each([
@@ -349,21 +367,59 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
 
     await patch({ status: 'new', note });
 
-    expect(db.updateMany.mock.calls[0]?.[0]?.data).toEqual({ status: 'NEW', statusNote: null });
+    expect(db.update.mock.calls[0]?.[0]?.data).toEqual({ status: 'NEW', statusNote: null });
   });
 
   it('lets any status follow any other', async () => {
     db.findUnique.mockReset();
     db.findUnique
-      .mockResolvedValueOnce({ status: 'WONT_DO' } as never)
+      .mockResolvedValueOnce({ status: 'WONT_DO', statusNote: null } as never)
       .mockResolvedValueOnce(row({ status: 'NEW' }) as never);
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
-    expect((await patch({ status: 'new' })).status).toBe(200);
-    expect(db.updateMany.mock.calls[0]?.[0]?.data).toEqual({
+    const res = await patch(
+      { status: 'new' },
+      REPORT_ID,
+      inboxVersion({ status: 'WONT_DO', statusNote: null })
+    );
+
+    expect(res.status).toBe(200);
+    expect(db.update.mock.calls[0]?.[0]?.data).toEqual({
       status: 'NEW',
       statusChangedAt: expect.any(Date),
     });
+  });
+
+  it('refuses a save from a page loaded before erasure scrubbed the note, writing nothing', async () => {
+    db.findUnique.mockReset();
+    // Loaded with the writer's name in the note; scrubbed since.
+    const loaded = inboxVersion({ status: 'TRIAGED', statusNote: 'Replied to Alice Mercer' });
+    db.findUnique.mockResolvedValueOnce({
+      status: 'TRIAGED',
+      statusNote: 'Replied to [removed]',
+    } as never);
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+
+    const res = await patch(
+      { status: 'actioned', note: 'Replied to Alice Mercer' },
+      REPORT_ID,
+      loaded
+    );
+
+    expect(res.status).toBe(412);
+    expect((await res.json()).error.code).toBe('STALE_RECORD');
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no If-Match', null],
+    ['If-Match: *', '*'],
+  ])('answers 428 for %s, reading nothing', async (_label, ifMatch) => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+
+    expect((await patch({ status: 'triaged' }, REPORT_ID, ifMatch)).status).toBe(428);
+    expect(db.findUnique).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a report that is not there, writing nothing', async () => {
@@ -374,7 +430,7 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
     const res = await patch({ status: 'triaged' });
 
     expect(res.status).toBe(404);
-    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   it('answers 404 for an id that cannot be a report’s, reading nothing', async () => {
@@ -384,8 +440,11 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
     expect(db.findUnique).not.toHaveBeenCalled();
   });
 
-  it('answers 404 for a report deleted between the read and the write', async () => {
-    db.updateMany.mockResolvedValue({ count: 0 });
+  it('answers 404 for a report deleted once the write committed', async () => {
+    db.findUnique.mockReset();
+    db.findUnique
+      .mockResolvedValueOnce({ status: 'NEW', statusNote: null } as never)
+      .mockResolvedValueOnce(null);
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
     expect((await patch({ status: 'triaged' })).status).toBe(404);
@@ -399,6 +458,6 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
   ])('refuses %s, writing nothing', async (_label, body) => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
     expect((await patch(body)).status).toBe(400);
-    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
   });
 });

@@ -47,6 +47,7 @@ const DISPUTE: AdminFeedbackReport = {
   statusNote: null,
   statusChangedAt: null,
   createdAt: '2026-11-28T10:00:00.000Z',
+  version: '"v-dispute"',
 };
 
 const GONE: AdminFeedbackReport = {
@@ -67,6 +68,7 @@ const GONE: AdminFeedbackReport = {
   status: 'triaged',
   statusNote: 'Asked the editor',
   statusChangedAt: '2026-11-28T12:00:00.000Z',
+  version: '"v-gone"',
 };
 
 const LIST: AdminFeedbackList = {
@@ -161,6 +163,18 @@ describe('the filters', () => {
     await user.click(form.getByRole('button', { name: 'Clear' }));
     expect(nav.push).toHaveBeenLastCalledWith('/admin/feedback');
   });
+
+  it('clears edits not yet sent, even with no filters in the URL', async () => {
+    const { user } = setup();
+    const form = within(screen.getByRole('search', { name: 'Filter feedback' }));
+    await user.selectOptions(form.getByLabelText('Kind'), 'rewrite');
+    await user.type(form.getByLabelText('Words'), 'voice');
+
+    await user.click(form.getByRole('button', { name: 'Clear' }));
+
+    expect(form.getByLabelText('Kind')).toHaveValue('');
+    expect(form.getByLabelText('Words')).toHaveValue('');
+  });
 });
 
 describe('changing a status', () => {
@@ -183,6 +197,7 @@ describe('changing a status', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${DISPUTE.id}`, {
       body: { status: 'actioned', note: 'Judges retuned' },
+      options: { headers: { 'If-Match': '"v-dispute"' } },
     });
     await waitFor(() => expect(row.getByText(/Actioned since/)).toBeInTheDocument());
     expect(row.getByLabelText(/Note/, { selector: 'textarea' })).toHaveValue('Judges retuned');
@@ -200,7 +215,39 @@ describe('changing a status', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${GONE.id}`, {
       body: { status: 'triaged', note: null },
+      options: { headers: { 'If-Match': '"v-gone"' } },
     });
+  });
+
+  it('leaves the note out when only the status changed, so the loaded copy is never written back', async () => {
+    vi.mocked(apiClient.patch).mockResolvedValue({ ...GONE, status: 'actioned' });
+    const { user } = setup();
+    const row = rowOf(GONE.message);
+
+    await user.selectOptions(row.getByLabelText('Status'), 'actioned');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${GONE.id}`, {
+      body: { status: 'actioned' },
+      options: { headers: { 'If-Match': '"v-gone"' } },
+    });
+  });
+
+  it('shows the route’s words when the report changed since the page loaded', async () => {
+    vi.mocked(apiClient.patch).mockRejectedValue(
+      new APIClientError(
+        'This changed since you opened it. Reload to see the current version, then make your change again.',
+        'STALE_RECORD',
+        412
+      )
+    );
+    const { user } = setup();
+    const row = rowOf(GONE.message);
+
+    await user.selectOptions(row.getByLabelText('Status'), 'actioned');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    expect(await row.findByText(/This changed since you opened it/)).toBeInTheDocument();
   });
 
   it('shows a refused save beside Save, and keeps what was typed', async () => {

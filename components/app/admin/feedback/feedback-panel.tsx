@@ -214,7 +214,16 @@ function Filters({
       </div>
       <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
         <Button type="submit">Filter</Button>
-        <Button type="button" variant="outline" onClick={() => router.push(pathname)}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            // Also when the URL has no filters: the page is then not read
+            // again, so the form is reset here.
+            setDraft({});
+            router.push(pathname);
+          }}
+        >
           Clear
         </Button>
       </div>
@@ -261,14 +270,19 @@ function StatusForm({
     fallback: 'The status could not be saved. Try again in a moment.',
     fields: NO_SERVER_FIELDS,
   });
-  const unchanged = status === report.status && note.trim() === (report.statusNote ?? '');
+  const noteEdited = note.trim() !== (report.statusNote ?? '');
+  const unchanged = status === report.status && !noteEdited;
 
   const submit = async () => {
     setSaving(true);
     try {
       const updated = adminFeedbackReportSchema.parse(
         await apiClient.patch<unknown>(inboxItemEndpoint(report.id), {
-          body: { status, note: note.trim() || null },
+          // The note only when it was edited, so a status change never writes
+          // back the copy this page loaded. If-Match refuses either once the
+          // report has moved on (another admin, or erasure scrubbing the note).
+          body: { status, ...(noteEdited ? { note: note.trim() || null } : {}) },
+          options: { headers: { 'If-Match': report.version } },
         })
       );
       setNote(updated.statusNote ?? '');

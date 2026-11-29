@@ -44,6 +44,7 @@ const REPORT = {
   statusNote: null,
   statusChangedAt: null,
   createdAt: '2026-11-28T10:00:00.000Z',
+  version: '"v1"',
 };
 
 const EMPTY = { reports: [], truncated: false, frameworkVersions: [] };
@@ -98,8 +99,16 @@ describe('filtersFrom', () => {
     expect(filtersFrom({ from: '2026-11-28', to: '2026-11-01' })).toEqual({ from: '2026-11-28' });
   });
 
-  it('cuts a long search to what the route accepts, by code point', () => {
-    expect(filtersFrom({ q: '😀'.repeat(150) })).toEqual({ q: '😀'.repeat(100) });
+  it('cuts a long search to what the route accepts, never through a character', () => {
+    // The route counts UTF-16 units: an emoji is two, so fifty fit.
+    expect(filtersFrom({ q: '😀'.repeat(80) })).toEqual({ q: '😀'.repeat(50) });
+    expect(filtersFrom({ q: `a${'😀'.repeat(80)}` })).toEqual({ q: `a${'😀'.repeat(49)}` });
+  });
+
+  it('drops a day that does not exist, rather than failing the page', () => {
+    expect(filtersFrom({ from: '2026-13-01', to: '2026-02-31', status: 'new' })).toEqual({
+      status: 'new',
+    });
   });
 
   it('ignores what is not a filter, and empty values', () => {

@@ -32,9 +32,7 @@ export function filtersFrom(params: SearchParams): AdminFeedbackQuery {
   for (const key of FILTER_KEYS) {
     const raw = params[key];
     let value = (Array.isArray(raw) ? raw[0] : raw)?.trim();
-    // A search is cut to what the route accepts, by code point, as /admin/codes does.
-    if (key === 'q' && value)
-      value = Array.from(value).slice(0, MAX_FEEDBACK_SEARCH).join('').trim();
+    if (key === 'q' && value) value = cutSearch(value);
     if (!value) continue;
     if (adminFeedbackQuerySchema.safeParse({ [key]: value }).success) filters[key] = value;
   }
@@ -43,6 +41,20 @@ export function filtersFrom(params: SearchParams): AdminFeedbackQuery {
   // Each was valid alone, so only the order of the two days can fail.
   const { to: _dropped, ...rest } = filters;
   return adminFeedbackQuerySchema.parse(rest);
+}
+
+/**
+ * A search cut to what the route accepts. The schema counts UTF-16 code units
+ * (string `length`), so this does too, but cuts between characters: whole
+ * code points while they fit, never half an emoji.
+ */
+function cutSearch(value: string): string {
+  let out = '';
+  for (const char of value) {
+    if (out.length + char.length > MAX_FEEDBACK_SEARCH) break;
+    out += char;
+  }
+  return out.trim();
 }
 
 /** `filters` as a URL on `base`: only those set. */

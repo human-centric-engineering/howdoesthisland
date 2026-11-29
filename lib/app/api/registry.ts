@@ -1810,14 +1810,27 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'PATCH',
     path: '/api/v1/admin/feedback/{id}',
     summary:
-      'Move a feedback report to `status` (`new`, `triaged`, `actioned` or `wont_do`, in any order), with the team’s `note`: given, it replaces the note; `null` or empty clears it; left out, it is kept. The status date moves only when the status does. The writer gets the note in their data export. Answers the report as the inbox shows it.',
+      'Move a feedback report to `status` (`new`, `triaged`, `actioned` or `wont_do`, in any order), with the team’s `note`: given, it replaces the note; `null` or empty clears it; left out, it is kept. The status date moves only when the status does. The writer gets the note in their data export. Send `If-Match` with the report’s `version` as listed: a report changed since is refused (412). Answers the report as the inbox shows it.',
     auth: { who: 'platform-admin' },
     request: {
       params: feedbackParamSchema,
       body: updateFeedbackStatusSchema,
       invalidParamsStatus: 404,
     },
-    errors: [{ status: 404, code: 'NOT_FOUND', description: 'No report has this id.' }],
+    errors: [
+      { status: 404, code: 'NOT_FOUND', description: 'No report has this id.' },
+      {
+        status: 412,
+        code: 'STALE_RECORD',
+        description:
+          'The report changed since it was read (another admin’s save, or erasure scrubbing the note). Nothing was written; read it again and resend with its new `version`.',
+      },
+      {
+        status: 428,
+        code: 'PRECONDITION_REQUIRED',
+        description: 'No `If-Match`, or `*`. Send the report’s `version` as it was read.',
+      },
+    ],
     response: { status: 200, data: adminFeedbackReportSchema },
   },
   {
