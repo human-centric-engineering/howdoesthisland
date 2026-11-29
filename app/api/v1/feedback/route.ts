@@ -15,7 +15,7 @@
  * Errors:
  * - 400 `VALIDATION_ERROR` — an unknown kind, an empty or over-long message,
  *   an unknown section, a malformed item, or a rewrite, section, item or
- *   review access without an `assessmentId`; a `review` or `rewrite` report
+ *   `contextAccess` without an `assessmentId`; a `review` or `rewrite` report
  *   with no `assessmentId`, a `rewrite` one with no `rewriteId`, or a
  *   `rewriteId` on any other kind.
  * - 401 `UNAUTHORIZED`; 403 `FORBIDDEN` for an API key.

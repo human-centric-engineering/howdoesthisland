@@ -498,7 +498,7 @@ describe('POST /api/v1/feedback/conversation/{id}/report', () => {
   it('stores one report from the conversation, with the confirmed summary and the conversation linked', async () => {
     const id = await started();
 
-    const res = await confirm(id, { summary: 'My reader is a regulator.', reviewAccess: true });
+    const res = await confirm(id, { summary: 'My reader is a regulator.', contextAccess: true });
 
     expect(res.status).toBe(201);
     const report = feedbackReportSchema.parse(((await res.json()) as { data: unknown }).data);
@@ -509,7 +509,7 @@ describe('POST /api/v1/feedback/conversation/{id}/report', () => {
       assessmentId: 'as-a',
       section: 'verdict',
       workspaceId: WS_A,
-      reviewAccess: true,
+      contextAccess: true,
     });
     expect(db.reports).toHaveLength(1);
     expect(db.reports[0]).toMatchObject({ userId: ALICE, conversationId: id });
@@ -536,13 +536,22 @@ describe('POST /api/v1/feedback/conversation/{id}/report', () => {
     expect(db.reports).toEqual([]);
   });
 
-  it('refuses review access on a note about no review', async () => {
+  it('lets a note about no review be shared, since its conversation always can be', async () => {
     const id = await started({ kind: 'request', message: 'Let me export to Word.' });
 
-    const res = await confirm(id, { summary: 'Export to Word.', reviewAccess: true });
+    const res = await confirm(id, { summary: 'Export to Word.', contextAccess: true });
 
-    expect(res.status).toBe(400);
-    expect(db.reports).toEqual([]);
+    expect(res.status).toBe(201);
+    const report = feedbackReportSchema.parse(((await res.json()) as { data: unknown }).data);
+    expect(report).toMatchObject({ kind: 'request', assessmentId: null, contextAccess: true });
+    expect(db.reports).toHaveLength(1);
+    expect(db.reports[0]).toMatchObject({
+      userId: ALICE,
+      conversationId: id,
+      assessmentId: null,
+      contextAccess: true,
+    });
+    expect(db.reports[0].contextAccessChangedAt).not.toBeNull();
   });
 
   it('refuses a review the writer is no longer acting in the workspace of', async () => {

@@ -14,7 +14,8 @@
  * **What the note is about** is the conversation's `contextId`: the report's
  * fields bar the note itself ({@link encodeAbout}), validated when the
  * conversation starts. The note is the conversation's first message, the
- * writer's own. So confirming takes only the summary and review access, and
+ * writer's own. So confirming takes only the summary and the team's access
+ * (`contextAccess`, t-118), and
  * the report is built from what the conversation holds.
  */
 import { prisma } from '@/lib/db/client';

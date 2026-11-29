@@ -9,9 +9,10 @@
  * Shown in the dialog a report's "Doesn't land with me" control opens, and on
  * the Feedback page the app nav links to, which attaches no review.
  *
- * **Review access is off unless the writer turns it on**, and sent as chosen: the writer's
- * copy is theirs, and the team reads it only with their say-so. They can
- * withdraw it, or grant it later, from Your feedback.
+ * **The team's access is off unless the writer turns it on** (t-118), and sent
+ * as chosen: the review and the writer's copy are theirs, and the team sees
+ * them only with their say-so, after "Show what they'd see" if they want. They
+ * can withdraw it, or grant it later, from Your feedback.
  */
 import { useState } from 'react';
 import Link from 'next/link';
@@ -294,7 +295,7 @@ export function FeedbackForm({
           <a
             href={previewHref({ kind: watchedKind, about })}
             target="_blank"
-            rel="noopener"
+            rel="noopener noreferrer"
             className="text-primary ml-auto text-sm underline-offset-4 hover:underline"
           >
             {SHOW_WHAT_THEY_SEE}

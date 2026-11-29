@@ -86,14 +86,15 @@ function row(overrides: Record<string, unknown> = {}) {
     workspaceId: ORG_ID,
     kind: 'REVIEW',
     assessmentId: 'cmassess000000000000000001',
+    namedReview: true,
     rewriteId: null,
     section: 'verdict',
     item: null,
     message: 'The verdict missed what the page is for.',
     summary: 'Expected it to read the page as a landing page.',
     conversationId: 'cmconv0000000000000000001',
-    reviewAccess: true,
-    reviewAccessChangedAt: SENT,
+    contextAccess: true,
+    contextAccessChangedAt: SENT,
     status: 'NEW',
     statusNote: null,
     statusChangedAt: null,
@@ -186,7 +187,7 @@ describe('GET /api/v1/admin/feedback', () => {
             rewrite: null,
             workspace: { id: ORG_ID, name: 'Acme copy' },
           },
-          reviewAccess: true,
+          contextAccess: true,
           conversationId: 'cmconv0000000000000000001',
           status: 'new',
           statusNote: null,
@@ -238,25 +239,44 @@ describe('GET /api/v1/admin/feedback', () => {
   it('marks a review since deleted as no longer available, and its grant as off', async () => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
     db.findMany.mockResolvedValue([
-      row({ assessmentId: null, assessment: null, reviewAccess: true }),
+      // Named a review, which is gone, and had no conversation: nothing left to share.
+      row({
+        assessmentId: null,
+        assessment: null,
+        namedReview: true,
+        conversationId: null,
+        contextAccess: true,
+      }),
+      // Never named a review.
       row({
         id: 'cmreport000000000000000002',
         kind: 'BUG',
         assessmentId: null,
         assessment: null,
+        namedReview: false,
         section: null,
-        reviewAccess: false,
-        reviewAccessChangedAt: null,
+        contextAccess: false,
+        contextAccessChangedAt: null,
         workspaceId: null,
+      }),
+      // Review gone, conversation still there: the grant still reads as on.
+      row({
+        id: 'cmreport000000000000000003',
+        assessmentId: null,
+        assessment: null,
+        namedReview: true,
+        contextAccess: true,
       }),
     ] as never);
 
-    const [gone, bug] = (await (await get()).json()).data.reports;
+    const [gone, bug, withConversation] = (await (await get()).json()).data.reports;
 
     expect(gone.target.review).toEqual({ state: 'unavailable' });
-    expect(gone.reviewAccess).toBe(false);
+    expect(gone.contextAccess).toBe(false);
     expect(bug.target.review).toEqual({ state: 'none' });
     expect(bug.target.workspace).toBeNull();
+    expect(withConversation.target.review).toEqual({ state: 'unavailable' });
+    expect(withConversation.contextAccess).toBe(true);
   });
 
   it('passes every filter through to the read', async () => {

@@ -302,7 +302,9 @@ describe('a summary already proposed', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
 
     expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
-    expect(calls(CONFIRM)).toEqual([{ summary: 'My reader is a regulator.', reviewAccess: false }]);
+    expect(calls(CONFIRM)).toEqual([
+      { summary: 'My reader is a regulator.', contextAccess: false },
+    ]);
   });
 });
 
@@ -320,7 +322,7 @@ describe('confirming the summary', () => {
 
     expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
     expect(calls(CONFIRM)).toEqual([
-      { summary: 'My reader is a regulator, not a buyer.', reviewAccess: true },
+      { summary: 'My reader is a regulator, not a buyer.', contextAccess: true },
     ]);
     expect(calls(DIRECT)).toEqual([]);
     expect(onSent).toHaveBeenCalledTimes(1);
@@ -383,7 +385,7 @@ describe('falling back to the note as written', () => {
         message: NOTE,
         assessmentId: 'asm_1',
         section: 'verdict',
-        reviewAccess: true,
+        contextAccess: true,
       },
     ]);
     expect(calls(CONFIRM)).toEqual([]);
