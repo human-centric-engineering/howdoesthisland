@@ -101,7 +101,7 @@ Two ways in, one form (`components/app/feedback/feedback-form.tsx`):
 
 The form offers `review` and `rewrite` only where there is one to name
 (`kindsFor`), presets the kind from the way in, and, about a review, asks
-**"You may look at this review"**: off unless ticked, and sent as chosen. It
+**"The team may look at this review"**: off unless the writer turns it on, and sent as chosen. It
 says the HowDoesThisLand team reads it, and shows a failed send with
 `<SaveError>`.
 

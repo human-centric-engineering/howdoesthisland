@@ -9,7 +9,7 @@
  * Shown in the dialog a report's "Doesn't land with me" control opens, and on
  * the Feedback page the app nav links to, which attaches no review.
  *
- * **Review access is off unless ticked**, and sent as chosen: the writer's
+ * **Review access is off unless the writer turns it on**, and sent as chosen: the writer's
  * copy is theirs, and the team reads it only with their say-so. They can
  * withdraw it, or grant it later, from Your feedback.
  */
@@ -268,17 +268,17 @@ export function FeedbackForm({
             )}
           />
           <Label htmlFor={accessId} className="font-normal">
-            You may look at this review
+            The team may look at this review
           </Label>
-          {/* Beside the label, not in it: pressing the help must not tick the box. */}
+          {/* Beside the label, not in it: pressing the help must not change the checkbox. */}
           <FieldHelp title="Letting the team look at this review" ariaLabel="About review access">
             <p>
-              Ticked, the HowDoesThisLand team may open this review, your copy and its report, to
-              understand what you mean. Left unticked, they read your note and nothing else.
+              On, the HowDoesThisLand team may open this review, your copy and its report, to
+              understand what you mean. Off, they read your note and nothing else.
             </p>
             <p className="mt-2">
-              It is off unless you tick it. You can withdraw it, or grant it later, in Your feedback
-              under Settings.
+              It is off unless you turn it on. You can withdraw it, or grant it later, in Your
+              feedback under Settings.
             </p>
           </FieldHelp>
         </div>

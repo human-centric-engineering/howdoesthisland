@@ -47,10 +47,10 @@ function write(note: string) {
 describe('FeedbackForm — about a review', () => {
   const about = { assessmentId: 'asm_1', section: 'copy' as const, item: 'note-2' };
 
-  it('has the review-access tick off by default, with its help, and sends it off', async () => {
+  it('has the review-access checkbox off by default, with its help, and sends it off', async () => {
     render(<FeedbackForm about={about} kind="review" />);
-    const tick = screen.getByRole('checkbox', { name: /You may look at this review/ });
-    expect(tick).not.toBeChecked();
+    const access = screen.getByRole('checkbox', { name: /The team may look at this review/ });
+    expect(access).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'About review access' })).toBeInTheDocument();
 
     write('Note 2 is wrong.');
@@ -59,9 +59,9 @@ describe('FeedbackForm — about a review', () => {
     expect(posts()[0]).toMatchObject({ reviewAccess: false });
   });
 
-  it('sends review access when it is ticked', async () => {
+  it('sends review access when it is turned on', async () => {
     render(<FeedbackForm about={about} kind="review" />);
-    fireEvent.click(screen.getByRole('checkbox', { name: /You may look at this review/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /The team may look at this review/ }));
     write('Note 2 is wrong.');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
