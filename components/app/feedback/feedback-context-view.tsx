@@ -34,7 +34,7 @@ const REFUSAL_TEXT: Readonly<Record<'team' | 'writer', Record<ContextRefusal, st
       'The writer has left the workspace this report came from, so the team can no longer see what it is about.',
     writer_erased: 'The writer’s account was erased, so what this report was about is not shown.',
     nothing_left:
-      'The review this report was about has been deleted, and there was no conversation, so there is nothing to show.',
+      'Nothing this report was about is left to show: its review, if it had one, is gone, and there is no conversation.',
   },
   writer: {
     not_granted: 'You have not let the team see this yet.',
@@ -42,8 +42,7 @@ const REFUSAL_TEXT: Readonly<Record<'team' | 'writer', Record<ContextRefusal, st
     writer_left:
       'You have left the workspace this came from, so the team cannot see what it is about.',
     writer_erased: 'This account is being deleted.',
-    nothing_left:
-      'There is nothing to share: the review is no longer there, and there was no conversation.',
+    nothing_left: 'There is nothing to share: no review that is still there, and no conversation.',
   },
 };
 
@@ -76,7 +75,7 @@ function highlightRule(about: FeedbackContextWire['about']): string | null {
   const item = reportItemSchema.safeParse(about.item);
   if (item.success) {
     rules.push(
-      `[data-feedback-context] [id$="${item.data}"]{background:color-mix(in oklab,var(--color-primary) 12%,transparent)}`
+      `[data-feedback-context] [id="${item.data}"]{background:color-mix(in oklab,var(--color-primary) 12%,transparent)}`
     );
   }
   return rules.length > 0 ? rules.join('') : null;

@@ -310,6 +310,20 @@ describe('reportContext', () => {
     expect(state.wheres.message).toEqual([]);
   });
 
+  it('shows a report with only a conversation after its writer has left the workspace', async () => {
+    // The conversation is the writer's own: leaving withdraws the workspace's
+    // review, not it (and a grant on it can be made from anywhere).
+    state.reports[0] = report('r1', { assessmentId: null, namedReview: false });
+    state.memberships = state.memberships.filter((m) => m.userId !== ALICE);
+
+    const answer = await reportContext('r1', { requireGrant: true });
+
+    expect(answer.state).toBe('shown');
+    if (answer.state !== 'shown') return;
+    expect(answer.context.review).toEqual({ state: 'none' });
+    expect(answer.context.conversation.state).toBe('shown');
+  });
+
   it('asks about the membership of the writer in the report’s own workspace', async () => {
     // Bob is a member of WS_B only; r1 is Alice's in WS_A. Only Alice's row counts.
     state.memberships = [

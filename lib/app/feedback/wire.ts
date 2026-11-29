@@ -79,6 +79,51 @@ export function reportItemKey(key: string): string | undefined {
 const id = z.string().trim().min(1).max(64);
 
 /**
+ * The rules on what a report is about, for a report sent and for its preview
+ * (t-118): a `review` report names its review, a `rewrite` report both the
+ * review and the rewrite, only a `rewrite` report names a rewrite, and a
+ * section or item needs a review.
+ */
+function aboutRules(
+  about: {
+    kind: FeedbackKindWire;
+    assessmentId?: string;
+    rewriteId?: string;
+    section?: string;
+    item?: string;
+  },
+  ctx: z.RefinementCtx
+): void {
+  if ((about.kind === 'review' || about.kind === 'rewrite') && !about.assessmentId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['assessmentId'],
+      message: `A ${about.kind} report names the review`,
+    });
+  }
+  if (about.kind === 'rewrite' && !about.rewriteId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rewriteId'],
+      message: 'A rewrite report names the rewrite',
+    });
+  }
+  if (about.kind !== 'rewrite' && about.rewriteId !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rewriteId'],
+      message: 'Only a rewrite report names a rewrite',
+    });
+  }
+  if (about.assessmentId) return;
+  for (const field of ['rewriteId', 'section', 'item'] as const) {
+    if (about[field] !== undefined) {
+      ctx.addIssue({ code: 'custom', path: [field], message: `${field} needs an assessmentId` });
+    }
+  }
+}
+
+/**
  * `POST /api/v1/feedback`. A report about a review names it; one about a
  * rewrite names both, and the rewrite must be the review's (and only a
  * `rewrite` report names one). A section or an item needs a review. So does
@@ -101,34 +146,8 @@ export const createFeedbackSchema = z
   })
   .strict()
   .superRefine((body, ctx) => {
-    if ((body.kind === 'review' || body.kind === 'rewrite') && !body.assessmentId) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['assessmentId'],
-        message: `A ${body.kind} report names the review`,
-      });
-    }
-    if (body.kind === 'rewrite' && !body.rewriteId) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rewriteId'],
-        message: 'A rewrite report names the rewrite',
-      });
-    }
-    if (body.kind !== 'rewrite' && body.rewriteId !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rewriteId'],
-        message: 'Only a rewrite report names a rewrite',
-      });
-    }
-    if (body.assessmentId) return;
-    for (const field of ['rewriteId', 'section', 'item'] as const) {
-      if (body[field] !== undefined) {
-        ctx.addIssue({ code: 'custom', path: [field], message: `${field} needs an assessmentId` });
-      }
-    }
-    if (body.contextAccess) {
+    aboutRules(body, ctx);
+    if (!body.assessmentId && body.contextAccess) {
       ctx.addIssue({
         code: 'custom',
         path: ['contextAccess'],
@@ -501,18 +520,9 @@ export const feedbackPreviewQuerySchema = z.union([
       item: reportItemSchema.optional(),
     })
     .strict()
-    .superRefine((query, ctx) => {
-      if (query.assessmentId) return;
-      for (const field of ['rewriteId', 'section', 'item'] as const) {
-        if (query[field] !== undefined) {
-          ctx.addIssue({
-            code: 'custom',
-            path: [field],
-            message: `${field} needs an assessmentId`,
-          });
-        }
-      }
-    }),
+    // What sending it as written would accept, so the preview never shows a
+    // report that could not be sent.
+    .superRefine((query, ctx) => aboutRules(query, ctx)),
 ]);
 
 export type FeedbackPreviewQuery = z.infer<typeof feedbackPreviewQuerySchema>;

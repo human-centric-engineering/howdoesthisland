@@ -148,10 +148,10 @@ describe('GET /api/v1/feedback/{id}/context', () => {
     });
   });
 
-  it('is 400 for a malformed id, reading nothing', async () => {
+  it('is 404 for a malformed id, as the registry says, reading nothing', async () => {
     const res = await getContext('x'.repeat(65));
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
     expect(ctx.reportContext).not.toHaveBeenCalled();
   });
 });
@@ -208,6 +208,13 @@ describe('GET /api/v1/feedback/preview', () => {
     ['an unknown kind', 'kind=rant'],
     ['no query at all', ''],
     ['a stray field', 'kind=bug&message=hello'],
+    // What sending it as written would refuse, so the preview never shows it.
+    ['a rewrite with no rewriteId', 'kind=rewrite&assessmentId=cmassess000000000000000001'],
+    [
+      'a rewriteId on a review report',
+      'kind=review&assessmentId=cmassess000000000000000001&rewriteId=cmrewrite00000000000000001',
+    ],
+    ['a review report naming no review', 'kind=review'],
   ])('is 400 for %s, previewing nothing', async (_what, query) => {
     const res = await getPreview(query);
 

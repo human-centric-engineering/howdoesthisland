@@ -86,7 +86,7 @@ describe('FeedbackPreviewPage', () => {
     );
     await renderOnServer(await open({ conversationId: 'conv_1' }));
     expect(screen.getByRole('status')).toHaveTextContent(
-      'There is nothing to share: the review is no longer there, and there was no conversation.'
+      'There is nothing to share: no review that is still there, and no conversation.'
     );
   });
 

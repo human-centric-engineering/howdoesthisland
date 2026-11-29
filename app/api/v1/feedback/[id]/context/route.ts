@@ -13,12 +13,12 @@
  * Errors:
  * - 401; 403 `FORBIDDEN` for an API key.
  * - 404 `NOT_FOUND` — no such report of the caller's (another writer's reads
- *   the same).
+ *   the same), or a malformed id.
  */
 import type { NextRequest } from 'next/server';
+import { NotFoundError } from '@/lib/api/errors';
 import { withAuth } from '@/lib/auth/guards';
 import { successResponse } from '@/lib/api/responses';
-import { validateQueryParams } from '@/lib/api/validation';
 import { reportContext } from '@/lib/app/feedback/context';
 import { FEEDBACK_OWNERSHIP, refuseApiKey } from '@/lib/app/feedback/route-auth';
 import { feedbackParamSchema } from '@/lib/app/feedback/wire';
@@ -27,8 +27,10 @@ type Params = { id: string };
 
 export const GET = withAuth<Params>(async (_request: NextRequest, session, { params }) => {
   refuseApiKey(session);
-  const { id } = validateQueryParams(new URLSearchParams(await params), feedbackParamSchema);
+  // A malformed id identifies nothing, so it reads as not found (the registry's 404).
+  const parsed = feedbackParamSchema.safeParse(await params);
+  if (!parsed.success) throw new NotFoundError('Feedback not found');
   return successResponse(
-    await reportContext(id, { requireGrant: false, forUserId: session.user.id })
+    await reportContext(parsed.data.id, { requireGrant: false, forUserId: session.user.id })
   );
 }, FEEDBACK_OWNERSHIP);

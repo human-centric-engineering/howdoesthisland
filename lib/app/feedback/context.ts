@@ -205,9 +205,10 @@ export async function reportContext(
   }
   // Leaving the workspace counts as withdrawing (owner ruling, 2026-11-29):
   // a grant to see a workspace's review holds only while its writer is still
-  // in it. Once the workspace itself is gone its review is too, and the
-  // conversation, which is the writer's, can still be shown.
-  if (row.workspaceId !== null) {
+  // in it. A report whose review is gone, or that never named one, shares
+  // only the conversation, which is the writer's own: their membership does
+  // not decide it, as it does not decide a grant on it (`setContextAccess`).
+  if (row.workspaceId !== null && row.assessmentId !== null) {
     const { workspaceId, userId } = row;
     const member = await runAsSystem('app.feedback: writer membership', () =>
       prisma.orgMembership.findUnique({

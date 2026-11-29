@@ -45,7 +45,7 @@ const REFUSAL_WORDS: Record<'team' | 'writer', Record<ContextRefusal, string>> =
       'The writer has left the workspace this report came from, so the team can no longer see what it is about.',
     writer_erased: 'The writer’s account was erased, so what this report was about is not shown.',
     nothing_left:
-      'The review this report was about has been deleted, and there was no conversation, so there is nothing to show.',
+      'Nothing this report was about is left to show: its review, if it had one, is gone, and there is no conversation.',
   },
   writer: {
     not_granted: 'You have not let the team see this yet.',
@@ -53,8 +53,7 @@ const REFUSAL_WORDS: Record<'team' | 'writer', Record<ContextRefusal, string>> =
     writer_left:
       'You have left the workspace this came from, so the team cannot see what it is about.',
     writer_erased: 'This account is being deleted.',
-    nothing_left:
-      'There is nothing to share: the review is no longer there, and there was no conversation.',
+    nothing_left: 'There is nothing to share: no review that is still there, and no conversation.',
   },
 };
 
@@ -239,7 +238,8 @@ describe('the outline on the part reacted to', () => {
     screen.getByTestId('report');
     const css = rule(container);
     expect(css).toContain('[data-feedback-context] #recommendations{');
-    expect(css).toContain('[data-feedback-context] [id$="rec-3"]{');
+    // The item's own id, exactly: `rec-3`, never another id that ends with it.
+    expect(css).toContain('[data-feedback-context] [id="rec-3"]{');
   });
 
   it('accepts an item with underscores, as a dimension’s key carries', async () => {
@@ -247,7 +247,7 @@ describe('the outline on the part reacted to', () => {
       context({ about: about('verdict', 'dim-aud_hook'), review: REVIEW })
     );
     screen.getByTestId('report');
-    expect(rule(container)).toContain('[id$="dim-aud_hook"]');
+    expect(rule(container)).toContain('[id="dim-aud_hook"]');
   });
 
   it('names the section alone when there is no item, and nothing when there is neither', async () => {
@@ -273,7 +273,7 @@ describe('the outline on the part reacted to', () => {
     const css = rule(container);
     // The section's own rule stands; the item's does not, and nothing of the item leaks.
     expect(css).toContain('#verdict{');
-    expect(css).not.toContain('[id$=');
+    expect(css).not.toContain('[id=');
     expect(css).not.toContain('display:none');
   });
 });

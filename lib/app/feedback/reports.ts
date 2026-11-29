@@ -218,9 +218,10 @@ export async function setContextAccess(
   const { count } = await prisma.feedbackReport.updateMany({
     where: !contextAccess
       ? { id: reportId, userId }
-      : row.assessmentId !== null
-        ? { id: reportId, userId, assessmentId: row.assessmentId }
-        : { id: reportId, userId, conversationId: { not: null } },
+      : row.conversationId !== null
+        ? // A conversation is enough, so a review deleted meanwhile changes nothing.
+          { id: reportId, userId, conversationId: { not: null } }
+        : { id: reportId, userId, assessmentId: row.assessmentId ?? { not: null } },
     data: { contextAccess, contextAccessChangedAt: new Date() },
   });
   if (count === 0) {

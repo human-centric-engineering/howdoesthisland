@@ -124,6 +124,7 @@ import { createMockAuthSession } from '@/tests/helpers/auth';
 import { APP_ROUTES } from '@/lib/app/api/registry';
 import { FEEDBACK_REPORTS_PER_HOUR } from '@/lib/app/feedback/limiter';
 import { feedbackReportSchema } from '@/lib/app/feedback/wire';
+import { prisma } from '@/lib/db/client';
 
 const WS_A = 'org-a';
 const WS_B = 'org-b';
@@ -504,6 +505,25 @@ describe('PATCH /api/v1/feedback/{id}', () => {
 
     expect(res.status).toBe(200);
     expect(db.reports.find((r) => r.id === 'alice-old')?.contextAccessChangedAt).toBeNull();
+  });
+
+  it('grants a report with a conversation though its review is deleted mid-grant', async () => {
+    const row = db.reports.find((r) => r.id === 'alice-old')!;
+    row.conversationId = 'conv-3';
+    // The review is deleted after the grant's check and before its write:
+    // its foreign key sets the report's assessmentId to null.
+    const update = vi.mocked(prisma.feedbackReport.updateMany);
+    const write = update.getMockImplementation();
+    if (!write) throw new Error('the fake has an updateMany');
+    update.mockImplementationOnce((args: Parameters<typeof write>[0]) => {
+      row.assessmentId = null;
+      return write(args);
+    });
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(row.contextAccess).toBe(true);
   });
 
   it('is 409 granting access on a report with no review and no conversation', async () => {

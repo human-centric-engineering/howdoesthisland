@@ -147,7 +147,7 @@ export function FeedbackForm({
       <div className="space-y-4" role="status">
         <p>Thank you. The HowDoesThisLand team will read it.</p>
         <p className="text-muted-foreground text-sm">
-          You can see what you have sent, and change whether the team may look at the review, in{' '}
+          You can see what you have sent, and change whether the team may see what it is about, in{' '}
           <Link href={YOUR_FEEDBACK_PAGE} className="underline">
             Your feedback
           </Link>
