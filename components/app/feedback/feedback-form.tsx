@@ -103,6 +103,7 @@ export function FeedbackForm({
     control,
     handleSubmit,
     setError,
+    reset,
     formState: { errors },
   } = useForm<FeedbackFormInput>({
     resolver: zodResolver(feedbackFormSchema),
@@ -150,7 +151,19 @@ export function FeedbackForm({
           <Button type="button" variant="outline" onClick={onCancel}>
             Close
           </Button>
-        ) : null}
+        ) : (
+          // On the Feedback page there is no dialog to close: the form comes back, empty.
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              reset();
+              setSent(false);
+            }}
+          >
+            Send more feedback
+          </Button>
+        )}
       </div>
     );
   }

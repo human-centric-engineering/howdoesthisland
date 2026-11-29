@@ -47,6 +47,27 @@ describe('FeedbackList', () => {
     expect(sent(fetchMock, 'PATCH', '/api/v1/feedback/fb_1')).toEqual([{ reviewAccess: true }]);
   });
 
+  it('keeps each switch waiting on its own change while another lands', async () => {
+    let answerA: (r: Response) => void = () => undefined;
+    const fetchMock = feedbackFetch({
+      patch: (id) =>
+        id === 'a'
+          ? (new Promise<Response>((resolve) => (answerA = resolve)) as unknown as Response)
+          : ok(report({ id, reviewAccess: true })),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<FeedbackList initialReports={[report({ id: 'a' }), report({ id: 'b' })]} />);
+    const [a, b] = screen.getAllByRole('switch');
+    fireEvent.click(a);
+    fireEvent.click(b);
+    await waitFor(() => expect(b).toHaveAttribute('aria-checked', 'true'));
+    // B has landed; A is still in flight, so its switch stays disabled.
+    expect(a).toBeDisabled();
+    answerA(ok(report({ id: 'a', reviewAccess: true })));
+    await waitFor(() => expect(a).toHaveAttribute('aria-checked', 'true'));
+    expect(a).not.toBeDisabled();
+  });
+
   it('withdraws it the same way', async () => {
     const fetchMock = feedbackFetch({ patch: (id) => ok(report({ id, reviewAccess: false })) });
     vi.stubGlobal('fetch', fetchMock);

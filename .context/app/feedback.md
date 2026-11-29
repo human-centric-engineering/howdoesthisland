@@ -90,7 +90,10 @@ Two ways in, one form (`components/app/feedback/feedback-form.tsx`):
   `rec-N`), each appeal (`dimensions`, the appeal's id, under its heading)
   and each dimension (`dimensions`, `dim-<id>`, in its row). The report
   renders them only when the page gives it the review's id
-  (`<Report assessmentId>`); it stays a server component. The rewrite drawer
+  (`<Report assessmentId>`); it stays a server component. An appeal's or dimension's
+  key comes from the framework's id through `reportItemKey`: an id that does
+  not fit the item grammar names the section alone rather than send a key
+  the route refuses, and a test holds every shipped framework's ids to it. The rewrite drawer
   puts one on each rewrite that has ended, as a `rewrite` report naming it.
 - **Feedback** in the app nav: `/feedback`, the same form with no review,
   for requests, bugs, praise and anything else. The nav holds links only, so

@@ -58,6 +58,18 @@ export const reportItemSchema = z
   // Underscores too: a dimension's key carries the framework's id (`dim-aud_hook`).
   .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'An item is a key such as rec-3 or ethos');
 
+/**
+ * The item key for a part of the report built from a framework's own id
+ * (`dim-<id>`, an appeal's id), or `undefined` when that id does not fit the
+ * item grammar. A framework's ids are free strings, so the report asks here
+ * rather than build a key the route would refuse: the control then names the
+ * section alone. Every shipped framework's ids are held to the grammar by a
+ * test, so this is a backstop rather than the normal path.
+ */
+export function reportItemKey(key: string): string | undefined {
+  return reportItemSchema.safeParse(key).success ? key : undefined;
+}
+
 const id = z.string().trim().min(1).max(64);
 
 /**

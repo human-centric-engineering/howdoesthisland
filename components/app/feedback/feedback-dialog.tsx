@@ -46,9 +46,7 @@ export function FeedbackDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {FEEDBACK_READER_LINE} Tell us what you think it should have said.
-          </DialogDescription>
+          <DialogDescription>{FEEDBACK_READER_LINE}</DialogDescription>
         </DialogHeader>
         <FeedbackForm
           key={opened}

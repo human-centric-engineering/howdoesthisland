@@ -4,6 +4,7 @@ import { ScoreBars } from '@/components/app/report/charts/score-bars';
 import { ShareVsTarget } from '@/components/app/report/charts/share-vs-target';
 import { MarkedUpCopy } from '@/components/app/report/marked-up-copy';
 import { DoesntLand } from '@/components/app/feedback/doesnt-land';
+import { reportItemKey } from '@/lib/app/feedback/wire';
 import { DIMENSION_MAX, type ReportView } from '@/lib/app/reports/view';
 import { WORDS } from '@/lib/app/reports/words';
 import { formatUsd } from '@/lib/utils/format-currency';
@@ -403,7 +404,11 @@ function Dimensions({ view, feedbackFor }: { view: ReportView; feedbackFor: Feed
           {feedbackFor ? (
             <div className="mt-2">
               <DoesntLand
-                about={{ assessmentId: feedbackFor, section: 'dimensions', item: g.id }}
+                about={{
+                  assessmentId: feedbackFor,
+                  section: 'dimensions',
+                  item: reportItemKey(g.id),
+                }}
                 what={g.name}
               />
             </div>
@@ -432,7 +437,7 @@ function Dimensions({ view, feedbackFor }: { view: ReportView; feedbackFor: Feed
                           about={{
                             assessmentId: feedbackFor,
                             section: 'dimensions',
-                            item: `dim-${d.id}`,
+                            item: reportItemKey(`dim-${d.id}`),
                           }}
                           what={d.name}
                         />

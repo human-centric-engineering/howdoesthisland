@@ -35,12 +35,13 @@ const opening = (message: string): string =>
 
 export function FeedbackList({ initialReports }: { initialReports: FeedbackReportWire[] }) {
   const [reports, setReports] = useState(initialReports);
-  const [busy, setBusy] = useState<string | null>(null);
+  /** The reports whose change is in flight: each switch waits on its own. */
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const save = useSaveFailure({ fallback: 'That could not be changed. Try again in a moment.' });
 
   const setAccess = async (report: FeedbackReportWire, reviewAccess: boolean) => {
     save.clear();
-    setBusy(report.id);
+    setBusy((ids) => new Set(ids).add(report.id));
     try {
       const updated = feedbackReportSchema.parse(
         await apiClient.patch<unknown>(feedbackItemEndpoint(report.id), {
@@ -51,7 +52,11 @@ export function FeedbackList({ initialReports }: { initialReports: FeedbackRepor
     } catch (err) {
       save.report(err, `Couldn’t change “${opening(report.message)}”`);
     } finally {
-      setBusy(null);
+      setBusy((ids) => {
+        const next = new Set(ids);
+        next.delete(report.id);
+        return next;
+      });
     }
   };
 
@@ -96,7 +101,7 @@ export function FeedbackList({ initialReports }: { initialReports: FeedbackRepor
                     <Switch
                       id={switchId}
                       checked={r.reviewAccess}
-                      disabled={busy === r.id}
+                      disabled={busy.has(r.id)}
                       onCheckedChange={(on) => void setAccess(r, on)}
                     />
                     <Label htmlFor={switchId} className="font-normal">

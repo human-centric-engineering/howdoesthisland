@@ -42,7 +42,7 @@
  * button that was pressed, with `<SaveError>`, in the assess page's words.
  *
  * **Doesn't land with me** (t-115). A rewrite that has ended, finished or
- * stopped, carries the feedback control, naming the review and that rewrite.
+ * stopped (never one still running whose read failed), carries the feedback control, naming the review and that rewrite.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -542,7 +542,7 @@ export function RewriteDrawer({
                 {WORDS.review} calls enough {WORDS.aiReviewers} for one. The original is not
                 reviewed again.
               </FieldHelp>
-              {phase === 'ended' && shown ? (
+              {phase === 'ended' && shown && shown.status !== 'running' ? (
                 <DoesntLand
                   about={{ assessmentId, rewriteId: shown.id }}
                   what={`the ${nameOf(shown.focus).toLowerCase()} rewrite`}

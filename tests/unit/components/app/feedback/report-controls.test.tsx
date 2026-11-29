@@ -121,6 +121,40 @@ describe('Report — "Doesn’t land with me" (t-115)', () => {
     );
   });
 
+  it('names the section alone for an id that does not fit an item key, rather than one the route refuses', async () => {
+    const view = fullView();
+    const [first, ...rest] = view.dimensions;
+    const odd: ReportView = {
+      ...view,
+      dimensions: [
+        {
+          ...first,
+          id: 'Eth.Group',
+          rows: [{ ...first.rows[0], id: 'Eth.Competence' }, ...first.rows.slice(1)],
+        },
+        ...rest,
+      ],
+    };
+    render(<Report view={odd} variant="web" assessmentId="asm_1" />);
+    // The group's control names its section alone too.
+    const group = screen.getByRole('button', { name: `Doesn’t land with me: ${first.name}` });
+    expect(group).not.toHaveAttribute('data-feedback-item');
+    fireEvent.click(
+      screen.getByRole('button', { name: `Doesn’t land with me: ${first.rows[0].name}` })
+    );
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Your note'), { target: { value: 'Off.' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent(fetchMock, 'POST', '/api/v1/feedback')).toHaveLength(1));
+    expect(sent(fetchMock, 'POST', '/api/v1/feedback')[0]).toEqual({
+      kind: 'review',
+      message: 'Off.',
+      assessmentId: 'asm_1',
+      section: 'dimensions',
+      reviewAccess: false,
+    });
+  });
+
   it('sends the verdict with no item', async () => {
     render(<Report view={fullView()} variant="web" assessmentId="asm_1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Doesn’t land with me: the verdict' }));

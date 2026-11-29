@@ -565,6 +565,8 @@ describe('RewriteDrawer', () => {
       )
     ).toBeInTheDocument();
     expect(draftBox()?.textContent).toBe('Half');
+    // Still running as far as anyone knows: no feedback on a half-written draft (t-115).
+    expect(screen.queryByRole('button', { name: /Doesn’t land with me/ })).toBeNull();
   });
 
   it('shows the server’s own words for a refusal it does not word itself', async () => {

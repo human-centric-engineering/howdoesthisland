@@ -152,6 +152,11 @@ describe('the Feedback page (the nav entry)', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toEqual({ kind: 'bug', message: 'The PDF button does nothing.' });
     expect(await screen.findByRole('status')).toHaveTextContent('Your feedback');
+
+    // No dialog to close here: the form comes back, empty, for another note.
+    fireEvent.click(screen.getByRole('button', { name: 'Send more feedback' }));
+    expect(screen.getByLabelText('Your note')).toHaveValue('');
+    expect(screen.getByRole('radio', { name: 'Something I’d like it to do' })).toBeChecked();
   });
 
   it('clears an expired session, coming back here after signing in', async () => {
