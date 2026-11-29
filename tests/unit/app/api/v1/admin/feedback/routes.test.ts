@@ -112,6 +112,8 @@ function row(overrides: Record<string, unknown> = {}) {
     createdAt: SENT,
     updatedAt: SENT,
     assessment: {
+      status: 'COMPLETED',
+      completedAt: SENT,
       frameworkVersion: { id: VERSION_ID, version: '0.6.0', framework: { name: 'Persuasion' } },
     },
     ...overrides,
@@ -241,10 +243,13 @@ describe('GET /api/v1/admin/feedback', () => {
     const res = await get();
 
     expect(JSON.stringify(await res.json())).not.toContain(leaked);
-    // And it asks for nothing of the review but its framework version's name.
+    // And it asks for nothing of the review but whether it has its report
+    // (t-119) and its framework version's name.
     expect(db.findMany.mock.calls[0]?.[0]?.include).toEqual({
       assessment: {
         select: {
+          status: true,
+          completedAt: true,
           frameworkVersion: {
             select: { id: true, version: true, framework: { select: { name: true } } },
           },
@@ -347,9 +352,14 @@ describe('GET /api/v1/admin/feedback', () => {
       row({ id: 'cmreport000000000000000003', ...mark, userId: 'cmuser0000000000000000002' }),
       // Not marked, and the review is gone.
       row({ id: 'cmreport000000000000000004', assessmentId: null, assessment: null }),
+      // Shared, but the review is still being judged: no report to calibrate yet.
+      row({
+        id: 'cmreport000000000000000005',
+        assessment: { ...row().assessment, status: 'RUNNING', completedAt: null },
+      }),
     ] as never);
 
-    const [shared, withdrawn, left, gone] = (await (await get()).json()).data.reports;
+    const [shared, withdrawn, left, gone, running] = (await (await get()).json()).data.reports;
 
     expect(shared.calibration).toEqual({
       note: 'Ethos should be mid, not low.',
@@ -363,12 +373,14 @@ describe('GET /api/v1/admin/feedback', () => {
     expect(left.canMarkCandidate).toBe(false);
     expect(gone.calibration).toBeNull();
     expect(gone.canMarkCandidate).toBe(false);
+    expect(running.canMarkCandidate).toBe(false);
     // Membership is read once for the page, only for writers who granted access.
     expect(prisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
     expect(vi.mocked(prisma.orgMembership.findMany).mock.calls[0]?.[0]?.where).toEqual({
       OR: [
         { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
         { orgId: ORG_ID, userId: 'cmuser0000000000000000002' },
+        { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
         { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
       ],
     });

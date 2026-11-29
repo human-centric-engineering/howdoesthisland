@@ -82,7 +82,10 @@ export function CandidateForm({ report: initial }: CandidateFormProps) {
     }
   };
 
-  if (!marked && !canMark) return null;
+  // Nothing to offer, unless a save was just refused: the section then stays,
+  // so the refusal is read (a refreshed report that can no longer be marked
+  // would otherwise take the message away with the form).
+  if (!marked && !canMark && save.failure === null) return null;
 
   return (
     <section aria-labelledby="calibration-heading" className="space-y-3 rounded-md border p-4">

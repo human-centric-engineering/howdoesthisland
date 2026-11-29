@@ -20,7 +20,7 @@
  * review: a case is written by hand, in the team's own words
  * (`.context/app/calibration.md`).
  */
-import type { FeedbackReport, Prisma } from '@prisma/client';
+import type { AssessmentStatus, FeedbackReport, Prisma } from '@prisma/client';
 import { APIError, NotFoundError } from '@/lib/api/errors';
 import { assertCurrentVersion, recordVersion } from '@/lib/api/record-version';
 import { prisma } from '@/lib/db/client';
@@ -44,10 +44,16 @@ import {
   type UpdateFeedbackStatusBody,
 } from '@/lib/app/feedback/wire';
 
-/** What the inbox reads of a report's review: its framework version, and nothing else. */
+/**
+ * What the inbox reads of a report's review: its framework version, and
+ * whether it has its report yet (status and completion date, t-119), and
+ * nothing else.
+ */
 const WITH_FRAMEWORK_VERSION = {
   assessment: {
     select: {
+      status: true,
+      completedAt: true,
       frameworkVersion: {
         select: { id: true, version: true, framework: { select: { name: true } } },
       },
@@ -57,9 +63,22 @@ const WITH_FRAMEWORK_VERSION = {
 
 type InboxRow = FeedbackReport & {
   assessment: {
+    status: AssessmentStatus;
+    completedAt: Date | null;
     frameworkVersion: { id: string; version: string; framework: { name: string } };
   } | null;
 };
+
+/**
+ * Whether a review has its report, as far as its status and completion date
+ * say: finished, fully or in part. The candidate route also needs the report
+ * to read (`shareableAssessment`), which a finished review almost always has.
+ */
+function hasReport(review: NonNullable<InboxRow['assessment']>): boolean {
+  return (
+    (review.status === 'COMPLETED' || review.status === 'PARTIAL') && review.completedAt !== null
+  );
+}
 
 /** A framework version as the inbox names it: `Persuasion 0.6.0`. */
 function versionLabel(version: { version: string; framework: { name: string } }): string {
@@ -85,8 +104,8 @@ interface Beside {
 /**
  * Whether the team can see the review a report names, as far as the inbox
  * can tell without reading it: the writer agreed, has not been erased and is
- * still in the workspace, and the review is still there. The candidate route
- * reads the review too (`markCandidate`).
+ * still in the workspace, and the review is still there with its report. The
+ * candidate route reads the review too (`markCandidate`).
  */
 function reviewShared(row: InboxRow, members: Set<string>): boolean {
   return (
@@ -94,6 +113,7 @@ function reviewShared(row: InboxRow, members: Set<string>): boolean {
     row.userId !== null &&
     row.workspaceId !== null &&
     row.assessment !== null &&
+    hasReport(row.assessment) &&
     members.has(`${row.workspaceId}:${row.userId}`)
   );
 }
@@ -227,14 +247,18 @@ export async function getInboxReport(reportId: string): Promise<AdminFeedbackRep
 async function lockedSave(
   reportId: string,
   loadedAt: readonly string[],
-  write: (current: FeedbackReport) => Prisma.FeedbackReportUpdateInput
+  write: (
+    current: FeedbackReport,
+    tx: Prisma.TransactionClient
+  ) => Prisma.FeedbackReportUpdateInput | Promise<Prisma.FeedbackReportUpdateInput>
 ): Promise<AdminFeedbackReport> {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM app_feedback_report WHERE id = ${reportId} FOR NO KEY UPDATE`;
     const current = await tx.feedbackReport.findUnique({ where: { id: reportId } });
     if (!current) throw new NotFoundError('Feedback not found');
     assertCurrentVersion(loadedAt, inboxVersion(current));
-    await tx.feedbackReport.update({ where: { id: reportId }, data: write(current) });
+    const data = await write(current, tx);
+    await tx.feedbackReport.update({ where: { id: reportId }, data });
   });
   // Deleted since the write committed: not found.
   return readView(reportId);
@@ -350,8 +374,16 @@ export class ReviewNotSharedError extends APIError {
  * `REVIEW_NOT_SHARED` otherwise, writing nothing.
  *
  * The review is read to check it, never stored: only the mark, the note and
- * the date are written. The grant is checked again under the row lock, so a
- * withdrawal or an erasure that lands between the two is not written over.
+ * the date are written.
+ *
+ * **Checked again under the row lock**, from the report's own row and the
+ * writer's membership: the grant still stands, the writer is not erased, the
+ * review is still named (deleting it nulls `assessmentId`) and the writer is
+ * still in its workspace. A withdrawal, erasure or deletion that lands
+ * between the first check and the lock is refused, not written over. The
+ * membership row is not locked, so a writer who leaves after this read is
+ * not caught here; the inbox then shows the mark as no longer shared, since
+ * `stillShared` is read live each time.
  */
 export async function markCandidate(
   reportId: string,
@@ -363,8 +395,21 @@ export async function markCandidate(
     throw new ReviewNotSharedError();
   }
   return runAsSystem('app.feedback: mark calibration candidate', () =>
-    lockedSave(reportId, loadedAt, (current) => {
-      if (!current.contextAccess || current.userId === null) throw new ReviewNotSharedError();
+    lockedSave(reportId, loadedAt, async (current, tx) => {
+      const { userId, workspaceId } = current;
+      if (
+        !current.contextAccess ||
+        userId === null ||
+        workspaceId === null ||
+        current.assessmentId === null
+      ) {
+        throw new ReviewNotSharedError();
+      }
+      const member = await tx.orgMembership.findUnique({
+        where: { orgId_userId: { orgId: workspaceId, userId } },
+        select: { id: true },
+      });
+      if (!member) throw new ReviewNotSharedError();
       return {
         calibrationCandidate: true,
         calibrationNote: note,

@@ -94,6 +94,8 @@ function row(overrides: Record<string, unknown> = {}) {
     createdAt: SENT,
     updatedAt: SENT,
     assessment: {
+      status: 'COMPLETED',
+      completedAt: SENT,
       frameworkVersion: {
         id: 'cmversion00000000000000001',
         version: '0.6.0',
@@ -140,7 +142,8 @@ const db = vi.mocked(prisma.feedbackReport);
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.aiApiKey.findFirst).mockResolvedValue(null);
-  vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue(null);
+  // The writer is still a member: what the lock-time check reads.
+  vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue({ id: 'cmmember1' } as never);
   vi.mocked(prisma.orgMembership.findMany).mockResolvedValue([
     { orgId: ORG_ID, userId: USER_ID },
   ] as never);
@@ -266,6 +269,39 @@ describe('PUT /api/v1/admin/feedback/{id}/calibration', () => {
     const res = await put({ note: NOTE }, versionOf(withdrawn));
 
     expect(res.status).toBe(409);
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the review was deleted', { assessmentId: null }],
+    ['the writer was erased', { userId: null }],
+    ['the workspace was deleted', { workspaceId: null }],
+  ])(
+    'refuses when %s between the check and the write, writing nothing',
+    async (_label, overrides) => {
+      mockGetSession.mockResolvedValue(session('ADMIN'));
+      const changed = row(overrides);
+      db.findUnique.mockResolvedValueOnce(changed as never);
+
+      const res = await put({ note: NOTE }, versionOf(changed));
+
+      expect(res.status).toBe(409);
+      expect(db.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses when the writer left the workspace between the check and the write', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+    db.findUnique.mockResolvedValueOnce(row() as never);
+    vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue(null);
+
+    const res = await put({ note: NOTE });
+
+    expect(res.status).toBe(409);
+    expect(vi.mocked(prisma.orgMembership.findUnique).mock.calls.at(-1)?.[0]).toEqual({
+      where: { orgId_userId: { orgId: ORG_ID, userId: USER_ID } },
+      select: { id: true },
+    });
     expect(db.update).not.toHaveBeenCalled();
   });
 

@@ -413,15 +413,22 @@ Every write takes the same row lock (`lockedSave` in
 `REVIEW_NOT_SHARED` unless the review itself is shown: the writer agreed,
 has not been erased, is still in the workspace, and the review is there
 with its report. A report whose review is gone but whose conversation is
-still shared does not count, because calibration tests the judges. The
-grant is checked again under the row lock, so a withdrawal that lands in
-between is not written over. `DELETE` needs none of that, so a mark on a
+still shared does not count, because calibration tests the judges.
+
+Under the row lock it checks again, from the report's row and the writer's
+membership: the grant, the writer, the review still named, and the writer
+still in its workspace. A withdrawal, erasure or deletion that lands
+between the two checks is refused, not written over. The membership row is
+not locked, so a writer who leaves after that read is not caught. The inbox
+then shows the mark as no longer shared, because `stillShared` is read live.
+`DELETE` needs none of that, so a mark on a
 review the writer has since withdrawn can be cleared.
 
 **Withdrawal keeps the mark and flags it.** The inbox computes
 `stillShared` for each candidate the same way it computes
 `canMarkCandidate`: the grant, the writer, their membership (one query for
-the page) and the review. Once it is false, the inbox and the report's page
+the page) and the review with its report (its status and completion date,
+never its content). Once it is false, the inbox and the report's page
 say not to make it into a case. Clearing it automatically was rejected,
 because that would quietly drop the team's note. A case already merged into
 the set stays, since it never held the writer's text.

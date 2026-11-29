@@ -129,12 +129,16 @@ describe('CandidateForm', () => {
       )
     );
     const user = userEvent.setup();
-    render(<CandidateForm report={REPORT} />);
+    const { rerender } = render(<CandidateForm report={REPORT} />);
 
     await user.type(noteBox(), NOTE);
     await user.click(screen.getByRole('button', { name: 'Mark as a candidate' }));
 
     expect(await screen.findByText(/only while the writer lets the team see/)).toBeInTheDocument();
     expect(nav.refresh).toHaveBeenCalledTimes(1);
+    // The refreshed report can no longer be marked: the refusal stays in view.
+    rerender(<CandidateForm report={{ ...REPORT, canMarkCandidate: false, version: '"v9"' }} />);
+    expect(screen.getByText(/only while the writer lets the team see/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark as a candidate' })).not.toBeInTheDocument();
   });
 });
