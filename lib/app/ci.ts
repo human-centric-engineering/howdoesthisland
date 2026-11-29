@@ -380,4 +380,14 @@ export const appOwnerlessSurfaceExceptions: AppOwnerlessSurfaceException[] = [
       'read names the caller as `userId` (and the listener as `agentId`), so a thread nobody ' +
       'owns can never match, and there is no admin whose view the helper would decide.',
   },
+  {
+    path: 'lib/app/feedback/context.ts',
+    disposition: 'by-design',
+    reason:
+      'what a feedback report is about (t-118): the read names the report’s own ' +
+      '`conversationId` and its writer as `userId`, so a thread nobody owns can never match. ' +
+      'A platform admin sees it only while that writer’s agreement on the report stands ' +
+      '(`contextAccess`, checked first); core’s conversation policy would refuse them, ' +
+      'by design, since the conversation is the writer’s.',
+  },
 ];

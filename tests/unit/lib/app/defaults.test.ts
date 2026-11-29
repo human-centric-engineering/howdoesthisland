@@ -1189,10 +1189,12 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'tests/unit/lib/app/prototype-guard.test.ts',
         'tests/unit/scripts/app/baseline/fixtures.test.ts',
       ]);
-      // FORK (HowDoesThisLand): pinned to our one exception, the feedback
-      // conversation's own-row reads (t-116). Ledger: .context/app/platform-divergences.md row 2.
+      // FORK (HowDoesThisLand): pinned to our two exceptions, the feedback
+      // conversation's own-row reads (t-116) and an admin's read of a writer's
+      // conversation with their agreement (t-118). Ledger: .context/app/platform-divergences.md row 2.
       expect(appOwnerlessSurfaceExceptions.map((e) => [e.path, e.disposition])).toEqual([
         ['lib/app/feedback/conversation.ts', 'by-design'],
+        ['lib/app/feedback/context.ts', 'by-design'],
       ]);
     },
   },
