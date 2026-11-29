@@ -333,6 +333,8 @@ export const adminFeedbackQuerySchema = z
     from: day.optional(),
     to: day.optional(),
     q: z.string().trim().max(MAX_FEEDBACK_SEARCH).optional(),
+    /** `yes`: only the reports marked as calibration candidates (t-119). */
+    candidate: z.literal('yes').optional(),
   })
   .refine((query) => !query.from || !query.to || query.from <= query.to, {
     path: ['to'],
@@ -383,11 +385,31 @@ export const adminFeedbackReportSchema = z.object({
   status: feedbackStatusSchema,
   statusNote: z.string().nullable(),
   statusChangedAt: z.iso.datetime().nullable(),
+  /**
+   * Whether the team may mark it as a calibration candidate now (t-119): the
+   * writer agreed, the review is still there and the writer is still in its
+   * workspace. The route also needs the review to have its report.
+   */
+  canMarkCandidate: z.boolean(),
+  /** Its calibration candidate mark (t-119), or `null` when it is not one. */
+  calibration: z
+    .object({
+      note: z.string(),
+      markedAt: z.iso.datetime(),
+      /**
+       * Whether the team can still see the review. `false` once the writer
+       * withdrew, left the workspace or was erased, or the review is gone:
+       * the mark stays, and it must not be made into a case.
+       */
+      stillShared: z.boolean(),
+    })
+    .nullable(),
   createdAt: z.iso.datetime(),
   /**
-   * The version of what a status change writes (status and note), sent back
-   * as `If-Match` by `PATCH /api/v1/admin/feedback/{id}`
-   * (`lib/api/record-version.ts`). It changes when erasure scrubs the note.
+   * The version of what the team writes on a report (its status and note,
+   * and its calibration mark and note), sent back as `If-Match` by
+   * `PATCH /api/v1/admin/feedback/{id}` and the candidate routes
+   * (`lib/api/record-version.ts`). It changes when erasure scrubs a note.
    */
   version: z.string(),
 });
@@ -423,6 +445,31 @@ export const updateFeedbackStatusSchema = z
   .strict();
 
 export type UpdateFeedbackStatusBody = z.infer<typeof updateFeedbackStatusSchema>;
+
+// ─── Calibration candidates (t-119) ─────────────────────────────────────────
+
+/** The longest note on what the judges should have said, in characters. */
+export const MAX_CALIBRATION_NOTE = 1000;
+
+/**
+ * `PUT /api/v1/admin/feedback/{id}/calibration`: mark it as a calibration
+ * candidate, or change the note on one. The note says what the judges should
+ * have said, in the team's own words. Sent with `If-Match`.
+ */
+export const markCandidateSchema = z
+  .object({
+    note: z
+      .string()
+      .trim()
+      .min(1, 'Say what the judges should have said')
+      .max(MAX_CALIBRATION_NOTE),
+  })
+  .strict();
+
+export type MarkCandidateBody = z.infer<typeof markCandidateSchema>;
+
+export const adminFeedbackCalibrationEndpoint = (id: string): string =>
+  `${ADMIN_FEEDBACK_ENDPOINT}/${encodeURIComponent(id)}/calibration`;
 
 // ─── What a report is about, shared with the writer's agreement (t-118) ────
 

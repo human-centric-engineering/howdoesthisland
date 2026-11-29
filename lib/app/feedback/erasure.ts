@@ -5,7 +5,7 @@
  * `userId` sets null with the user row (the migration's hand-written FK),
  * which drops the link but not what they wrote. So before the row goes, this
  * scrubs the writer's own identifying details from each report's `message`
- * and `summary`, and the team's `statusNote` (t-117): their name (and the parts of it the known-values detector
+ * and `summary`, and the team's `statusNote` (t-117) and `calibrationNote` (t-119): their name (and the parts of it the known-values detector
  * finds after it, a surname alone), their email address, and any email
  * address or phone number at all. Each becomes {@link REMOVED}. The kind,
  * section, item, status and dates stay, so the inbox and its counts stay
@@ -132,7 +132,14 @@ export async function scrubFeedbackOf(
   await tx.$queryRaw`SELECT id FROM app_feedback_report WHERE "userId" = ${userId} FOR NO KEY UPDATE`;
   const reports = await tx.feedbackReport.findMany({
     where: { userId },
-    select: { id: true, message: true, summary: true, statusNote: true, contextAccess: true },
+    select: {
+      id: true,
+      message: true,
+      summary: true,
+      statusNote: true,
+      calibrationNote: true,
+      contextAccess: true,
+    },
   });
   if (reports.length === 0) return;
   const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
@@ -144,8 +151,18 @@ export async function scrubFeedbackOf(
     // The team's note on it (t-117) may name the writer too.
     const statusNote =
       report.statusNote === null ? null : await scrubIdentifyingDetails(report.statusNote, subject);
+    // And its note on what the judges should have said (t-119). The mark
+    // itself stays: it holds nothing of the writer's, and with the grant
+    // withdrawn below it reads as no longer shared.
+    const calibrationNote =
+      report.calibrationNote === null
+        ? null
+        : await scrubIdentifyingDetails(report.calibrationNote, subject);
     const scrubbed =
-      message !== report.message || summary !== report.summary || statusNote !== report.statusNote;
+      message !== report.message ||
+      summary !== report.summary ||
+      statusNote !== report.statusNote ||
+      calibrationNote !== report.calibrationNote;
     if (!scrubbed && !report.contextAccess) continue;
     await tx.feedbackReport.update({
       where: { id: report.id },
@@ -153,6 +170,7 @@ export async function scrubFeedbackOf(
         message,
         summary,
         statusNote,
+        calibrationNote,
         ...(report.contextAccess
           ? { contextAccess: false, contextAccessChangedAt: new Date() }
           : {}),

@@ -50,6 +50,8 @@ const DISPUTE: AdminFeedbackReport = {
   status: 'new',
   statusNote: null,
   statusChangedAt: null,
+  canMarkCandidate: true,
+  calibration: null,
   createdAt: '2026-11-28T10:00:00.000Z',
   version: '"v-dispute"',
 };
@@ -357,5 +359,47 @@ describe('changing a status', () => {
 
     expect(await row.findByRole('alert')).toBeInTheDocument();
     expect(row.queryByText(/Triaged since/)).not.toBeInTheDocument();
+  });
+});
+
+describe('calibration candidates (t-119)', () => {
+  it('filters to candidates only, in the URL', async () => {
+    const { user } = setup();
+    const form = within(screen.getByRole('search', { name: 'Filter feedback' }));
+
+    await user.selectOptions(form.getByLabelText(/Calibration/, { selector: 'select' }), 'yes');
+    await user.click(form.getByRole('button', { name: 'Filter' }));
+
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/feedback?candidate=yes');
+  });
+
+  it('shows a candidate’s note, and says when its review is no longer shared', () => {
+    setup({
+      ...LIST,
+      reports: [
+        {
+          ...DISPUTE,
+          calibration: {
+            note: 'Ethos should be mid, not low.',
+            markedAt: '2026-11-29T09:00:00.000Z',
+            stillShared: true,
+          },
+        },
+        {
+          ...GONE,
+          calibration: {
+            note: 'The rewrite judge was too kind.',
+            markedAt: '2026-11-29T09:00:00.000Z',
+            stillShared: false,
+          },
+        },
+      ],
+    });
+
+    const shared = rowOf(DISPUTE.message);
+    expect(shared.getByText('Calibration candidate')).toBeInTheDocument();
+    expect(shared.getByText('Ethos should be mid, not low.')).toBeInTheDocument();
+    expect(shared.queryByText(/No longer shared/)).not.toBeInTheDocument();
+    expect(rowOf(GONE.message).getByText(/No longer shared/)).toBeInTheDocument();
   });
 });

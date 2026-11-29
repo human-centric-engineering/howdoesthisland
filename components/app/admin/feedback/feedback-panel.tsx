@@ -206,7 +206,28 @@ function Filters({
           onChange={(e) => set('to')(e.target.value)}
         />
       </div>
-      <div className="space-y-2 sm:col-span-2">
+      <div className="space-y-2">
+        <Label htmlFor="feedback-candidate" className="flex items-center gap-1">
+          Calibration{' '}
+          <FieldHelp title="Calibration candidates">
+            <p>
+              Reports the team marked as a candidate case for the calibration set, with a note on
+              what the judges should have said. Mark one from &ldquo;See what it&rsquo;s
+              about&rdquo;.
+            </p>
+          </FieldHelp>
+        </Label>
+        <select
+          id="feedback-candidate"
+          className={selectClass}
+          value={draft.candidate ?? ''}
+          onChange={(e) => set('candidate')(e.target.value)}
+        >
+          <option value="">Any report</option>
+          <option value="yes">Candidates only</option>
+        </select>
+      </div>
+      <div className="space-y-2">
         <Label htmlFor="feedback-q">Words</Label>
         <Input
           id="feedback-q"
@@ -256,6 +277,15 @@ function Target({ report }: { report: AdminFeedbackReport }) {
       <p className="text-muted-foreground text-xs">
         {workspace ? workspace.name : 'Workspace since deleted'}
       </p>
+      {report.calibration ? (
+        <div className="mt-2 border-l-2 pl-2 text-xs">
+          <p className="font-medium">Calibration candidate</p>
+          <p className="whitespace-pre-wrap">{report.calibration.note}</p>
+          {report.calibration.stillShared ? null : (
+            <p className="text-destructive">No longer shared: don&rsquo;t make it into a case</p>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

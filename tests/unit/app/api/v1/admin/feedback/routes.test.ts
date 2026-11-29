@@ -19,7 +19,7 @@ vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Header
 
 vi.mock('@/lib/db/client', () => {
   const prisma: Record<string, unknown> = {
-    orgMembership: { findUnique: vi.fn() },
+    orgMembership: { findUnique: vi.fn(), findMany: vi.fn() },
     aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
     feedbackReport: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     frameworkVersion: { findMany: vi.fn() },
@@ -60,8 +60,16 @@ function session(role: 'USER' | 'ADMIN') {
 const get = (query = '') =>
   GET(new Request(`http://localhost/api/v1/admin/feedback${query}`) as unknown as NextRequest);
 
+/** What the team has written on a report, for its version (no calibration mark unless given). */
+function written(status: string, statusNote: string | null = null) {
+  return { status, statusNote, calibrationCandidate: false, calibrationNote: null };
+}
+
+const versionOf = (status: string, statusNote: string | null = null) =>
+  inboxVersion(written(status, statusNote) as Parameters<typeof inboxVersion>[0]);
+
 /** The version of a NEW report with no note: what the inbox listed for `row()`. */
-const LOADED = inboxVersion({ status: 'NEW', statusNote: null });
+const LOADED = versionOf('NEW');
 
 const patch = (body: unknown, id = REPORT_ID, ifMatch: string | null = LOADED) =>
   PATCH(
@@ -98,6 +106,9 @@ function row(overrides: Record<string, unknown> = {}) {
     status: 'NEW',
     statusNote: null,
     statusChangedAt: null,
+    calibrationCandidate: false,
+    calibrationNote: null,
+    calibrationMarkedAt: null,
     createdAt: SENT,
     updatedAt: SENT,
     assessment: {
@@ -113,6 +124,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.aiApiKey.findFirst).mockResolvedValue(null);
   vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue(null);
+  // The writer is still a member of the workspace the report came from.
+  vi.mocked(prisma.orgMembership.findMany).mockResolvedValue([
+    { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
+  ] as never);
   db.findMany.mockResolvedValue([row()] as never);
   vi.mocked(prisma.frameworkVersion.findMany).mockResolvedValue([
     { id: VERSION_ID, version: '0.6.0', framework: { name: 'Persuasion' } },
@@ -192,6 +207,8 @@ describe('GET /api/v1/admin/feedback', () => {
           status: 'new',
           statusNote: null,
           statusChangedAt: null,
+          canMarkCandidate: true,
+          calibration: null,
           createdAt: SENT.toISOString(),
           version: LOADED,
         },
@@ -305,6 +322,58 @@ describe('GET /api/v1/admin/feedback', () => {
     });
   });
 
+  it('lists only the calibration candidates when asked', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+
+    const res = await get('?candidate=yes');
+
+    expect(res.status).toBe(200);
+    expect(db.findMany.mock.calls[0]?.[0]?.where).toEqual({ calibrationCandidate: true });
+  });
+
+  it('shows a candidate’s mark, and says once the writer no longer shares its review', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+    const MARKED = new Date('2026-11-29T09:00:00.000Z');
+    const mark = {
+      calibrationCandidate: true,
+      calibrationNote: 'Ethos should be mid, not low.',
+      calibrationMarkedAt: MARKED,
+    };
+    db.findMany.mockResolvedValue([
+      row(mark),
+      // Withdrawn since it was marked.
+      row({ id: 'cmreport000000000000000002', ...mark, contextAccess: false }),
+      // The writer left the workspace since.
+      row({ id: 'cmreport000000000000000003', ...mark, userId: 'cmuser0000000000000000002' }),
+      // Not marked, and the review is gone.
+      row({ id: 'cmreport000000000000000004', assessmentId: null, assessment: null }),
+    ] as never);
+
+    const [shared, withdrawn, left, gone] = (await (await get()).json()).data.reports;
+
+    expect(shared.calibration).toEqual({
+      note: 'Ethos should be mid, not low.',
+      markedAt: MARKED.toISOString(),
+      stillShared: true,
+    });
+    expect(shared.canMarkCandidate).toBe(true);
+    expect(withdrawn.calibration.stillShared).toBe(false);
+    expect(withdrawn.canMarkCandidate).toBe(false);
+    expect(left.calibration.stillShared).toBe(false);
+    expect(left.canMarkCandidate).toBe(false);
+    expect(gone.calibration).toBeNull();
+    expect(gone.canMarkCandidate).toBe(false);
+    // Membership is read once for the page, only for writers who granted access.
+    expect(prisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.orgMembership.findMany).mock.calls[0]?.[0]?.where).toEqual({
+      OR: [
+        { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
+        { orgId: ORG_ID, userId: 'cmuser0000000000000000002' },
+        { orgId: ORG_ID, userId: 'cmuser0000000000000000001' },
+      ],
+    });
+  });
+
   it('says when more reports match than it lists', async () => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
     db.findMany.mockResolvedValue(
@@ -328,6 +397,7 @@ describe('GET /api/v1/admin/feedback', () => {
     ['a day the month does not have', '?to=2026-02-31'],
     ['a last day before the first', '?from=2026-11-28&to=2026-11-01'],
     ['a search over 100 characters', `?q=${'a'.repeat(101)}`],
+    ['a candidate filter that is not yes', '?candidate=no'],
   ])('refuses %s', async (_label, query) => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
     expect((await get(query)).status).toBe(400);
@@ -339,7 +409,7 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
   beforeEach(() => {
     db.findUnique
       // Under the row lock: what the version is read from.
-      .mockResolvedValueOnce({ status: 'NEW', statusNote: null } as never)
+      .mockResolvedValueOnce(written('NEW') as never)
       // After the write: the report as the inbox shows it.
       .mockResolvedValueOnce(
         row({ status: 'TRIAGED', statusNote: 'Asked the judges', statusChangedAt: SENT }) as never
@@ -358,7 +428,7 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
       status: 'triaged',
       statusNote: 'Asked the judges',
       statusChangedAt: SENT.toISOString(),
-      version: inboxVersion({ status: 'TRIAGED', statusNote: 'Asked the judges' }),
+      version: versionOf('TRIAGED', 'Asked the judges'),
     });
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(db.update).toHaveBeenCalledWith({
@@ -393,15 +463,11 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
   it('lets any status follow any other', async () => {
     db.findUnique.mockReset();
     db.findUnique
-      .mockResolvedValueOnce({ status: 'WONT_DO', statusNote: null } as never)
+      .mockResolvedValueOnce(written('WONT_DO') as never)
       .mockResolvedValueOnce(row({ status: 'NEW' }) as never);
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
-    const res = await patch(
-      { status: 'new' },
-      REPORT_ID,
-      inboxVersion({ status: 'WONT_DO', statusNote: null })
-    );
+    const res = await patch({ status: 'new' }, REPORT_ID, versionOf('WONT_DO'));
 
     expect(res.status).toBe(200);
     expect(db.update.mock.calls[0]?.[0]?.data).toEqual({
@@ -413,11 +479,8 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
   it('refuses a save from a page loaded before erasure scrubbed the note, writing nothing', async () => {
     db.findUnique.mockReset();
     // Loaded with the writer's name in the note; scrubbed since.
-    const loaded = inboxVersion({ status: 'TRIAGED', statusNote: 'Replied to Alice Mercer' });
-    db.findUnique.mockResolvedValueOnce({
-      status: 'TRIAGED',
-      statusNote: 'Replied to [removed]',
-    } as never);
+    const loaded = versionOf('TRIAGED', 'Replied to Alice Mercer');
+    db.findUnique.mockResolvedValueOnce(written('TRIAGED', 'Replied to [removed]') as never);
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
     const res = await patch(
@@ -462,9 +525,7 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
 
   it('answers 404 for a report deleted once the write committed', async () => {
     db.findUnique.mockReset();
-    db.findUnique
-      .mockResolvedValueOnce({ status: 'NEW', statusNote: null } as never)
-      .mockResolvedValueOnce(null);
+    db.findUnique.mockResolvedValueOnce(written('NEW') as never).mockResolvedValueOnce(null);
     mockGetSession.mockResolvedValue(session('ADMIN'));
 
     expect((await patch({ status: 'triaged' })).status).toBe(404);

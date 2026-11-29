@@ -1,4 +1,7 @@
 /**
+ * GET /api/v1/admin/feedback/{id} — one report as the inbox shows it (t-119),
+ * for the page that shows what it is about. Never the review's content.
+ *
  * PATCH /api/v1/admin/feedback/{id} — move a report's status (t-117).
  *
  * `{ status, note? }`: `new`, `triaged`, `actioned` or `wont_do`, in any
@@ -25,9 +28,15 @@ import { successResponse } from '@/lib/api/responses';
 import { requireIfMatch } from '@/lib/api/record-version';
 import { validateRequestBody } from '@/lib/api/validation';
 import { withAdminAuth } from '@/lib/auth/guards';
-import { setInboxStatus } from '@/lib/app/feedback/admin';
+import { getInboxReport, setInboxStatus } from '@/lib/app/feedback/admin';
 import { FEEDBACK_INBOX_OWNERSHIP } from '@/lib/app/feedback/route-auth';
 import { feedbackParamSchema, updateFeedbackStatusSchema } from '@/lib/app/feedback/wire';
+
+export const GET = withAdminAuth<{ id: string }>(async (_request, _session, { params }) => {
+  const parsed = feedbackParamSchema.safeParse(await params);
+  if (!parsed.success) throw new NotFoundError('Feedback not found');
+  return successResponse(await getInboxReport(parsed.data.id));
+}, FEEDBACK_INBOX_OWNERSHIP);
 
 export const PATCH = withAdminAuth<{ id: string }>(
   async (request: NextRequest, _session, { params }) => {

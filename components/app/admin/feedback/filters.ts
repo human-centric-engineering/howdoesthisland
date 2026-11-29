@@ -18,6 +18,7 @@ export const FILTER_KEYS = [
   'from',
   'to',
   'q',
+  'candidate',
 ] as const satisfies readonly (keyof AdminFeedbackQuery)[];
 
 export type SearchParams = Record<string, string | string[] | undefined>;

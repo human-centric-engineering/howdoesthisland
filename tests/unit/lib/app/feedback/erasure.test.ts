@@ -29,8 +29,11 @@ function fakeTx(reports: Row[], users: Row[]) {
   return {
     $queryRaw: vi.fn(async () => []),
     feedbackReport: {
+      // As the database answers: a column a row leaves out is null.
       findMany: vi.fn(async ({ where }: { where: Row }) =>
-        reports.filter((r) => matches(r, where))
+        reports
+          .filter((r) => matches(r, where))
+          .map((r) => ({ statusNote: null, calibrationNote: null, ...r }))
       ),
       update: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
         const row = reports.find((r) => matches(r, where));
@@ -173,6 +176,29 @@ describe('scrubFeedbackOf', () => {
     expect(reports[0]).toMatchObject({
       message: 'The score is wrong.',
       statusNote: `Replied to ${REMOVED} at ${REMOVED}; judges retuned.`,
+    });
+  });
+
+  it('scrubs the team’s calibration note and keeps the mark, which then reads as no longer shared (t-119)', async () => {
+    const reports: Row[] = [
+      {
+        id: 'a1',
+        userId: ALICE.id,
+        message: 'The score is wrong.',
+        summary: null,
+        contextAccess: true,
+        calibrationCandidate: true,
+        calibrationNote: 'Alice Mercer is right: ethos should be mid. Call 020 7946 0958.',
+      },
+    ];
+    const tx = fakeTx(reports, [ALICE]);
+
+    await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
+
+    expect(reports[0]).toMatchObject({
+      calibrationCandidate: true,
+      calibrationNote: `${REMOVED} is right: ethos should be mid. Call ${REMOVED}.`,
+      contextAccess: false,
     });
   });
 
