@@ -112,6 +112,18 @@ through `PATCH /api/v1/feedback/{id}`. A refused grant (from another
 workspace, or for a review since deleted) shows the route's words. A report
 there cannot be withdrawn: only its review access changes.
 
+The list spans every workspace, but a review opens only in its own. Each
+report carries the `workspaceId` it was sent from, and in a multi-workspace
+install the page reads the writer's workspaces (`GET /api/v1/orgs`). It links
+"The review it is about" only in the active one; otherwise it names the
+workspace to switch to, says it is suspended, or says the writer has left it.
+The switch turns on only in the review's own workspace, where a grant can
+work, and turns off anywhere. The list shows the most recent
+`MAX_LISTED_REPORTS` (200) and says so when it is full.
+
+The dialog will not close while a note is sending: closed then, the writer
+would not see it was stored, and would send it again.
+
 ## Erasure: the report stays, the person goes
 
 Erasing a writer keeps their reports, so the inbox and its counts stay true
