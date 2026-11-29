@@ -26,6 +26,7 @@ describe('the feedback erasure hook', () => {
   it('throws, writing nothing, when a detector fails', async () => {
     const update = vi.fn();
     const tx = {
+      $queryRaw: vi.fn(async () => []),
       feedbackReport: {
         findMany: vi.fn(async () => [{ id: 'a1', message: 'Alice Mercer here.', summary: null }]),
         update,

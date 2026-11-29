@@ -8,9 +8,9 @@ doesn't land, what they want next, or what broke, right where it happens
 
 This page covers **the report and the writer's routes** (t-114), the
 "Doesn't land with me" control, the Feedback entry and Your feedback
-(t-115), and the feedback conversation (t-116). The admin inbox (t-117), the
-review behind a report (t-118) and calibration candidates (t-119) add their
-sections as they land.
+(t-115), the feedback conversation (t-116) and the feedback inbox (t-117).
+The review behind a report (t-118) and calibration candidates (t-119) add
+their sections as they land.
 
 ## The report
 
@@ -28,6 +28,8 @@ sections as they land.
 | `reviewAccess`          | Whether the team may look at the review behind it. Off unless the writer says so, and only with a review.                            |
 | `reviewAccessChangedAt` | When that last changed.                                                                                                              |
 | `status`                | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
+| `statusNote`            | The team's note on where it stands, set in the inbox (t-117).                                                                        |
+| `statusChangedAt`       | When `status` last changed, or none if it never has.                                                                                 |
 | `userId`, `workspaceId` | Who sent it, and the workspace they sent it from.                                                                                    |
 
 A section or item is keyed on the report's ids, never on a section's
@@ -138,8 +140,12 @@ written" stays on screen throughout.
 **The listener** (`lib/app/feedback/listener.ts`) is a platform agent,
 `hdtl-feedback-listener`, **`install-only`**: one instance, in the install
 org. So the conversation, its messages and its cost rows are the platform's,
-never counted against the writer's workspace cap or CopyCredits, and
-`/admin/orchestration/conversations` shows them. `visibility` is the
+never counted against the writer's workspace cap or CopyCredits. They are
+still the writer's (`userId`), so `/admin/orchestration/conversations` does
+not show them to an admin: core shows a conversation only to its owner, to
+someone it was shared with, or when nobody owns it. The team sees one
+through the feedback inbox, only with the writer's agreement (t-118).
+`visibility` is the
 baseline's `internal`, so no agent list a writer can reach shows it. It
 starts on Claude Haiku 5.5 (`defaultBinding`), with `monthlyBudgetUsd` $10
 and `maxCostPerTurnUsd` $0.05 until the owner sets others; those are the
@@ -183,7 +189,7 @@ note is about:
   then takes no more turns (404; 409 `FEEDBACK_ALREADY_SENT` if that archive
   failed, since a turn also checks for its report). An archived conversation can still be
   confirmed, and so can one whose listener was switched off after it proposed
-  the summary. Archived conversations stay on the admin conversations page.
+  the summary. An archived conversation is kept, not deleted.
 - A reply refused by a rate limit (429, answered before anything is stored)
   goes back in the box to send again, and the conversation carries on. Any
   other refusal, no answer at all (the server may already hold the reply), a
@@ -232,13 +238,81 @@ it.
 A real check of the listener's questions is parked in the end-of-project AI
 checks.
 
+## The feedback inbox (t-117)
+
+**HowDoesThisLand → Feedback** in the admin sidebar (`/admin/feedback`), for
+platform admins only, like CopyCredits and Review codes. The page is in no org
+tier, and an org admin who is not a platform admin is refused (403) on both
+routes.
+
+| Route                               | What it does                                                                                                                  |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/feedback`        | Every writer's reports, newest first, at most 200 with `truncated`, and every framework version for the filter.               |
+| `PATCH /api/v1/admin/feedback/{id}` | `{ status, note? }`: move it to any status. `note` replaces the note, `null` or empty clears it, and leaving it out keeps it. |
+
+Filters, all optional: `kind`, `status`, `frameworkVersionId`, `section`,
+`from` and `to` (UTC days, both included), and `q`, which matches the writer's
+words or the summary (LIKE's wildcards taken literally). The page keeps them in
+its URL; one the route would refuse is dropped rather than failing the page,
+and a search too long is cut to fit.
+
+Each report shows:
+
+- **its words and summary**, and whether it was sent after a feedback
+  conversation. Not the conversation itself: it is the writer's, and core's
+  admin conversations page shows a conversation only to its owner, so a link
+  there would not open. Showing it waits on the writer's agreement, still to
+  be planned;
+- **what it is about**: the review's framework version, the section and item,
+  and the workspace by name. A report that named a review since deleted or
+  purged says "Review no longer available" (likewise a rewrite, and a
+  workspace since deleted). A report about a review is known by what only
+  such a report carries: a `review` or `rewrite` kind, a section or item, or
+  a review-access setting. A request or praise sent from a review, with none
+  of those, reads as about no review once the review is gone;
+- **review access**, granted or not, read as the writer sees it: a grant
+  whose review is gone is off;
+- **its status**, with the note and the date it last moved.
+
+**Never the review's content.** Of the review a report names, the read selects
+only its framework version's id, number and framework name, and a route test
+holds the response to that whatever the database returned. Showing the review
+waits on the writer's agreement (t-118).
+
+**Read as the system.** `FeedbackReport` has no `orgId`, but the workspace's
+name (`Org`) and the review's framework version (through `Assessment`, which
+row isolation narrows) are other workspaces' rows, and the framework version
+filter joins `Assessment` too. So the list and the status change run in
+`runAsSystem` (`lib/app/feedback/admin.ts`).
+
+**Any status may follow any other**, so a report triaged by mistake goes back
+to new. The date moves only when the status does, so changing only the note
+keeps it.
+
+**A save from a page that has fallen behind is refused.** Each report carries
+a `version` (`lib/api/record-version.ts`): a hash of its status and note. The
+PATCH must send it as `If-Match` (428 without), and the route locks the row,
+compares, and refuses a report that has moved on with 412 `STALE_RECORD`,
+writing nothing. So another admin's change is not overwritten, and nor is
+erasure's scrub of the note: a page loaded before the writer was erased cannot
+put their name back. The panel also sends the note only when the admin edited
+it. No `STALE_WRITERS` entry: that manifest covers the columns core's erasure
+scrubs, and this one is the app's own.
+
+**The note is the writer's too.** It is part of the report's row, so their
+subject export carries it, and erasure scrubs it with the rest. The page says
+so beside the field: write it as you would to them. Who changed a status is
+not recorded: that would be a second person's id on the writer's row, with its
+own export and erasure to answer for, and nothing reads it yet.
+
 ## Erasure: the report stays, the person goes
 
 Erasing a writer keeps their reports, so the inbox and its counts stay true
 (owner, 2026-11-29). `userId` sets null with the user row, which drops the
 link but not the words, so first `lib/app/feedback/erasure.ts`, the app's
 erasure hook (`lib/app/erasure.ts`), scrubs each report's `message` and
-`summary` inside the erasure transaction, replacing with `[removed]`:
+`summary`, and the team's `statusNote` (t-117), inside the erasure
+transaction, replacing with `[removed]`:
 
 - the writer's name, and the parts of it that follow it (a surname alone);
 - their email address;

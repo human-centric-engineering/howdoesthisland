@@ -346,13 +346,19 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/admin-nav.ts',
     risk: 'a stray section would appear in every install’s admin sidebar',
     // FORK (HowDoesThisLand): pinned to our one section: the Frameworks page
-    // (t-38), the CopyCredits page (t-57) and the review codes page (t-59).
+    // (t-38), the CopyCredits page (t-57), the review codes page (t-59) and the
+    // feedback inbox (t-117).
     assert: () => {
       __resetNavRegistryForTests();
       initAppNav();
       expect(
         getRegisteredNavSections().map((s) => [s.title, (s.items ?? []).map((i) => i.href)])
-      ).toEqual([['HowDoesThisLand', ['/admin/frameworks', '/admin/credits', '/admin/codes']]]);
+      ).toEqual([
+        [
+          'HowDoesThisLand',
+          ['/admin/frameworks', '/admin/credits', '/admin/codes', '/admin/feedback'],
+        ],
+      ]);
       __resetNavRegistryForTests();
     },
   },
@@ -419,11 +425,15 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   {
     seam: 'lib/app/admin-breadcrumbs.ts',
     risk: 'a stray label would rename a breadcrumb segment, and the page title, on every install’s admin',
-    // FORK (HowDoesThisLand): pinned to our labels, the CopyCredits page (t-57)
-    // and the review codes page (t-59).
+    // FORK (HowDoesThisLand): pinned to our labels, the CopyCredits page (t-57),
+    // the review codes page (t-59) and the feedback inbox (t-117).
     // Ledger: .context/app/platform-divergences.md row 2.
     assert: () =>
-      expect(appSegmentLabels).toEqual({ credits: 'CopyCredits', codes: 'Review codes' }),
+      expect(appSegmentLabels).toEqual({
+        credits: 'CopyCredits',
+        codes: 'Review codes',
+        feedback: 'Feedback',
+      }),
   },
   {
     seam: 'lib/app/footer.ts',

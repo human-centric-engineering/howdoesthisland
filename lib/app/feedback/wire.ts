@@ -271,3 +271,124 @@ export const feedbackTurnEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), code: z.string(), message: z.string() }),
   z.object({ type: z.literal('done'), finishReason: z.string().optional() }),
 ]);
+
+// ─── The feedback inbox (t-117) ─────────────────────────────────────────────
+
+/** The admin inbox's page, and its routes. Platform admins only. */
+export const ADMIN_FEEDBACK_PATH = '/admin/feedback';
+export const ADMIN_FEEDBACK_ENDPOINT = '/api/v1/admin/feedback';
+
+/** The most reports the inbox lists at once, newest first; `truncated` says more matched. */
+export const ADMIN_FEEDBACK_LIST_LIMIT = 200;
+
+/** The longest search the inbox takes, in characters. */
+export const MAX_FEEDBACK_SEARCH = 100;
+
+/** The longest note the team may put on a report's status, in characters. */
+export const MAX_STATUS_NOTE = 1000;
+
+/** A day, `YYYY-MM-DD`, read as a UTC day: a real one, so `2026-13-01` is refused. */
+const day = z.iso.date('A day is a real YYYY-MM-DD date');
+
+/**
+ * `GET /api/v1/admin/feedback`: every filter is optional. `q` matches the
+ * writer's words or the summary; `from` and `to` are UTC days, both included.
+ */
+export const adminFeedbackQuerySchema = z
+  .object({
+    kind: feedbackKindSchema.optional(),
+    status: feedbackStatusSchema.optional(),
+    frameworkVersionId: id.optional(),
+    section: reportSectionSchema.optional(),
+    from: day.optional(),
+    to: day.optional(),
+    q: z.string().trim().max(MAX_FEEDBACK_SEARCH).optional(),
+  })
+  .refine((query) => !query.from || !query.to || query.from <= query.to, {
+    path: ['to'],
+    message: 'The last day comes on or after the first',
+  });
+
+export type AdminFeedbackQuery = z.infer<typeof adminFeedbackQuerySchema>;
+
+/**
+ * What a report is about, as the inbox shows it. `review` is the review's
+ * framework version, or `unavailable` when the report named a review that has
+ * since been deleted or purged, or `none` when it never named one. Never the
+ * review's content: that waits on the writer's agreement (t-118).
+ */
+export const adminFeedbackTargetSchema = z.object({
+  review: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('none') }),
+    z.object({ state: z.literal('unavailable') }),
+    z.object({
+      state: z.literal('present'),
+      frameworkVersion: z.object({ id: z.string(), label: z.string() }),
+    }),
+  ]),
+  section: reportSectionSchema.nullable(),
+  item: z.string().nullable(),
+  /** About a rewrite: still there, or since deleted. `null` when not about one. */
+  rewrite: z.enum(['present', 'unavailable']).nullable(),
+  /** The workspace it was sent from, by name, or `null` once that workspace is deleted. */
+  workspace: z.object({ id: z.string(), name: z.string() }).nullable(),
+});
+
+/** One report as the inbox shows it. Times are ISO strings on the wire. */
+export const adminFeedbackReportSchema = z.object({
+  id: z.string(),
+  kind: feedbackKindSchema,
+  message: z.string(),
+  summary: z.string().nullable(),
+  target: adminFeedbackTargetSchema,
+  /** Whether the writer lets the team look at the review: off once the review is gone. */
+  reviewAccess: z.boolean(),
+  /**
+   * The feedback conversation it came from, or `null` (a note sent as
+   * written). Says only that there was one: the conversation is the writer's,
+   * and the inbox does not show it.
+   */
+  conversationId: z.string().nullable(),
+  status: feedbackStatusSchema,
+  statusNote: z.string().nullable(),
+  statusChangedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  /**
+   * The version of what a status change writes (status and note), sent back
+   * as `If-Match` by `PATCH /api/v1/admin/feedback/{id}`
+   * (`lib/api/record-version.ts`). It changes when erasure scrubs the note.
+   */
+  version: z.string(),
+});
+
+export type AdminFeedbackReport = z.infer<typeof adminFeedbackReportSchema>;
+
+export const adminFeedbackListSchema = z.object({
+  reports: z.array(adminFeedbackReportSchema),
+  truncated: z.boolean(),
+  /** Every framework version, newest first, for the inbox's filter. */
+  frameworkVersions: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+
+export type AdminFeedbackList = z.infer<typeof adminFeedbackListSchema>;
+
+/**
+ * `PATCH /api/v1/admin/feedback/{id}`: move a report to `status`. `note`
+ * replaces the note, `null` or an empty one clears it, and leaving it out
+ * keeps it. The status may be the one it has, to change only the note. Sent
+ * with `If-Match`: the report's `version` as it was read.
+ */
+export const updateFeedbackStatusSchema = z
+  .object({
+    status: feedbackStatusSchema,
+    note: z
+      .string()
+      .trim()
+      .max(MAX_STATUS_NOTE)
+      .nullable()
+      .optional()
+      .transform((note) => (note === '' ? null : note)),
+  })
+  .strict();
+
+export type UpdateFeedbackStatusBody = z.infer<typeof updateFeedbackStatusSchema>;

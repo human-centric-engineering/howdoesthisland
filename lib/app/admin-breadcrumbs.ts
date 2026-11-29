@@ -32,4 +32,6 @@ export const appSegmentLabels: Readonly<Record<string, string>> = {
   credits: 'CopyCredits',
   // t-59: the free review codes page (`/admin/codes`).
   codes: 'Review codes',
+  // t-117: the feedback inbox (`/admin/feedback`).
+  feedback: 'Feedback',
 };

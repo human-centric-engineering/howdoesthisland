@@ -78,6 +78,10 @@ import {
   feedbackTurnEventSchema,
   feedbackTurnSchema,
   updateFeedbackSchema,
+  adminFeedbackListSchema,
+  adminFeedbackQuerySchema,
+  adminFeedbackReportSchema,
+  updateFeedbackStatusSchema,
 } from '@/lib/app/feedback/wire';
 import {
   addDocumentSchema,
@@ -1791,6 +1795,43 @@ export const APP_ROUTES: readonly RouteContract[] = [
     request: { params: codeIdParamSchema, invalidParamsStatus: 404 },
     errors: [{ status: 404, code: 'NOT_FOUND', description: 'No code has this id.' }],
     response: { status: 200, data: reviewCodeSchema },
+  },
+  // The feedback inbox, for platform admins (t-117).
+  {
+    method: 'GET',
+    path: '/api/v1/admin/feedback',
+    summary:
+      'List every writer’s feedback reports, newest first: what each says, its confirmed summary, what it is about (the review’s framework version, section and item, the workspace by name, or a review since deleted as `unavailable`), whether the writer lets the team look at the review, whether it came from a feedback conversation (its id, never its messages) and its status. Never the review’s content. Filter by `kind`, `status`, `frameworkVersionId`, `section`, `from` and `to` (UTC days, both included) and `q` (the words or the summary). At most 200, with `truncated` when more match. Answers every framework version too, for the filter.',
+    auth: { who: 'platform-admin' },
+    request: { query: adminFeedbackQuerySchema },
+    response: { status: 200, data: adminFeedbackListSchema },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/admin/feedback/{id}',
+    summary:
+      'Move a feedback report to `status` (`new`, `triaged`, `actioned` or `wont_do`, in any order), with the team’s `note`: given, it replaces the note; `null` or empty clears it; left out, it is kept. The status date moves only when the status does. The writer gets the note in their data export. Send `If-Match` with the report’s `version` as listed: a report changed since is refused (412). Answers the report as the inbox shows it.',
+    auth: { who: 'platform-admin' },
+    request: {
+      params: feedbackParamSchema,
+      body: updateFeedbackStatusSchema,
+      invalidParamsStatus: 404,
+    },
+    errors: [
+      { status: 404, code: 'NOT_FOUND', description: 'No report has this id.' },
+      {
+        status: 412,
+        code: 'STALE_RECORD',
+        description:
+          'The report changed since it was read (another admin’s save, or erasure scrubbing the note). Nothing was written; read it again and resend with its new `version`.',
+      },
+      {
+        status: 428,
+        code: 'PRECONDITION_REQUIRED',
+        description: 'No `If-Match`, or `*`. Send the report’s `version` as it was read.',
+      },
+    ],
+    response: { status: 200, data: adminFeedbackReportSchema },
   },
   {
     method: 'POST',

@@ -26,7 +26,7 @@ import {
   type UpdateFeedbackBody,
 } from '@/lib/app/feedback/wire';
 
-const KIND_TO_DB: Record<FeedbackKindWire, FeedbackKind> = {
+export const KIND_TO_DB: Record<FeedbackKindWire, FeedbackKind> = {
   review: 'REVIEW',
   rewrite: 'REWRITE',
   request: 'REQUEST',
@@ -35,7 +35,7 @@ const KIND_TO_DB: Record<FeedbackKindWire, FeedbackKind> = {
   other: 'OTHER',
 };
 
-const KIND_FROM_DB: Record<FeedbackKind, FeedbackKindWire> = {
+export const KIND_FROM_DB: Record<FeedbackKind, FeedbackKindWire> = {
   REVIEW: 'review',
   REWRITE: 'rewrite',
   REQUEST: 'request',
@@ -44,11 +44,18 @@ const KIND_FROM_DB: Record<FeedbackKind, FeedbackKindWire> = {
   OTHER: 'other',
 };
 
-const STATUS_FROM_DB: Record<FeedbackStatus, FeedbackReportWire['status']> = {
+export const STATUS_FROM_DB: Record<FeedbackStatus, FeedbackReportWire['status']> = {
   NEW: 'new',
   TRIAGED: 'triaged',
   ACTIONED: 'actioned',
   WONT_DO: 'wont_do',
+};
+
+export const STATUS_TO_DB: Record<FeedbackReportWire['status'], FeedbackStatus> = {
+  new: 'NEW',
+  triaged: 'TRIAGED',
+  actioned: 'ACTIONED',
+  wont_do: 'WONT_DO',
 };
 
 /** A stored report, as its writer sees it. */
