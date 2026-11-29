@@ -25,7 +25,11 @@ vi.mock('@/lib/api/client', async (importOriginal) => ({
 
 import { FeedbackPanel } from '@/components/app/admin/feedback/feedback-panel';
 import { apiClient, APIClientError } from '@/lib/api/client';
-import type { AdminFeedbackList, AdminFeedbackReport } from '@/lib/app/feedback/wire';
+import {
+  adminFeedbackContextPath,
+  type AdminFeedbackList,
+  type AdminFeedbackReport,
+} from '@/lib/app/feedback/wire';
 
 const VERSION = { id: 'cmversion00000000000000001', label: 'Persuasion 0.6.0' };
 
@@ -41,7 +45,7 @@ const DISPUTE: AdminFeedbackReport = {
     rewrite: null,
     workspace: { id: 'cmorg000000000000000000001', name: 'Acme copy' },
   },
-  reviewAccess: true,
+  contextAccess: true,
   conversationId: 'cmconv0000000000000000001',
   status: 'new',
   statusNote: null,
@@ -63,7 +67,7 @@ const GONE: AdminFeedbackReport = {
     rewrite: 'unavailable',
     workspace: null,
   },
-  reviewAccess: false,
+  contextAccess: false,
   conversationId: null,
   status: 'triaged',
   statusNote: 'Asked the editor',
@@ -93,7 +97,7 @@ const rowOf = (words: string) => {
 beforeEach(() => vi.clearAllMocks());
 
 describe('the list', () => {
-  it('shows each report’s words, summary, target, review access, and that it came from a conversation', () => {
+  it('shows each report’s words, summary, target, the writer’s agreement, and that it came from a conversation', () => {
     setup();
     const dispute = rowOf(DISPUTE.message);
     expect(dispute.getByText(/They want it judged for a regulator\./)).toBeInTheDocument();
@@ -102,8 +106,19 @@ describe('the list', () => {
     expect(dispute.getByText('Acme copy')).toBeInTheDocument();
     expect(dispute.getByText('Granted')).toBeInTheDocument();
     expect(dispute.getByText('Sent after a conversation')).toBeInTheDocument();
-    // The conversation is the writer's: nothing links to it.
-    expect(dispute.queryByRole('link')).not.toBeInTheDocument();
+    // The conversation is the writer's: the only link is to what the report is about,
+    // which the writer has agreed to share.
+    expect(dispute.getAllByRole('link')).toHaveLength(1);
+    expect(dispute.getByRole('link', { name: 'See what it’s about' })).toHaveAttribute(
+      'href',
+      adminFeedbackContextPath(DISPUTE.id)
+    );
+    expect(adminFeedbackContextPath(DISPUTE.id)).toBe('/admin/feedback/cmreport000000000000000001');
+  });
+
+  it('heads the column as the writer’s agreement', () => {
+    setup();
+    expect(screen.getByRole('columnheader', { name: 'Writer’s agreement' })).toBeInTheDocument();
   });
 
   it('says a review, rewrite or workspace since deleted is gone, and says nothing of a conversation it lacks', () => {
@@ -113,6 +128,8 @@ describe('the list', () => {
     expect(gone.getByText('Rewrite no longer available')).toBeInTheDocument();
     expect(gone.getByText('Workspace since deleted')).toBeInTheDocument();
     expect(gone.getByText('Not granted')).toBeInTheDocument();
+    // Nothing is shared, so there is nothing to open.
+    expect(gone.queryByRole('link', { name: 'See what it’s about' })).not.toBeInTheDocument();
     expect(gone.queryByText('Sent after a conversation')).not.toBeInTheDocument();
   });
 

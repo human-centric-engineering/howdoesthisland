@@ -2,6 +2,8 @@
  * What the feedback component tests share: the routes `fetch` answers, as
  * t-114's do, and the calls a test reads back.
  */
+import type { ReactNode } from 'react';
+import { renderToReadableStream } from 'react-dom/server';
 import { vi } from 'vitest';
 import type { FeedbackReportWire } from '@/lib/app/feedback/wire';
 
@@ -30,11 +32,12 @@ export const report = (over: Partial<FeedbackReportWire> = {}): FeedbackReportWi
   summary: null,
   assessmentId: 'asm_1',
   rewriteId: null,
+  conversationId: null,
   workspaceId: 'ws_a',
   section: 'verdict',
   item: null,
-  reviewAccess: false,
-  reviewAccessChangedAt: null,
+  contextAccess: false,
+  contextAccessChangedAt: null,
   status: 'new',
   createdAt: '2026-11-29T10:00:00.000Z',
   ...over,
@@ -64,3 +67,17 @@ export const sent = (fetchMock: ReturnType<typeof feedbackFetch>, method: string
   fetchMock.mock.calls
     .filter(([u, init]) => urlOf(u) === url && (init?.method ?? 'GET') === method)
     .map(([, init]) => bodyOf(init));
+
+/**
+ * Renders a tree the way the server does and puts its HTML in the document,
+ * where Testing Library's `screen` reads it. For a tree holding an async
+ * server component, which React's client renderer (`render`) refuses.
+ */
+export async function renderOnServer(node: ReactNode): Promise<HTMLElement> {
+  const stream = await renderToReadableStream(node);
+  await stream.allReady;
+  const container = document.createElement('div');
+  container.innerHTML = await new Response(stream).text();
+  document.body.replaceChildren(container);
+  return container;
+}

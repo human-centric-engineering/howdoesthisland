@@ -246,7 +246,9 @@ async function assertCanGrant(row: FeedbackReport): Promise<void> {
     where: { id: row.assessmentId, orgId: row.workspaceId },
     select: { id: true },
   });
-  if (!review) throw new NothingToShareError();
+  // A review gone with its id not yet cleared still leaves the conversation,
+  // when there is one, to share.
+  if (!review && row.conversationId === null) throw new NothingToShareError();
 }
 
 /** 409 `FEEDBACK_ALREADY_SENT`: this conversation already made its report (t-116). */

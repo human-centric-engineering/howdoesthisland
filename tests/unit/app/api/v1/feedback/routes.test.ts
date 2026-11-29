@@ -489,6 +489,16 @@ describe('PATCH /api/v1/feedback/{id}', () => {
     expect((await json(res)).error?.code).toBe('NOTHING_TO_SHARE');
   });
 
+  it('still grants the conversation when the review is gone but its id not yet cleared', async () => {
+    db.assessments = db.assessments.filter((a) => a.id !== 'as-a');
+    db.reports.find((r) => r.id === 'alice-old')!.conversationId = 'conv-2';
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(db.reports.find((r) => r.id === 'alice-old')).toMatchObject({ contextAccess: true });
+  });
+
   it('changes nothing, the date included, when it is already set', async () => {
     const res = await send('alice-old', { contextAccess: false });
 
