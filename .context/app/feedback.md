@@ -140,8 +140,12 @@ written" stays on screen throughout.
 **The listener** (`lib/app/feedback/listener.ts`) is a platform agent,
 `hdtl-feedback-listener`, **`install-only`**: one instance, in the install
 org. So the conversation, its messages and its cost rows are the platform's,
-never counted against the writer's workspace cap or CopyCredits, and
-`/admin/orchestration/conversations` shows them. `visibility` is the
+never counted against the writer's workspace cap or CopyCredits. They are
+still the writer's (`userId`), so `/admin/orchestration/conversations` does
+not show them to an admin: core shows a conversation only to its owner, to
+someone it was shared with, or when nobody owns it. The team sees one
+through the feedback inbox, only with the writer's agreement (t-118).
+`visibility` is the
 baseline's `internal`, so no agent list a writer can reach shows it. It
 starts on Claude Haiku 5.5 (`defaultBinding`), with `monthlyBudgetUsd` $10
 and `maxCostPerTurnUsd` $0.05 until the owner sets others; those are the
@@ -185,7 +189,7 @@ note is about:
   then takes no more turns (404; 409 `FEEDBACK_ALREADY_SENT` if that archive
   failed, since a turn also checks for its report). An archived conversation can still be
   confirmed, and so can one whose listener was switched off after it proposed
-  the summary. Archived conversations stay on the admin conversations page.
+  the summary. An archived conversation is kept, not deleted.
 - A reply refused by a rate limit (429, answered before anything is stored)
   goes back in the box to send again, and the conversation carries on. Any
   other refusal, no answer at all (the server may already hold the reply), a
