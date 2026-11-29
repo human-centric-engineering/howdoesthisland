@@ -16,7 +16,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 
 const loadReport = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/app/reports/load', () => ({ loadReport }));
+const apiModel = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/app/reports/load', () => ({
+  loadReport,
+  apiReportSource: { model: apiModel },
+}));
 vi.mock('@/components/app/report/report', () => ({
   Report: ({ variant, view }: { variant: string; view: { marker: string } }) => (
     <div data-testid="report" data-variant={variant}>
@@ -71,7 +75,6 @@ const context = (over: Partial<FeedbackContextWire> = {}): AdminFeedbackContext 
 const REVIEW = {
   state: 'shown' as const,
   assessment: { id: 'asm_1', text: 'my copy' },
-  model: { slug: 'persuasion' },
 };
 
 /** The rendered view, with its async review part awaited. */
@@ -107,10 +110,30 @@ describe('a refusal', () => {
 
 describe('what is shown', () => {
   it('says what it is about: the kind, then the part, as the report names it', async () => {
-    await show(context({ about: { kind: 'review', section: 'recommendations', item: 'rec-3' } }));
+    await show(
+      context({
+        about: { kind: 'review', section: 'recommendations', item: 'rec-3' },
+        review: REVIEW,
+      })
+    );
     expect(screen.getByText('This review doesn’t land with me')).toBeInTheDocument();
     expect(screen.getByText('recommendations · rec-3')).toBeInTheDocument();
-    expect(screen.getByText(/outlined in the review below/)).toBeInTheDocument();
+    expect(screen.getByText('recommendations · rec-3').closest('p')?.textContent).toMatch(
+      /about recommendations · rec-3, outlined in the review below\.$/
+    );
+  });
+
+  it.each([
+    ['unavailable', { state: 'unavailable' as const }],
+    ['none', { state: 'none' as const }],
+    ['not_ready', { state: 'not_ready' as const }],
+  ])('does not say “outlined” when the review is %s', async (_s, review) => {
+    await show(
+      context({ about: { kind: 'review', section: 'recommendations', item: 'rec-3' }, review })
+    );
+    const line = screen.getByText('recommendations · rec-3').closest('p');
+    expect(line?.textContent).not.toMatch(/outlined/);
+    expect(line?.textContent).toMatch(/about recommendations · rec-3\.$/);
   });
 
   it('names no part when the report is about the whole', async () => {
@@ -200,14 +223,17 @@ describe('the review', () => {
     expect(loadReport).toHaveBeenCalledTimes(1);
     const [, source, logAs] = loadReport.mock.calls[0];
     await expect(source.assessment()).resolves.toEqual(REVIEW.assessment);
-    await expect(source.model()).resolves.toEqual(REVIEW.model);
+    // The model never travels in the answer: it is read in process, by slug and version.
+    apiModel.mockResolvedValue({ slug: 'persuasion' });
+    await expect(source.model('persuasion', '0.6.0')).resolves.toEqual({ slug: 'persuasion' });
+    expect(apiModel).toHaveBeenCalledWith('persuasion', '0.6.0');
     expect(logAs).toEqual({ view: 'feedback-context' });
   });
 
-  it('reads a missing model as none, as the loader treats a model not found', async () => {
-    await show(context({ review: { state: 'shown', assessment: {}, model: undefined } }));
-    screen.getByTestId('report');
-    await expect(loadReport.mock.calls[0][1].model()).resolves.toBeNull();
+  it('passes a model not found through as the loader expects it (null)', async () => {
+    await show(context({ review: REVIEW }));
+    apiModel.mockResolvedValue(null);
+    await expect(loadReport.mock.calls[0][1].model('x', '1')).resolves.toBeNull();
   });
 
   it('says so when the report cannot be read', async () => {
@@ -219,8 +245,21 @@ describe('the review', () => {
 
   it('says it is no longer available when it was deleted or purged', async () => {
     await show(context({ review: { state: 'unavailable' } }));
-    expect(screen.getByText(/The review is no longer available/)).toBeInTheDocument();
+    expect(screen.getByText(/The review is no longer available/)).toHaveTextContent(
+      'or the writer has left the workspace'
+    );
     expect(loadReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('a review with no report yet', () => {
+  it('says it is still running or did not finish, and loads nothing', async () => {
+    await show(context({ review: { state: 'not_ready' } }));
+    expect(
+      screen.getByText('The review has no report yet: it is still running, or it did not finish.')
+    ).toBeInTheDocument();
+    expect(loadReport).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('report')).toBeNull();
   });
 });
 

@@ -328,7 +328,10 @@ agreement, wherever it is offered, "Show what they'd see" opens it:
 | Your feedback, each report with something to share | as above, for what the report has                                                   | `/settings/feedback/{id}/shared`          |
 
 It is off unless the writer turns it on, and they can withdraw it in Your
-feedback. A note sent as written about no review has nothing to share, so
+feedback. The conversation's confirm step asks afresh, off, whatever the
+form said: there it covered the review and copy, here it covers the
+conversation too. Sending the note as written instead keeps the form's
+agreement. A note sent as written about no review has nothing to share, so
 no checkbox. A conversation is always something to share, review or not.
 
 **One builder, one view.** `lib/app/feedback/context.ts` builds what is
@@ -347,13 +350,24 @@ reach the server page without its reason). The reasons:
 
 - `not_granted` — never turned on; `withdrawn` — turned off;
 - `writer_left` — no longer a member of the workspace it came from, which
-  counts as withdrawing (owner ruling, 2026-11-29), checked on every read;
+  counts as withdrawing the workspace's review (owner ruling, 2026-11-29),
+  checked on every read. A report that also has its conversation is still
+  shown, with the review and rewrite as unavailable: the conversation is the
+  writer's own, so it is not the workspace's to withdraw. Refused only when
+  nothing else is left;
 - `writer_erased` — the account was erased;
 - `nothing_left` — the review is deleted or purged and there was no
   conversation.
 
 Only the admin's read needs the agreement; the writer's previews apply every
 other rule, so they never show what the team could not see.
+
+**Only what the report shows travels.** The review goes on the wire as a
+share link serves it (`shareableAssessment`, `lib/app/reports/share/service.ts`):
+the report's fields and the copy, none of the workspace's (no cost, project,
+source, brief or judge-run cost). The model is IP (t-67) and never travels:
+the page that draws the report reads it in process. A review with no report
+yet (running, failed, cancelled) is `not_ready`.
 
 **Read live, never copied.** The review and rewrite are read inside their
 workspace (`runAsOrg`), by the report's own ids, through the reader the

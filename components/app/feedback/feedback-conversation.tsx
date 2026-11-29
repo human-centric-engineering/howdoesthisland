@@ -104,7 +104,10 @@ export function FeedbackConversation({
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [summary, setSummary] = useState('');
-  const [contextAccess, setContextAccess] = useState(draft.contextAccess);
+  // Off here whatever the form said: there it covered the review and the copy,
+  // here it covers the conversation too, so it is asked afresh rather than
+  // carried over to more than the writer agreed to (t-118).
+  const [contextAccess, setContextAccess] = useState(false);
   const [isSending, setIsSending] = useState(false);
   /** Why it stopped, in the route's words when it said. */
   const [stopNote, setStopNote] = useState<string | null>(null);
@@ -207,7 +210,12 @@ export function FeedbackConversation({
   const sendAsWritten = () =>
     send(() =>
       apiClient.post<unknown>(FEEDBACK_ENDPOINT, {
-        body: feedbackBody({ ...draft, contextAccess }, about),
+        // Without the conversation, so the form's agreement to the review and
+        // copy stands, or this one, which covers them too.
+        body: feedbackBody(
+          { ...draft, contextAccess: draft.contextAccess || contextAccess },
+          about
+        ),
       })
     );
 
@@ -315,7 +323,7 @@ export function FeedbackConversation({
               <a
                 href={previewHref({ conversationId })}
                 target="_blank"
-                rel="noopener"
+                rel="noopener noreferrer"
                 className="text-primary ml-auto text-sm underline-offset-4 hover:underline"
               >
                 {SHOW_WHAT_THEY_SEE}

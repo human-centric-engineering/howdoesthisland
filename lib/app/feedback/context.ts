@@ -35,7 +35,8 @@ import {
   findListenerConversation,
 } from '@/lib/app/feedback/conversation';
 import { assertTargetInWorkspace, KIND_FROM_DB } from '@/lib/app/feedback/reports';
-import { asOnTheWire, loadModelDocument } from '@/lib/app/reports/pdf/print-source';
+import { asOnTheWire } from '@/lib/app/reports/pdf/print-source';
+import { shareableAssessment } from '@/lib/app/reports/share/service';
 import {
   reportSectionSchema,
   type AdminFeedbackContext,
@@ -86,6 +87,7 @@ export async function buildContext(source: ContextSource): Promise<FeedbackConte
 export function hasAnythingShown(context: FeedbackContextWire): boolean {
   return (
     context.review.state === 'shown' ||
+    context.review.state === 'not_ready' ||
     context.rewrite.state === 'shown' ||
     context.conversation.state === 'shown'
   );
@@ -103,18 +105,15 @@ async function readReview(source: ContextSource): Promise<FeedbackContextWire['r
       : { state: 'none' };
   }
   const { assessmentId } = source;
-  const found = await inWorkspace(source.workspaceId, async () => {
-    const assessment = await readAssessment(assessmentId);
-    if (!assessment) return null;
-    const model = await loadModelDocument(assessment.framework.slug, assessment.framework.version);
-    // As the review's API route and the model's read would send them, so the
-    // report's loader parses them exactly as it does on the review's page.
-    return {
-      assessment: asOnTheWire(assessment),
-      model: model === null ? null : asOnTheWire(model),
-    };
-  });
-  return found ? { state: 'shown', ...found } : { state: 'unavailable' };
+  const found = await inWorkspace(source.workspaceId, () => readAssessment(assessmentId));
+  if (!found) return { state: 'unavailable' };
+  // What a share link serves of it, and nothing more: the report's fields and
+  // the copy, none of the workspace's. The model is never sent (IP, t-67):
+  // the page that draws it reads the model in process.
+  const shared = shareableAssessment(found);
+  return shared === null
+    ? { state: 'not_ready' }
+    : { state: 'shown', assessment: asOnTheWire(shared) };
 }
 
 async function readRewrite(source: ContextSource): Promise<FeedbackContextWire['rewrite']> {
@@ -203,11 +202,13 @@ export async function reportContext(
       reason: row.contextAccessChangedAt === null ? 'not_granted' : 'withdrawn',
     };
   }
-  // Leaving the workspace counts as withdrawing (owner ruling, 2026-11-29):
-  // a grant to see a workspace's review holds only while its writer is still
-  // in it. A report whose review is gone, or that never named one, shares
-  // only the conversation, which is the writer's own: their membership does
-  // not decide it, as it does not decide a grant on it (`setContextAccess`).
+  // Leaving the workspace counts as withdrawing the workspace's review (owner
+  // ruling, 2026-11-29): a grant to see it holds only while its writer is
+  // still in it. The conversation is the writer's own, so their membership
+  // does not decide it, as it does not decide a grant on it
+  // (`setContextAccess`): once they have left, the review and rewrite read as
+  // unavailable, and the conversation is still shown.
+  let left = false;
   if (row.workspaceId !== null && row.assessmentId !== null) {
     const { workspaceId, userId } = row;
     const member = await runAsSystem('app.feedback: writer membership', () =>
@@ -216,10 +217,14 @@ export async function reportContext(
         select: { id: true },
       })
     );
-    if (!member) return { state: 'refused', reason: 'writer_left' };
+    left = member === null;
   }
-  const context = await buildContext(sourceOf({ ...row, userId: row.userId }));
-  if (!hasAnythingShown(context)) return { state: 'refused', reason: 'nothing_left' };
+  const source = sourceOf({ ...row, userId: row.userId });
+  // No workspace to read in: the review and rewrite read as unavailable.
+  const context = await buildContext(left ? { ...source, workspaceId: null } : source);
+  if (!hasAnythingShown(context)) {
+    return { state: 'refused', reason: left ? 'writer_left' : 'nothing_left' };
+  }
   return { state: 'shown', context };
 }
 

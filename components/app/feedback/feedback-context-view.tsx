@@ -17,7 +17,7 @@
 import { Report } from '@/components/app/report/report';
 import { ReportUnreadable } from '@/components/app/report/report-states';
 import { KIND_LABEL } from '@/components/app/feedback/schemas';
-import { loadReport, type ReportSource } from '@/lib/app/reports/load';
+import { apiReportSource, loadReport, type ReportSource } from '@/lib/app/reports/load';
 import {
   reportItemSchema,
   type AdminFeedbackContext,
@@ -52,11 +52,15 @@ const time = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 });
 
-/** The review's two answers, from the context, as on the wire. */
-function contextReportSource(review: { assessment: unknown; model: unknown }): ReportSource {
+/**
+ * The review's two answers: the assessment from the context, as a share link
+ * serves it, and the model read in process, as the review's own page reads
+ * it. The model is IP (t-67) and never travels in the context.
+ */
+function contextReportSource(review: { assessment: unknown }): ReportSource {
   return {
     assessment: () => Promise.resolve(review.assessment),
-    model: () => Promise.resolve(review.model ?? null),
+    model: (slug, version) => apiReportSource.model(slug, version),
   };
 }
 
@@ -87,8 +91,15 @@ async function ReviewPart({ context }: { context: FeedbackContextWire }) {
   if (review.state === 'unavailable') {
     return (
       <p className="text-muted-foreground rounded-md border p-4 text-sm">
-        The review is no longer available: it was deleted, or the workspace&rsquo;s retention
-        removed it.
+        The review is no longer available: it was deleted, the workspace&rsquo;s retention removed
+        it, or the writer has left the workspace.
+      </p>
+    );
+  }
+  if (review.state === 'not_ready') {
+    return (
+      <p className="text-muted-foreground rounded-md border p-4 text-sm">
+        The review has no report yet: it is still running, or it did not finish.
       </p>
     );
   }
@@ -159,7 +170,13 @@ function ConversationPart({ conversation }: { conversation: FeedbackContextWire[
 }
 
 /** What it is about, in a line. */
-function AboutLine({ about }: { about: FeedbackContextWire['about'] }) {
+function AboutLine({
+  about,
+  reviewShown,
+}: {
+  about: FeedbackContextWire['about'];
+  reviewShown: boolean;
+}) {
   const part = [about.section, about.item].filter(Boolean).join(' · ');
   return (
     <p className="text-sm">
@@ -167,7 +184,8 @@ function AboutLine({ about }: { about: FeedbackContextWire['about'] }) {
       {part ? (
         <>
           {' '}
-          — about <span className="font-mono text-xs">{part}</span>, outlined in the review below.
+          — about <span className="font-mono text-xs">{part}</span>
+          {reviewShown ? ', outlined in the review below' : ''}.
         </>
       ) : null}
     </p>
@@ -191,7 +209,7 @@ export function FeedbackContextView({ answer, viewer }: FeedbackContextViewProps
   const { context } = answer;
   return (
     <div className="space-y-8">
-      <AboutLine about={context.about} />
+      <AboutLine about={context.about} reviewShown={context.review.state === 'shown'} />
       {/* The short parts first: the review runs to many screens. */}
       <ConversationPart conversation={context.conversation} />
       <RewritePart rewrite={context.rewrite} />

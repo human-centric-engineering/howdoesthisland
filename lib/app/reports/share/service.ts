@@ -318,6 +318,18 @@ const isReportable = (a: AssessmentDetail): a is ReportableAssessment =>
   a.wordCount !== null;
 
 /**
+ * What a share link serves of `a`, or `null` when it has no report to show:
+ * not finished, or a result the report cannot read. Also what the feedback
+ * team sees of a review a writer lets them see (t-118), so the two serve the
+ * same fields: the report's, and nothing of the workspace's.
+ */
+export function shareableAssessment(a: AssessmentDetail): SharedAssessment | null {
+  if (!isReportable(a)) return null;
+  const result = sharedResult(a.result);
+  return result === null ? null : sharedView(a, result);
+}
+
+/**
  * The fields a share serves, picked one by one, so a field added to the
  * detail is not shared by default. Not `context`: it is open JSON the caller
  * supplied (briefs, client names, links) and the report never reads it.

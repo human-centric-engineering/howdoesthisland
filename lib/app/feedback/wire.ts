@@ -442,10 +442,13 @@ export type ContextTurn = z.infer<typeof contextTurnSchema>;
  * What a report is about, as the team would see it: the same for the
  * writer's preview and the admin's view (`lib/app/feedback/context.ts`).
  *
- * - `review`: the review as `GET /api/v1/assessments/{id}` sends it and the
- *   model version it ran on, which the report page's loader reads
- *   (`lib/app/reports/load.ts`). Its copy is part of it. `none` when the
- *   report named no review; `unavailable` once it is deleted or purged.
+ * - `review`: the review as a share link serves it (`shareableAssessment`,
+ *   `lib/app/reports/share/service.ts`): the report's fields and the copy,
+ *   nothing of the workspace's (no cost, project, source or context). Never
+ *   the model, which is IP (t-67): the page reads that in process. `none`
+ *   when the report named no review; `unavailable` once it is deleted or
+ *   purged, or its writer has left the workspace; `not_ready` while it has
+ *   no report (still running, failed or cancelled).
  * - `rewrite`: the rewrite a `rewrite` report is about, its focus and draft.
  * - `conversation`: the feedback conversation's turns, when there was one.
  */
@@ -458,7 +461,8 @@ export const feedbackContextSchema = z.object({
   review: z.discriminatedUnion('state', [
     z.object({ state: z.literal('none') }),
     z.object({ state: z.literal('unavailable') }),
-    z.object({ state: z.literal('shown'), assessment: z.unknown(), model: z.unknown() }),
+    z.object({ state: z.literal('not_ready') }),
+    z.object({ state: z.literal('shown'), assessment: z.unknown() }),
   ]),
   rewrite: z.discriminatedUnion('state', [
     z.object({ state: z.literal('none') }),
@@ -483,6 +487,10 @@ export type FeedbackContextWire = z.infer<typeof feedbackContextSchema>;
  * - `writer_erased`: their account was erased;
  * - `nothing_left`: the review is deleted or purged and there was no
  *   conversation, so nothing is left to show.
+ *
+ * A writer who has left a report that also has a conversation is not
+ * refused: the review and rewrite read as unavailable, and the conversation,
+ * which is theirs, is still shown.
  */
 export const CONTEXT_REFUSALS = [
   'not_granted',

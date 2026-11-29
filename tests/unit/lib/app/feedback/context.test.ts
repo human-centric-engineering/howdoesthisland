@@ -117,6 +117,9 @@ vi.mock('@/lib/app/feedback/conversation', () => ({
 }));
 
 import { hasAnythingShown, previewContext, reportContext } from '@/lib/app/feedback/context';
+import { loadModelDocument } from '@/lib/app/reports/pdf/print-source';
+import { shareableAssessment } from '@/lib/app/reports/share/service';
+import { apiAssessment } from '@/tests/unit/lib/app/reports/fixtures';
 
 const ALICE = 'user-alice';
 const BOB = 'user-bob';
@@ -143,13 +146,21 @@ function report(id: string, over: Row = {}): Row {
   };
 }
 
+/** A finished review as `readAssessment` returns it, with fields a share must not carry. */
 function assessment(id: string, orgId = WS_A): Row {
   return {
-    id,
+    ...apiAssessment({
+      id,
+      title: `Review ${id}`,
+      costUsd: 9.99,
+      projectId: 'proj-secret',
+      source: {
+        kind: 'url',
+        url: 'https://intranet.example.com/draft?preview=s3cret',
+        fileName: null,
+      },
+    }),
     orgId,
-    title: `Review ${id}`,
-    framework: { slug: 'persuasion', version: '0.6.0' },
-    createdAt: SENT,
   };
 }
 
@@ -202,8 +213,7 @@ describe('reportContext', () => {
     expect(context.about).toEqual({ kind: 'review', section: 'verdict', item: null });
     expect(context.review).toMatchObject({
       state: 'shown',
-      assessment: { id: 'as-r1', title: 'Review as-r1' },
-      model: { slug: 'persuasion', version: '0.6.0' },
+      assessment: { title: 'Review as-r1', text: expect.any(String) },
     });
     expect(context.rewrite).toEqual({ state: 'none' });
     expect(context.conversation).toEqual({
@@ -222,7 +232,7 @@ describe('reportContext', () => {
     if (answer.state !== 'shown') return;
     // Only r3's review was read, and by its id.
     expect(state.readAssessmentIds).toEqual(['as-r3']);
-    expect(answer.context.review).toMatchObject({ assessment: { id: 'as-r3' } });
+    expect(answer.context.review).toMatchObject({ assessment: { title: 'Review as-r3' } });
     // Its rewrite, by id within its review and workspace; not the other rewrite.
     expect(state.wheres.rewrite).toEqual([{ id: 'rw-r3', assessmentId: 'as-r3', orgId: WS_A }]);
     expect(answer.context.rewrite).toEqual({
@@ -299,7 +309,8 @@ describe('reportContext', () => {
     expect(state.wheres.message).toEqual([]);
   });
 
-  it('refuses a writer who has left the workspace as writer_left, reading nothing', async () => {
+  it('refuses a writer who has left, with no conversation to show, as writer_left, reading nothing', async () => {
+    state.reports[0] = report('r1', { conversationId: null });
     state.memberships = state.memberships.filter((m) => m.userId !== ALICE);
 
     expect(await reportContext('r1', { requireGrant: true })).toEqual({
@@ -308,6 +319,25 @@ describe('reportContext', () => {
     });
     expect(state.readAssessmentIds).toEqual([]);
     expect(state.wheres.message).toEqual([]);
+  });
+
+  it('shows only the conversation of a writer who has left, the review and rewrite unavailable', async () => {
+    state.memberships = state.memberships.filter((m) => m.userId !== ALICE);
+
+    const answer = await reportContext('r3', { requireGrant: true });
+
+    expect(answer.state).toBe('shown');
+    if (answer.state !== 'shown') return;
+    expect(answer.context.review).toEqual({ state: 'unavailable' });
+    expect(answer.context.rewrite).toEqual({ state: 'unavailable' });
+    expect(answer.context.conversation).toEqual({
+      state: 'shown',
+      turns: [{ from: 'writer', text: 'Alice r3 said this', at: at(1).toISOString() }],
+    });
+    // The workspace's review and rewrite are not read at all.
+    expect(state.readAssessmentIds).toEqual([]);
+    expect(state.wheres.rewrite).toEqual([]);
+    expect(JSON.stringify(answer)).not.toContain('Review as-r3');
   });
 
   it('shows a report with only a conversation after its writer has left the workspace', async () => {
@@ -326,6 +356,7 @@ describe('reportContext', () => {
 
   it('asks about the membership of the writer in the report’s own workspace', async () => {
     // Bob is a member of WS_B only; r1 is Alice's in WS_A. Only Alice's row counts.
+    state.reports[0] = report('r1', { conversationId: null });
     state.memberships = [
       { orgId: WS_B, userId: ALICE },
       { orgId: WS_A, userId: BOB },
@@ -376,7 +407,11 @@ describe('reportContext', () => {
   });
 
   it('with no grant required, still refuses a writer who has left', async () => {
-    state.reports[0] = report('r1', { contextAccess: false, contextAccessChangedAt: null });
+    state.reports[0] = report('r1', {
+      contextAccess: false,
+      contextAccessChangedAt: null,
+      conversationId: null,
+    });
     state.memberships = [];
 
     expect(await reportContext('r1', { requireGrant: false, forUserId: ALICE })).toEqual({
@@ -450,6 +485,58 @@ describe('reportContext', () => {
   });
 });
 
+describe('what the review carries', () => {
+  it('is the share link’s fields only: no model, cost, project, source, context or judge-run cost', async () => {
+    const answer = await reportContext('r1', { requireGrant: true });
+
+    expect(answer.state).toBe('shown');
+    if (answer.state !== 'shown' || answer.context.review.state !== 'shown') {
+      throw new Error('expected a shown review');
+    }
+    const { review } = answer.context;
+    const stored = state.assessments.find((a) => a.id === 'as-r1');
+    const expected: unknown = JSON.parse(JSON.stringify(shareableAssessment(stored as never)));
+    expect(review.assessment).toEqual(expected);
+    expect(Object.keys(review).sort()).toEqual(['assessment', 'state']);
+    const keys = Object.keys(review.assessment as object);
+    for (const leaked of ['costUsd', 'projectId', 'project', 'source', 'context', 'id', 'model']) {
+      expect(keys).not.toContain(leaked);
+    }
+    const runs = (review.assessment as { judgeRuns: Record<string, unknown>[] }).judgeRuns;
+    expect(runs.length).toBeGreaterThan(0);
+    for (const run of runs) expect(Object.keys(run).sort()).toEqual(['judge', 'model', 'status']);
+    const wire = JSON.stringify(answer);
+    expect(wire).not.toContain('s3cret');
+    expect(wire).not.toContain('9.99');
+    expect(wire).not.toContain('proj-secret');
+    expect(loadModelDocument).not.toHaveBeenCalled();
+  });
+
+  it('is not_ready, with nothing of the review, for one still running', async () => {
+    const row = state.assessments.find((a) => a.id === 'as-r1')!;
+    row.status = 'running';
+    row.completedAt = null;
+
+    const answer = await reportContext('r1', { requireGrant: true });
+
+    expect(answer.state).toBe('shown');
+    if (answer.state !== 'shown') return;
+    expect(answer.context.review).toEqual({ state: 'not_ready' });
+    expect(JSON.stringify(answer.context.review)).not.toContain('Review as-r1');
+  });
+
+  it('shows a not_ready review on its own as something to show', async () => {
+    const row = state.assessments.find((a) => a.id === 'as-r1')!;
+    row.status = 'running';
+    row.completedAt = null;
+    state.reports[0] = report('r1', { conversationId: null });
+
+    const answer = await reportContext('r1', { requireGrant: true });
+
+    expect(answer.state).toBe('shown');
+  });
+});
+
 describe('hasAnythingShown', () => {
   it('is false when every part is none or unavailable, true when any is shown', () => {
     const empty = {
@@ -488,7 +575,10 @@ describe('previewContext', () => {
     expect(answer.state).toBe('shown');
     if (answer.state !== 'shown') return;
     expect(answer.context.about).toEqual({ kind: 'review', section: 'verdict', item: null });
-    expect(answer.context.review).toMatchObject({ state: 'shown', assessment: { id: 'as-r1' } });
+    expect(answer.context.review).toMatchObject({
+      state: 'shown',
+      assessment: { title: 'Review as-r1' },
+    });
     expect(state.readAssessmentIds).toEqual(['as-r1']);
     expect(answer.context.conversation).toMatchObject({ state: 'shown' });
     expect(JSON.stringify(answer.context.conversation)).toContain('Alice r1 said this');
@@ -557,7 +647,10 @@ describe('previewContext', () => {
     expect(answer.state).toBe('shown');
     if (answer.state !== 'shown') return;
     expect(answer.context.about).toEqual({ kind: 'rewrite', section: 'verdict', item: 'v-1' });
-    expect(answer.context.review).toMatchObject({ state: 'shown', assessment: { id: 'as-r3' } });
+    expect(answer.context.review).toMatchObject({
+      state: 'shown',
+      assessment: { title: 'Review as-r3' },
+    });
     expect(answer.context.rewrite).toMatchObject({ state: 'shown', draft: 'Rewritten r3' });
     expect(answer.context.conversation).toEqual({ state: 'none' });
   });
