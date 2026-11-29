@@ -40,6 +40,8 @@ export const protectedNavItems: ProtectedNavItem[] | null = [
   { href: '/projects', label: 'Projects' },
   // The workspace's usage this month against its budget (t-48).
   { href: '/usage', label: 'Usage' },
+  // Requests, ideas and bugs not tied to a review (t-115).
+  { href: '/feedback', label: 'Feedback' },
   { href: '/profile', label: 'Profile' },
   { href: '/settings', label: 'Settings' },
   { href: '/admin', label: 'Admin', adminOnly: true },

@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+
+/**
+ * Tests: the feedback form (t-115) and the Feedback page it backs, with the
+ * feedback route stubbed at `fetch`.
+ *
+ * @see components/app/feedback/feedback-form.tsx
+ * @see components/app/feedback/schemas.ts
+ * @see app/(protected)/feedback/page.tsx
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const getServerSession = vi.fn();
+vi.mock('@/lib/auth/utils', () => ({ getServerSession: () => getServerSession() }));
+vi.mock('@/lib/auth/clear-session', () => ({ clearInvalidSession: vi.fn() }));
+
+import { FeedbackForm } from '@/components/app/feedback/feedback-form';
+import { kindsFor } from '@/components/app/feedback/schemas';
+import FeedbackPage from '@/app/(protected)/feedback/page';
+import {
+  feedbackFetch,
+  ok,
+  refused,
+  report,
+  sent,
+} from '@/tests/unit/components/app/feedback/helpers';
+
+let fetchMock: ReturnType<typeof feedbackFetch>;
+
+beforeEach(() => {
+  fetchMock = feedbackFetch({});
+  vi.stubGlobal('fetch', fetchMock);
+  getServerSession.mockResolvedValue({ user: { id: 'u1' } });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const posts = () => sent(fetchMock, 'POST', '/api/v1/feedback');
+
+function write(note: string) {
+  fireEvent.change(screen.getByLabelText('Your note'), { target: { value: note } });
+}
+
+describe('FeedbackForm — about a review', () => {
+  const about = { assessmentId: 'asm_1', section: 'copy' as const, item: 'note-2' };
+
+  it('has the review-access tick off by default, with its help, and sends it off', async () => {
+    render(<FeedbackForm about={about} kind="review" />);
+    const tick = screen.getByRole('checkbox', { name: /You may look at this review/ });
+    expect(tick).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'About review access' })).toBeInTheDocument();
+
+    write('Note 2 is wrong.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toMatchObject({ reviewAccess: false });
+  });
+
+  it('sends review access when it is ticked', async () => {
+    render(<FeedbackForm about={about} kind="review" />);
+    fireEvent.click(screen.getByRole('checkbox', { name: /You may look at this review/ }));
+    write('Note 2 is wrong.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      kind: 'review',
+      message: 'Note 2 is wrong.',
+      assessmentId: 'asm_1',
+      section: 'copy',
+      item: 'note-2',
+      reviewAccess: true,
+    });
+  });
+
+  it('shows a failed send with <SaveError>, in the route’s words, and keeps the note', async () => {
+    fetchMock = feedbackFetch({
+      post: () => refused(429, 'RATE_LIMIT_EXCEEDED', 'Too many reports. Try again later.'),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<FeedbackForm about={about} kind="review" />);
+    write('Note 2 is wrong.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many reports');
+    expect(screen.getByLabelText('Your note')).toHaveValue('Note 2 is wrong.');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('sends nothing for an empty note, and says why', async () => {
+    render(<FeedbackForm about={about} kind="review" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Say what you think')).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('names the rewrite only in a rewrite report', async () => {
+    const onRewrite = { assessmentId: 'asm_1', rewriteId: 'rw_1' };
+    const { unmount } = render(<FeedbackForm about={onRewrite} kind="rewrite" />);
+    expect(screen.getByRole('radio', { name: 'This rewrite got it wrong' })).toBeChecked();
+    write('It lost the offer.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      kind: 'rewrite',
+      message: 'It lost the offer.',
+      assessmentId: 'asm_1',
+      rewriteId: 'rw_1',
+      reviewAccess: false,
+    });
+    unmount();
+
+    render(<FeedbackForm about={onRewrite} kind="rewrite" />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Something that worked well' }));
+    write('Lovely.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]).toEqual({
+      kind: 'praise',
+      message: 'Lovely.',
+      assessmentId: 'asm_1',
+      reviewAccess: false,
+    });
+  });
+});
+
+describe('kindsFor', () => {
+  it('offers review and rewrite only where there is one to name', () => {
+    expect(kindsFor(null)).toEqual(['request', 'bug', 'praise', 'other']);
+    expect(kindsFor({ assessmentId: 'a' })[0]).toBe('review');
+    expect(kindsFor({ assessmentId: 'a' })).not.toContain('rewrite');
+    expect(kindsFor({ assessmentId: 'a', rewriteId: 'r' }).slice(0, 2)).toEqual([
+      'rewrite',
+      'review',
+    ]);
+  });
+});
+
+describe('the Feedback page (the nav entry)', () => {
+  it('opens the form with no review attached', async () => {
+    render(await FeedbackPage());
+    expect(screen.getByText(/The HowDoesThisLand team reads every note/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('radio', { name: /review doesn’t land/ })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Something I’d like it to do' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Something broke' }));
+    write('The PDF button does nothing.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({ kind: 'bug', message: 'The PDF button does nothing.' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Your feedback');
+  });
+
+  it('answers a stored report without treating it as a failure', async () => {
+    fetchMock = feedbackFetch({ post: () => ok(report({ kind: 'request' }), 201) });
+    vi.stubGlobal('fetch', fetchMock);
+    render(await FeedbackPage());
+    write('Dark mode, please.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

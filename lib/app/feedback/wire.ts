@@ -46,6 +46,8 @@ export const REPORT_SECTIONS = [
 
 export const reportSectionSchema = z.enum(REPORT_SECTIONS);
 
+export type ReportSectionId = z.infer<typeof reportSectionSchema>;
+
 /**
  * An item within a section, by the report's own key: `rec-3`, `note-2`,
  * `ethos`, `dim-<id>`. Opaque here; lower-case letters, digits, hyphens and
