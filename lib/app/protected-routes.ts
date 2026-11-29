@@ -28,4 +28,5 @@ export const appProtectedRoutes: string[] = [
   '/usage',
   '/projects',
   '/compare',
+  '/feedback',
 ];

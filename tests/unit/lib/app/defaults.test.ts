@@ -368,6 +368,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         '/assess',
         '/projects',
         '/usage',
+        '/feedback',
         '/profile',
         '/settings',
         '/admin',
@@ -655,8 +656,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     risk: 'a stray path would put a public route behind auth on every install',
     // FORK (HowDoesThisLand): pinned to /home, the signed-in landing, and
     // /assess, where a review is started (t-78), /assessments, where a
-    // review's report lives (t-29), /usage (t-48), /projects (t-71) and
-    // /compare, where a comparison is read (t-89).
+    // review's report lives (t-29), /usage (t-48), /projects (t-71),
+    // /compare, where a comparison is read (t-89), and /feedback (t-115).
     // Ledger: .context/app/platform-divergences.md row 2.
     assert: () =>
       expect(appProtectedRoutes).toEqual([
@@ -666,6 +667,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         '/usage',
         '/projects',
         '/compare',
+        '/feedback',
       ]),
   },
   {
@@ -711,8 +713,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         { ignores: ['prototype/**'] },
         {
           files: [
-            'app/(protected)/{assess,assessments,compare,home,projects,usage}/**/*.tsx',
-            'app/(protected)/settings/{api-keys,webhooks,workspace}/**/*.tsx',
+            'app/(protected)/{assess,assessments,compare,feedback,home,projects,usage}/**/*.tsx',
+            'app/(protected)/settings/{api-keys,feedback,webhooks,workspace}/**/*.tsx',
             'app/(public)/{developers,example-review,model,quick-scan,r,redeem}/**/*.tsx',
             'app/(public)/{opengraph-image,twitter-image}.tsx',
           ],
@@ -938,9 +940,12 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     assert: () => {
       __resetAccountSectionRegistryForTests();
       // The read triggers the lazy init, so this exercises the REAL seam.
-      // FORK (HowDoesThisLand): pinned to our one section, the API-keys link,
-      // on /settings only (t-43).
-      expect(getRegisteredAccountSections('settings').map((s) => s.id)).toEqual(['api-keys']);
+      // FORK (HowDoesThisLand): pinned to our two sections, the API-keys link
+      // (t-43) and Your feedback (t-115), on /settings only.
+      expect(getRegisteredAccountSections('settings').map((s) => s.id)).toEqual([
+        'api-keys',
+        'your-feedback',
+      ]);
       for (const surface of ACCOUNT_SURFACES.filter((s) => s !== 'settings')) {
         expect(getRegisteredAccountSections(surface)).toEqual([]);
       }

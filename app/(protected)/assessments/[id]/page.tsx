@@ -81,7 +81,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
             focuses={rewriteFocuses(load.view.lands.appeals)}
             briefInvite={await briefInviteFor(load.projectId)}
           />
-          <Report view={load.view} variant="web" />
+          <Report view={load.view} variant="web" assessmentId={id} />
         </>
       );
     case 'pending': {

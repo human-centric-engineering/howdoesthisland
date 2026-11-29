@@ -98,6 +98,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (url.startsWith('/api/v1/rewrites/')) return routes.read();
   if (url === '/api/v1/assessments/asm_1') return routes.assessment();
   if (url === '/api/v1/comparisons' && method === 'POST') return routes.createComparison();
+  if (url === '/api/v1/feedback' && method === 'POST') return ok({ id: 'fb_1' });
   throw new Error(`unexpected ${method} ${url}`);
 });
 
@@ -191,6 +192,29 @@ describe('RewriteDrawer', () => {
     expect(draftBox()?.textContent).toBe('An earlier draft.');
     expect(screen.getByRole('heading', { name: 'Pathos rewrite' })).toBeInTheDocument();
     expect(calls('POST', '/api/v1/rewrites')).toHaveLength(0);
+  });
+
+  it('offers "Doesn’t land with me" on an ended rewrite, naming it (t-115)', async () => {
+    await openDrawer();
+    expect(screen.queryByRole('button', { name: /Doesn’t land with me/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Pathos · / }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Doesn’t land with me: the pathos rewrite' })
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Feedback on the pathos rewrite' });
+    expect(within(dialog).getByRole('radio', { name: 'This rewrite got it wrong' })).toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText('Your note'), {
+      target: { value: 'It dropped the price.' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('POST', '/api/v1/feedback')).toHaveLength(1));
+    expect(bodyOf(calls('POST', '/api/v1/feedback')[0][1])).toEqual({
+      kind: 'rewrite',
+      message: 'It dropped the price.',
+      assessmentId: 'asm_1',
+      rewriteId: 'rw_old',
+      reviewAccess: false,
+    });
   });
 
   it('follows an earlier rewrite still being written until it ends', async () => {
@@ -541,6 +565,8 @@ describe('RewriteDrawer', () => {
       )
     ).toBeInTheDocument();
     expect(draftBox()?.textContent).toBe('Half');
+    // Still running as far as anyone knows: no feedback on a half-written draft (t-115).
+    expect(screen.queryByRole('button', { name: /Doesn’t land with me/ })).toBeNull();
   });
 
   it('shows the server’s own words for a refusal it does not word itself', async () => {

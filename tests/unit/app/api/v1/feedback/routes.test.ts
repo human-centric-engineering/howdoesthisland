@@ -228,6 +228,7 @@ beforeEach(() => {
   db.reports = [
     report('alice-old', {}),
     report('alice-request', {
+      workspaceId: WS_B,
       kind: 'REQUEST',
       assessmentId: null,
       section: null,
@@ -411,6 +412,8 @@ describe('GET /api/v1/feedback', () => {
     expect(res.status).toBe(200);
     const reports = feedbackReportSchema.array().parse((await json(res)).data);
     expect(reports.map((r) => r.id)).toEqual(['alice-request', 'alice-old']);
+    // Each says where it was sent from, so the list can link to a review only there (t-115).
+    expect(reports.map((r) => r.workspaceId)).toEqual([WS_B, WS_A]);
   });
 
   it('refuses an API key', async () => {

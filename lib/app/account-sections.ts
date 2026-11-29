@@ -39,10 +39,12 @@
  */
 import { registerAccountSection } from '@/lib/account-sections/registry';
 import { ApiKeysSection } from '@/components/app/account/api-keys-section';
+import { YourFeedbackSection } from '@/components/app/feedback/your-feedback-section';
 
 /**
- * HowDoesThisLand: one section, on `/settings` only, linking to the API-keys
- * page (t-43). A key is a setting rather than part of a profile.
+ * HowDoesThisLand: two sections, on `/settings` only, each linking to a page
+ * of its own: the API keys (t-43), and Your feedback, what the writer has
+ * sent the team (t-115). Both are settings rather than part of a profile.
  */
 export function initAppAccountSections(): void {
   registerAccountSection({
@@ -50,5 +52,11 @@ export function initAppAccountSections(): void {
     surfaces: ['settings'],
     order: 10,
     Component: ApiKeysSection,
+  });
+  registerAccountSection({
+    id: 'your-feedback',
+    surfaces: ['settings'],
+    order: 20,
+    Component: YourFeedbackSection,
   });
 }

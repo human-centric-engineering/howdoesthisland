@@ -3,6 +3,8 @@ import { ScalePositions } from '@/components/app/report/charts/scale-positions';
 import { ScoreBars } from '@/components/app/report/charts/score-bars';
 import { ShareVsTarget } from '@/components/app/report/charts/share-vs-target';
 import { MarkedUpCopy } from '@/components/app/report/marked-up-copy';
+import { DoesntLand } from '@/components/app/feedback/doesnt-land';
+import { reportItemKey } from '@/lib/app/feedback/wire';
 import { DIMENSION_MAX, type ReportView } from '@/lib/app/reports/view';
 import { WORDS } from '@/lib/app/reports/words';
 import { formatUsd } from '@/lib/utils/format-currency';
@@ -16,8 +18,18 @@ import { formatUsd } from '@/lib/utils/format-currency';
  *   what is the workspace's own business (the run's cost).
  * - `shared`: what a link opens, signed out. It leaves out the same, and
  *   anything naming the workspace or its people.
+ *
+ * Only `web` carries the "Doesn't land with me" controls (t-115): a printed
+ * page and a shared link have no writer to send feedback.
  */
 export type ReportVariant = 'web' | 'print' | 'shared';
+
+/**
+ * The review a web report's feedback is about, or `null` where there is no
+ * control to render. Each control is a client island keyed on the section's
+ * id and the item's own key, never on a section's number.
+ */
+type FeedbackFor = string | null;
 
 const APPEAL_COLOUR: Readonly<Record<string, string>> = {
   ethos: 'var(--hd-ethos)',
@@ -75,20 +87,36 @@ function Bar({ value, max = 100, colour }: { value: number; max?: number; colour
   );
 }
 
-export function Report({ view, variant }: { view: ReportView; variant: ReportVariant }) {
+export function Report({
+  view,
+  variant,
+  assessmentId = null,
+}: {
+  view: ReportView;
+  variant: ReportVariant;
+  /** The review's id: with it, the web report offers "Doesn't land with me" (t-115). */
+  assessmentId?: string | null;
+}) {
+  const feedbackFor: FeedbackFor = variant === 'web' ? assessmentId : null;
   const sections: { id: string; title: string; body: ReactNode }[] = [];
   const add = (id: string, title: string, body: ReactNode) => sections.push({ id, title, body });
 
-  add('verdict', 'Verdict', <Verdict view={view} />);
+  add('verdict', 'Verdict', <Verdict view={view} feedbackFor={feedbackFor} />);
   add('lands', 'How it lands', <HowItLands view={view} />);
   if (view.copy.notes.length > 0) {
-    add('copy', 'The copy, marked up', <MarkedUpCopy copy={view.copy} />);
+    add('copy', 'The copy, marked up', <MarkedUpCopy copy={view.copy} feedbackFor={feedbackFor} />);
   }
   if (view.recommendations.length > 0) {
-    add('recommendations', 'Recommendations', <Recommendations view={view} />);
+    add(
+      'recommendations',
+      'Recommendations',
+      <Recommendations view={view} feedbackFor={feedbackFor} />
+    );
   }
   if (view.flags.length > 0) add('flags', 'Red flags', <RedFlags view={view} />);
-  if (view.dimensions.length > 0) add('dimensions', 'Dimensions', <Dimensions view={view} />);
+  if (view.dimensions.length > 0) {
+    add('dimensions', 'Dimensions', <Dimensions view={view} feedbackFor={feedbackFor} />);
+  }
   if (view.lenses.length > 0 || view.duties.rows.length > 0) {
     add('duties', 'Duties and lenses', <DutiesAndLenses view={view} />);
   }
@@ -164,7 +192,15 @@ function Cover({ view }: { view: ReportView }) {
 }
 
 /** The overall score, its band, and the editor's verdict. Exported for the worked example (t-69). */
-export function Verdict({ view, idPrefix = '' }: { view: ReportView; idPrefix?: string }) {
+export function Verdict({
+  view,
+  idPrefix = '',
+  feedbackFor = null,
+}: {
+  view: ReportView;
+  idPrefix?: string;
+  feedbackFor?: FeedbackFor;
+}) {
   const { verdict } = view;
   return (
     <div className="grid gap-8 md:grid-cols-[12rem_minmax(0,1fr)]">
@@ -173,6 +209,14 @@ export function Verdict({ view, idPrefix = '' }: { view: ReportView; idPrefix?: 
           {verdict.overall}
         </p>
         <p className="mt-2 font-mono text-sm uppercase">{verdict.band}</p>
+        {feedbackFor ? (
+          <div className="mt-3">
+            <DoesntLand
+              about={{ assessmentId: feedbackFor, section: 'verdict' }}
+              what="the verdict"
+            />
+          </div>
+        ) : null}
       </div>
       {verdict.editor ? (
         <div className="grid gap-6">
@@ -275,7 +319,15 @@ export function HowItLands({ view }: { view: ReportView }) {
 }
 
 /** The recommendations, each with its rewrite. Exported for the worked example (t-69). */
-export function Recommendations({ view, idPrefix = '' }: { view: ReportView; idPrefix?: string }) {
+export function Recommendations({
+  view,
+  idPrefix = '',
+  feedbackFor = null,
+}: {
+  view: ReportView;
+  idPrefix?: string;
+  feedbackFor?: FeedbackFor;
+}) {
   return (
     <ol className="grid gap-8">
       {view.recommendations.map((r) => (
@@ -300,6 +352,18 @@ export function Recommendations({ view, idPrefix = '' }: { view: ReportView; idP
               <p className="mt-1">{r.rewrite}</p>
             </blockquote>
           </div>
+          {feedbackFor ? (
+            <div className="mt-2">
+              <DoesntLand
+                about={{
+                  assessmentId: feedbackFor,
+                  section: 'recommendations',
+                  item: `rec-${r.number}`,
+                }}
+                what={`recommendation ${r.number}`}
+              />
+            </div>
+          ) : null}
         </li>
       ))}
     </ol>
@@ -322,7 +386,12 @@ function RedFlags({ view }: { view: ReportView }) {
   );
 }
 
-function Dimensions({ view }: { view: ReportView }) {
+/**
+ * Each appeal (or group) with its dimensions. An appeal's control sits under
+ * its heading, keyed on the appeal's id (`ethos`); a dimension's in its row,
+ * on `dim-<id>`, the row's own anchor.
+ */
+function Dimensions({ view, feedbackFor }: { view: ReportView; feedbackFor: FeedbackFor }) {
   return (
     <div className="grid gap-10">
       {view.dimensions.map((g) => (
@@ -332,6 +401,18 @@ function Dimensions({ view }: { view: ReportView }) {
             {g.score !== null ? <span className="font-mono text-base">{g.score}</span> : null}
           </h3>
           {g.summary ? <p className="mt-2 text-(--hd-muted)">{g.summary}</p> : null}
+          {feedbackFor ? (
+            <div className="mt-2">
+              <DoesntLand
+                about={{
+                  assessmentId: feedbackFor,
+                  section: 'dimensions',
+                  item: reportItemKey(g.id),
+                }}
+                what={g.name}
+              />
+            </div>
+          ) : null}
           <table className="mt-3 w-full text-left text-sm">
             <caption className="sr-only">{g.name} dimensions</caption>
             <tbody>
@@ -348,6 +429,18 @@ function Dimensions({ view }: { view: ReportView }) {
                     {d.fromQuickScan ? (
                       <span className="ml-1 font-mono text-[0.65rem] text-(--hd-muted) uppercase">
                         quick scan
+                      </span>
+                    ) : null}
+                    {feedbackFor ? (
+                      <span className="mt-1 block">
+                        <DoesntLand
+                          about={{
+                            assessmentId: feedbackFor,
+                            section: 'dimensions',
+                            item: reportItemKey(`dim-${d.id}`),
+                          }}
+                          what={d.name}
+                        />
                       </span>
                     ) : null}
                   </td>

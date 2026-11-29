@@ -5,6 +5,12 @@
  */
 import { z } from 'zod';
 
+/**
+ * The most reports a writer may list at once, newest first. Here, not with
+ * the query, so Your feedback can say when it shows only these (t-115).
+ */
+export const MAX_LISTED_REPORTS = 200;
+
 /** The longest a feedback message may be, in characters. */
 export const MAX_FEEDBACK_MESSAGE = 4000;
 
@@ -46,6 +52,8 @@ export const REPORT_SECTIONS = [
 
 export const reportSectionSchema = z.enum(REPORT_SECTIONS);
 
+export type ReportSectionId = z.infer<typeof reportSectionSchema>;
+
 /**
  * An item within a section, by the report's own key: `rec-3`, `note-2`,
  * `ethos`, `dim-<id>`. Opaque here; lower-case letters, digits, hyphens and
@@ -55,6 +63,18 @@ export const reportItemSchema = z
   .string()
   // Underscores too: a dimension's key carries the framework's id (`dim-aud_hook`).
   .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'An item is a key such as rec-3 or ethos');
+
+/**
+ * The item key for a part of the report built from a framework's own id
+ * (`dim-<id>`, an appeal's id), or `undefined` when that id does not fit the
+ * item grammar. A framework's ids are free strings, so the report asks here
+ * rather than build a key the route would refuse: the control then names the
+ * section alone. Every shipped framework's ids are held to the grammar by a
+ * test, so this is a backstop rather than the normal path.
+ */
+export function reportItemKey(key: string): string | undefined {
+  return reportItemSchema.safeParse(key).success ? key : undefined;
+}
 
 const id = z.string().trim().min(1).max(64);
 
@@ -130,6 +150,12 @@ export const feedbackReportSchema = z.object({
   summary: z.string().nullable(),
   assessmentId: z.string().nullable(),
   rewriteId: z.string().nullable(),
+  /**
+   * The workspace it was sent from, where its review lives: the list of a
+   * writer's reports spans every workspace, and a review opens only in its
+   * own (t-115). `null` once that workspace is deleted.
+   */
+  workspaceId: z.string().nullable(),
   section: reportSectionSchema.nullable(),
   item: z.string().nullable(),
   reviewAccess: z.boolean(),

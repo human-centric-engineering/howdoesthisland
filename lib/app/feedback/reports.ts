@@ -18,6 +18,7 @@ import { lockSubjects } from '@/lib/privacy/erased-subjects';
 import { isForeignKeyFailure } from '@/lib/app/assessments/prisma-errors';
 import { requireOrgId } from '@/lib/tenancy/context';
 import {
+  MAX_LISTED_REPORTS,
   reportSectionSchema,
   type CreateFeedbackBody,
   type FeedbackKindWire,
@@ -50,9 +51,6 @@ const STATUS_FROM_DB: Record<FeedbackStatus, FeedbackReportWire['status']> = {
   WONT_DO: 'wont_do',
 };
 
-/** The most reports a writer may list at once, newest first. */
-export const MAX_LISTED_REPORTS = 200;
-
 /** A stored report, as its writer sees it. */
 export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
   const section = reportSectionSchema.safeParse(row.section);
@@ -63,6 +61,7 @@ export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
     summary: row.summary,
     assessmentId: row.assessmentId,
     rewriteId: row.rewriteId,
+    workspaceId: row.workspaceId,
     section: section.success ? section.data : null,
     item: row.item,
     // A review since deleted or purged takes its access with it: there is
