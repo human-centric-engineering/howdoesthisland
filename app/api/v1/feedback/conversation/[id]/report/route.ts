@@ -33,6 +33,7 @@ import { feedbackLimiter } from '@/lib/app/feedback/limiter';
 import { createFeedback } from '@/lib/app/feedback/reports';
 import { FEEDBACK_OWNERSHIP, refuseApiKey } from '@/lib/app/feedback/route-auth';
 import {
+  archiveListenerConversations,
   asPlatform,
   findListener,
   findListenerConversation,
@@ -50,12 +51,15 @@ export const POST = withAuth<{ id: string }>(async (request: NextRequest, sessio
 
   // Read in the install org, where the conversation is.
   const held = await asPlatform(async () => {
-    const listener = await findListener();
+    // Switched off or archived since the summary was proposed is no reason to lose it.
+    const listener = await findListener({ switchedOffToo: true });
     if (!listener) return null;
-    const conversation = await findListenerConversation(userId, listener.id, id);
+    const conversation = await findListenerConversation(userId, listener.id, id, {
+      archivedToo: true,
+    });
     if (!conversation) return null;
     const note = await readNote(userId, conversation.id);
-    return note === null ? null : { conversation, note };
+    return note === null ? null : { conversation, note, listenerId: listener.id };
   });
   if (!held) throw new NotFoundError('Conversation not found');
   const { about } = held.conversation;
@@ -73,6 +77,16 @@ export const POST = withAuth<{ id: string }>(async (request: NextRequest, sessio
     { id: held.conversation.id, summary: body.summary }
   );
   const log = await getRouteLogger(request);
+  // Its report made, the conversation takes no more turns. The report stands
+  // whether or not this does.
+  await asPlatform(() =>
+    archiveListenerConversations(userId, held.listenerId, held.conversation.id)
+  ).catch((err: unknown) => {
+    log.warn('Could not archive a reported feedback conversation', {
+      conversationId: held.conversation.id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
   // Never the words: they are the writer's.
   log.info('Feedback received from a conversation', {
     reportId: report.id,

@@ -101,11 +101,52 @@ export function feedbackDraftContext(contextId: string): Promise<string> {
   return Promise.resolve(describeAbout(decodeAbout(contextId)));
 }
 
-/** The listener's row in the install org, or `null` while it is not reconciled or switched off. */
-export function findListener(): Promise<{ id: string; rateLimitRpm: number | null } | null> {
+/**
+ * The listener's row in the install org, or `null` while it is not
+ * reconciled. A turn needs it active (`switchedOffToo: false`); confirming a
+ * summary it already proposed does not, so a listener switched off meanwhile
+ * does not lose the writer's summary.
+ */
+export function findListener(
+  { switchedOffToo }: { switchedOffToo: boolean } = { switchedOffToo: false }
+): Promise<{ id: string; rateLimitRpm: number | null } | null> {
   return prisma.aiAgent.findFirst({
-    where: { slug: FEEDBACK_LISTENER_SLUG, isActive: true, isSystem: true },
+    where: {
+      slug: FEEDBACK_LISTENER_SLUG,
+      isSystem: true,
+      ...(switchedOffToo ? {} : { isActive: true }),
+    },
     select: { id: true, rateLimitRpm: true },
+  });
+}
+
+/**
+ * Archive the writer's listener conversations that are still open: all of
+ * them when a new one starts (`except` none), or one once its report is
+ * stored. Call inside {@link asPlatform}.
+ *
+ * The listener is `internal`, so a writer can never archive a conversation
+ * themselves, and the chat handler counts their active ones against the
+ * install org's `maxConversationsPerUser`. Without this, a writer who had
+ * talked enough notes through would be refused every new conversation for
+ * good. A writer has one conversation open at a time; one in a second tab is
+ * archived when the next starts, and can then still be confirmed, not
+ * continued. Archived conversations stay on the admin conversations page.
+ */
+export async function archiveListenerConversations(
+  userId: string,
+  listenerId: string,
+  only?: string
+): Promise<void> {
+  await prisma.aiConversation.updateMany({
+    where: {
+      userId,
+      agentId: listenerId,
+      contextType: FEEDBACK_DRAFT_CONTEXT,
+      isActive: true,
+      ...(only ? { id: only } : {}),
+    },
+    data: { isActive: false },
   });
 }
 
@@ -121,21 +162,23 @@ export interface ListenerConversation {
 
 /**
  * The writer's conversation with the listener, or `null` when there is no
- * such conversation of theirs: another writer's, another agent's, archived,
- * or one whose context is not a draft's all read as not found. Call inside
- * {@link asPlatform}.
+ * such conversation of theirs: another writer's, another agent's, or one
+ * whose context is not a draft's all read as not found, and an archived one
+ * too unless `archivedToo` (confirming reads one; a turn never does). Call
+ * inside {@link asPlatform}.
  */
 export async function findListenerConversation(
   userId: string,
   listenerId: string,
-  conversationId: string
+  conversationId: string,
+  { archivedToo }: { archivedToo: boolean } = { archivedToo: false }
 ): Promise<ListenerConversation | null> {
   const row = await prisma.aiConversation.findFirst({
     where: {
       id: conversationId,
       userId,
       agentId: listenerId,
-      isActive: true,
+      ...(archivedToo ? {} : { isActive: true }),
       contextType: FEEDBACK_DRAFT_CONTEXT,
     },
     select: {

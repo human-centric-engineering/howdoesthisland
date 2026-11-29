@@ -21,8 +21,9 @@
  * Errors, before the stream starts:
  * - 400 `VALIDATION_ERROR` — a malformed draft or turn.
  * - 401; 403 for an API key.
- * - 404 `NOT_FOUND` — no such review in this workspace, or no such
- *   conversation of the writer's with the listener.
+ * - 404 `NOT_FOUND` — no such review in this workspace, or no such open
+ *   conversation of the writer's with the listener: one that has made its
+ *   report, or was archived when the writer started another, takes no turns.
  * - 409 `FEEDBACK_TURN_CAP` — the writer has taken `FEEDBACK_TURN_CAP` turns.
  * - 429 — the per-user chat limit, or the listener's own rate.
  * - 503 `FEEDBACK_LISTENER_UNAVAILABLE` — the listener is not set up, or is
@@ -52,6 +53,7 @@ import { FEEDBACK_OWNERSHIP, refuseApiKey } from '@/lib/app/feedback/route-auth'
 import { assertTargetInWorkspace } from '@/lib/app/feedback/reports';
 import { FEEDBACK_DRAFT_CONTEXT, FEEDBACK_LISTENER_SLUG } from '@/lib/app/feedback/listener';
 import {
+  archiveListenerConversations,
   asPlatform,
   encodeAbout,
   findListener,
@@ -92,6 +94,9 @@ export const POST = withAuth(async (request: NextRequest, session) => {
 
     let turn: { message: string; contextId: string; conversationId?: string };
     if ('draft' in body) {
+      // One open conversation per writer: the earlier ones would otherwise
+      // count against the install org's per-user cap for good.
+      await archiveListenerConversations(userId, listener.id);
       turn = { message: body.draft.message, contextId: encodeAbout(body.draft) };
     } else {
       const conversation = await findListenerConversation(userId, listener.id, body.conversationId);

@@ -71,6 +71,7 @@ export function FeedbackConversation({
   idPrefix,
   onSent,
   onSendingChange,
+  onBack,
 }: {
   draft: FeedbackDraft;
   about: FeedbackAbout | null;
@@ -80,6 +81,11 @@ export function FeedbackConversation({
   onSent: () => void;
   /** Told when a send starts and ends, as the form tells it. */
   onSendingChange?: (sending: boolean) => void;
+  /**
+   * Back to the form, its answers as they were: to change the note or its
+   * kind. The conversation is left as it is, and archived when the next starts.
+   */
+  onBack: () => void;
 }) {
   const [turns, setTurns] = useState<Turn[]>([{ from: 'writer', text: draft.message.trim() }]);
   const [phase, setPhase] = useState<Phase>('listening');
@@ -151,7 +157,8 @@ export function FeedbackConversation({
 
   const sendReply = () => {
     const text = reply.trim();
-    if (!text || !conversationId) return;
+    // Not while a send is storing the report: a turn then would be paid for and unread.
+    if (!text || !conversationId || isSending) return;
     setTurns((list) => [...list, { from: 'writer', text }]);
     setReply('');
     void takeTurn({ conversationId, message: text });
@@ -293,16 +300,26 @@ export function FeedbackConversation({
           </p>
         ) : (
           <div className="space-y-2">
-            <Label htmlFor={replyId}>Your reply</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor={replyId}>Your reply</Label>
+              <FieldHelp title="Your reply" ariaLabel="About your reply">
+                <p>
+                  Answer the listener in your own words. It reads only this conversation, and asks
+                  at most a few questions before it writes a summary for you to check. You can take
+                  up to {FEEDBACK_TURN_CAP} turns, your note included.
+                </p>
+              </FieldHelp>
+            </div>
             <Textarea
               id={replyId}
               rows={3}
               maxLength={MAX_FEEDBACK_TURN}
               value={reply}
+              disabled={isSending}
               onChange={(e) => setReply(e.target.value)}
             />
             <div className="flex justify-end">
-              <Button type="button" disabled={!reply.trim()} onClick={sendReply}>
+              <Button type="button" disabled={isSending || !reply.trim()} onClick={sendReply}>
                 Reply
               </Button>
             </div>
@@ -311,7 +328,15 @@ export function FeedbackConversation({
       ) : null}
 
       <SaveError failure={save.failure} />
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={isSending || phase === 'listening'}
+          onClick={onBack}
+        >
+          Back to my note
+        </Button>
         <Button
           type="button"
           variant={phase === 'stopped' || outOfTurns ? 'default' : 'outline'}

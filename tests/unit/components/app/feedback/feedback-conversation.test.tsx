@@ -47,7 +47,10 @@ const CONFIRM = '/api/v1/feedback/conversation/conv_1/report';
 const DIRECT = '/api/v1/feedback';
 
 let turns: Array<() => Response>;
-let answers: { confirm: (body: unknown) => Response; direct: (body: unknown) => Response };
+let answers: {
+  confirm: (body: unknown) => Response;
+  direct: (body: unknown) => Response | Promise<Response>;
+};
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const calls = (url: string) =>
@@ -165,6 +168,42 @@ describe('starting a conversation', () => {
 
     await within(conversation()).findByText('Which part?');
     expect(within(conversation()).queryByText(/Half a tho/)).not.toBeInTheDocument();
+  });
+});
+
+describe('going back', () => {
+  it('returns to the form with the note and its kind as they were', async () => {
+    turns.push(() => stream(reply('What did you expect?')));
+    renderForm();
+    await talk();
+    await screen.findByLabelText('Your reply');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my note' }));
+
+    expect(await screen.findByLabelText('Your note')).toHaveValue(NOTE);
+    expect(screen.getByRole('radio', { name: 'This review doesn’t land with me' })).toBeChecked();
+    expect(screen.queryByRole('list', { name: 'Your conversation' })).not.toBeInTheDocument();
+  });
+
+  it('locks the reply while the note is being sent', async () => {
+    turns.push(() => stream(reply('What did you expect?')));
+    let release: (r: Response) => void = () => undefined;
+    // The send waits until the test releases it.
+    answers.direct = () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    renderForm();
+    await talk();
+    const box = await screen.findByLabelText('Your reply');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send my note as written' }));
+
+    await waitFor(() => expect(box).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Reply' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back to my note' })).toBeDisabled();
+    release(ok(report(), 201));
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
   });
 });
 

@@ -174,7 +174,17 @@ note is about:
   again. **One report per conversation**: `conversationId` is unique, so a
   second confirm is 409 `FEEDBACK_ALREADY_SENT`.
 - Only the writer's own conversation with the listener is found: another
-  writer's, another agent's or an archived one is 404.
+  writer's or another agent's is 404.
+- **One open conversation per writer.** The listener is `internal`, so a
+  writer can never archive a conversation themselves, and the chat handler
+  counts their active ones against the install org's
+  `maxConversationsPerUser`. So starting a conversation archives the writer's
+  earlier open ones, and storing a report archives its conversation, which
+  then takes no more turns (404). An archived conversation can still be
+  confirmed, and so can one whose listener was switched off after it proposed
+  the summary. Archived conversations stay on the admin conversations page.
+- "Back to my note" returns to the form with its answers as they were, to
+  change the note or its kind; the conversation is left to be archived.
 
 **Proposing costs no second call.** The listener's one tool,
 `propose_feedback_summary` (`lib/app/feedback/summary-capability.ts`), stores

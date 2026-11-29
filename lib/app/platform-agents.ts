@@ -20,8 +20,7 @@
  *
  * @example
  * ```ts
- * import { FEEDBACK_LISTENER_AGENT } from '@/lib/app/feedback/listener';
-import { registerPlatformAgent } from '@/lib/orchestration/agents/platform-agents';
+ * import { registerPlatformAgent } from '@/lib/orchestration/agents/platform-agents';
  *
  * export function initAppPlatformAgents(): void {
  *   registerPlatformAgent({

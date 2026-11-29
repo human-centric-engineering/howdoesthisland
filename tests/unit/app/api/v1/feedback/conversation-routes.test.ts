@@ -70,6 +70,11 @@ vi.mock('@/lib/db/client', () => {
         ).length;
         return { ...row, _count: { messages: writerTurns } };
       }),
+      updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+        const hit = db.conversations.filter((r) => matches(r, where));
+        for (const r of hit) Object.assign(r, data);
+        return { count: hit.length };
+      }),
     },
     aiMessage: {
       findFirst: vi.fn(
@@ -335,6 +340,23 @@ describe('POST /api/v1/feedback/conversation', () => {
     expect(turn.calls).toHaveLength(1);
   });
 
+  it('archives the writer’s earlier open conversations when a new one starts, and only theirs', async () => {
+    const first = await started();
+    signedIn(BOB, WS_A);
+    await started();
+    signedIn(ALICE, WS_A);
+
+    const second = await started();
+
+    const open = db.conversations.filter((c) => c.isActive).map((c) => c.id);
+    expect(open).toHaveLength(2);
+    expect(open).toContain(second);
+    expect(open).not.toContain(first);
+    // An archived one takes no turns, but its summary can still be confirmed.
+    expect((await send({ conversationId: first, message: 'Back here?' })).status).toBe(404);
+    expect((await confirm(first, { summary: 'From the first.' })).status).toBe(201);
+  });
+
   it('refuses a review that is not in the writer’s workspace before the listener is asked', async () => {
     const res = await send({ draft: { ...DRAFT, assessmentId: 'as-b' } });
 
@@ -490,12 +512,30 @@ describe('POST /api/v1/feedback/conversation/{id}/report', () => {
     expect(db.reports).toEqual([]);
   });
 
-  it('reads a conversation as not found while the listener is not there', async () => {
+  it('reads a conversation as not found while the listener is not there at all', async () => {
     const id = await started();
     db.agents = db.agents.filter((a) => a.slug !== FEEDBACK_LISTENER_SLUG);
 
     expect((await confirm(id, { summary: 'No listener.' })).status).toBe(404);
     expect(db.reports).toEqual([]);
+  });
+
+  it('keeps a proposed summary confirmable after the listener is switched off', async () => {
+    const id = await started();
+    db.agents[0].isActive = false;
+
+    expect((await confirm(id, { summary: 'Still mine to send.' })).status).toBe(201);
+    expect(db.reports).toHaveLength(1);
+  });
+
+  it('archives the conversation once its report is stored, so it takes no more turns', async () => {
+    const id = await started();
+    expect((await confirm(id, { summary: 'Done.' })).status).toBe(201);
+
+    expect(db.conversations[0].isActive).toBe(false);
+    const more = await send({ conversationId: id, message: 'One more thing.' });
+    expect(more.status).toBe(404);
+    expect(turn.calls).toHaveLength(1);
   });
 
   it('reads a conversation with no note of the writer’s as not found', async () => {

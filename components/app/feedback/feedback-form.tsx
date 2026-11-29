@@ -175,6 +175,7 @@ export function FeedbackForm({
         about={about}
         idPrefix={idPrefix}
         onSendingChange={onSendingChange}
+        onBack={() => setTalking(null)}
         onSent={() => {
           setSent(true);
           onSent?.();

@@ -219,8 +219,7 @@ async function assertCanGrant(row: FeedbackReport): Promise<void> {
   if (!review) throw new NoReviewToShareError();
 }
 
-/** 409 `NOT_IN_REVIEW_WORKSPACE`: grant access from the workspace the review is in. */
-/** 409: this conversation already made its report (t-116). */
+/** 409 `FEEDBACK_ALREADY_SENT`: this conversation already made its report (t-116). */
 export class FeedbackAlreadySentError extends APIError {
   constructor() {
     super('This conversation’s feedback has already been sent', 'FEEDBACK_ALREADY_SENT', 409);
@@ -228,6 +227,7 @@ export class FeedbackAlreadySentError extends APIError {
   }
 }
 
+/** 409 `NOT_IN_REVIEW_WORKSPACE`: grant access from the workspace the review is in. */
 export class NotInReviewWorkspaceError extends APIError {
   constructor() {
     super(
