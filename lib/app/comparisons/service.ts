@@ -65,6 +65,7 @@ import {
   verdictRuns,
   type VerdictSkipReason,
 } from '@/lib/app/comparisons/verdict';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 
 /** A request checked as far as it can be without writing anything. */
 export interface PreparedComparison extends ResolvedReviewOptions {
@@ -401,6 +402,8 @@ export async function createComparison(
               orgId,
               setId: set.id,
               assessmentId: prepared.reused.get(position)?.assessmentId ?? fresh[next++],
+              // The original that joined as it was (t-84): what the score lift reads (t-120).
+              reused: prepared.reused.has(position),
               position,
               label: draft.label ?? null,
             })),
@@ -441,6 +444,8 @@ export async function getComparison(id: string): Promise<ComparisonDetail> {
  * process was lost is charged by the recovery tick (`verdict.ts`).
  */
 export async function removeComparison(id: string): Promise<{ deleted: true }> {
+  // Its Insights fact first (t-120): the set goes, its reviews stay.
+  await recordFactsBeforeDelete({ setIds: [id] });
   const { count } = await prisma.assessmentSet.deleteMany({
     where: { id, orgId: requireOrgId(), kind: 'COMPARISON' },
   });

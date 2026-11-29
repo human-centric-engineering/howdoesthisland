@@ -274,6 +274,9 @@ describe('reserved fork tiers', () => {
       'model FeedbackReport {',
       'enum FeedbackKind {',
       'enum FeedbackStatus {',
+      // FORK (HowDoesThisLand): what finished rows leave for Insights (t-120).
+      'model InsightFact {',
+      'enum InsightFactKind {',
     ]);
   });
 

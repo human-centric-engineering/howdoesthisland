@@ -46,6 +46,10 @@
  * {@link PURGE_BATCH}, and only where storage can cache PDFs at all;
  * elsewhere expired assessments go in one `deleteMany`, as before.
  *
+ * Before deleting anything under the content window it records the Insights
+ * facts of what it is about to take (t-120, `lib/app/insights/facts.ts`), so
+ * the figures for a period stay the same once its reviews are gone.
+ *
  * An unreadable stored window purges nothing on it (`./settings.ts`).
  *
  * Idempotent: a second pass finds nothing older than either window, and
@@ -58,6 +62,7 @@ import { logger } from '@/lib/logging';
 import { readWorkspaceSettings } from '@/lib/app/retention/settings';
 import type { Prisma } from '@prisma/client';
 import { deleteReportPdfs, reportPdfStore, sweepReportPdfs } from '@/lib/app/reports/pdf/cache';
+import { recordInsightFacts } from '@/lib/app/insights/facts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -101,6 +106,7 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
   let contents = 0;
   let comparisons = 0;
   if (windows.retention) {
+    await recordFactsFirst(orgId);
     const cutoff = before(windows.retention.days);
     const expired = {
       orgId,
@@ -142,6 +148,24 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
   }
 
   return { assessments, contents, comparisons, replies };
+}
+
+/**
+ * Record the Insights facts of every final row before any goes (t-120), so a
+ * review cannot age out between two of the tick's passes unrecorded: with a
+ * one-day window it would, and that day's figures would be lost. A pass that
+ * fails is logged and the purge goes ahead: the workspace's retention is a
+ * promise to it, and the figures are ours.
+ */
+async function recordFactsFirst(orgId: string): Promise<void> {
+  try {
+    await recordInsightFacts();
+  } catch (err) {
+    logger.error('Retention purge: could not record insight facts first; purging anyway', {
+      orgId,
+      err,
+    });
+  }
 }
 
 /** Expired assessments taken per round when their PDFs go first. */

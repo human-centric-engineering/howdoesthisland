@@ -549,6 +549,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'BudgetHold',
         // FORK (HowDoesThisLand): a draft's place in a comparison (t-87).
         'AssessmentSetMember',
+        // FORK (HowDoesThisLand): what finished rows leave for Insights, no person in it (t-120).
+        'InsightFact',
       ]);
     },
   },
@@ -582,6 +584,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         // FORK (HowDoesThisLand): comparisons and their drafts (t-87).
         ['AssessmentSet', 'comparisons'],
         ['AssessmentSetMember', 'comparisonDrafts'],
+        // FORK (HowDoesThisLand): what finished rows leave for Insights (t-120).
+        ['InsightFact', 'insightFacts'],
       ]);
       // FORK (HowDoesThisLand): the running places (t-28) and the budget holds
       // (t-50), leases. Ledger row 2.
@@ -764,6 +768,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['app:finished-events', 15 * 60 * 1000, 'per-org'],
         ['app:retention-purge', 24 * 60 * 60 * 1000, 'per-org'],
         ['app:unclaimed-uploads', 60 * 60 * 1000, 'per-org'],
+        // FORK (HowDoesThisLand): the Insights facts pass (t-120).
+        ['app:insight-facts', 60 * 60 * 1000, 'per-org'],
       ]);
     },
   },

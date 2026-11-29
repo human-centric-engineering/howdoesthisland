@@ -1,0 +1,133 @@
+# Insights
+
+The admin panel can tell a platform admin about the platform (users, credits,
+codes), but it can't answer product questions. Do people who sign up get to a
+first review? Do they rewrite, compare or share after it? Does their score go
+up? Which way in do they use? Where do reviews fail or get refused? Insights is
+the platform-admin page that answers them (f-insights).
+
+This page is the spec for the whole feature: what each figure means, and where
+it comes from. **The facts** (t-120) are the part that exists so far. The
+counted actions (t-121), the read API (t-122), the page (t-123) and the
+per-workspace drill-down (t-124) add their sections as they land.
+
+## Why the figures need a store of their own
+
+Retention deletes the rows. A workspace's purge (`lib/app/retention/purge.ts`)
+deletes reviews older than its window, which can be as short as **one day**.
+Their rewrites and shares go with them, and a writer can delete a review at
+any time. A chart read from `Assessment` would therefore shrink every night,
+and last quarter would hold only what nobody deleted.
+
+So every finished review, rewrite, comparison, batch and share gets one
+**fact**, an `InsightFact` row that outlives it. A fact holds what the figures
+need and nothing else: no copy, no judge reply, and no person.
+
+## The facts
+
+`InsightFact` (`prisma/schema/app.prisma`, `app_insight_fact`). It's one row
+per source row, and `kind` says which kind of source:
+
+| Kind         | Written when                                                   | What it holds beyond `occurredAt` (the source's `createdAt`)                                                                                |
+| ------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REVIEW`     | The review has ended: completed, partial, failed or cancelled. | `finishedAt`, `status`, `via`, `profile`, `setKind`, `frameworkVersionId`, `projectId`, `overall`, `appeals`, `judgeFailures`, `errorCode`. |
+| `REWRITE`    | The rewrite has completed or failed.                           | `finishedAt`, `status`, `focus`, `errorCode`, `coached`.                                                                                    |
+| `COMPARISON` | None of its reviews is still queued or running.                | `frameworkVersionId`, `projectId`, `members`, and the score lift: `overall`, `appeals`, `baseOverall`, `baseAppeals`.                       |
+| `BATCH`      | None of its reviews is still queued or running.                | `frameworkVersionId`, `projectId`, `members`.                                                                                               |
+| `SHARE`      | The link has been made.                                        | Nothing more.                                                                                                                               |
+
+A fact is **written once and never updated**. Its source column
+(`assessmentId`, `rewriteId`, `setId` or `shareId`) is unique and SET NULL. That
+makes a second pass a no-op, and it means the fact stays once its row is gone.
+The `app_insight_fact_one_source` CHECK lets a fact name at most one source.
+
+Facts are the workspace's: tenant-owned (`org_isolation`), included in the org
+export (`lib/app/org-export.ts`, section `insightFacts`), and deleted with the
+workspace when it is erased (owner ruling, 2026-11-29). No fact names a
+person, so a person's erasure and subject export don't touch them.
+
+### Who writes them
+
+`recordInsightFacts()` (`lib/app/insights/facts.ts`) records every final row
+in the workspace that has no fact yet. It is called from three places:
+
+- **The tick**, hourly per workspace (`app:insight-facts`, `lib/app/jobs.ts`).
+  The first pass over a workspace is its backfill, because nothing has a fact
+  yet.
+- **The retention purge**, before it deletes anything. Without this, a review
+  in a one-day window could age out between two ticks and its day would be lost.
+  If the pass fails, it is logged at error level and **the purge goes ahead**:
+  retention is a promise to the workspace, and the figures are ours.
+- **Deleting** a review, comparison or batch (`recordFactsBeforeDelete`), for
+  that row and what goes with it. If this fails, it is logged and the delete
+  goes ahead.
+
+A review deleted while it is still running has nothing final to record. The
+delete itself is counted where it happens (t-121).
+
+## What each figure means
+
+These are the definitions the read API (t-122) computes from facts and from
+rows that are never purged. A figure counts a fact on the day of its
+`occurredAt`.
+
+**Kinds of review.** `profile` gives `quick`, `full`, a catalogue group, or
+`custom`. `setKind` gives `BATCH` or `COMPARISON` for a review run for one, and
+none for a review on its own. A review that **joined** a comparison as it was
+(the original in Review this draft) doesn't count as a comparison review:
+`AssessmentSetMember.reused` marks it, and `createComparison` sets it.
+Members stored before t-120 were marked by the migration: those whose review
+was made more than a minute before the set.
+
+**Ways in.** `via` is `APP` (the web app), `API` (an API key) or `MCP`. A free
+review code isn't a way in. It gives credits, and credits are pooled, so a
+review can't be traced to a code. Redemptions are shown beside the ways in, read
+from `ReviewCodeRedemption`, whose rows are never deleted.
+
+**Score lift.** The "17 → 69": the original review's overall against the
+rewritten draft's, from comparisons that have an original (Review this draft,
+t-84). It uses `baseOverall` against `overall`, and `baseAppeals` against
+`appeals` for lift by appeal. With several new drafts, the best-scoring one is
+used. A comparison of new drafts only has no original, so no lift. Drafts are
+not otherwise linked to each other until f-editing, so a writer who edits by
+hand and reviews again isn't counted.
+
+**Coached rewrite.** A rewrite made after a coaching fact was saved from its
+review (`CoachingFact.sourceAssessmentId`). A rewrite row records no coaching
+of its own.
+
+**Funnel.** It's counted per workspace from its `Org.createdAt` (a personal
+workspace is made at sign-up). The steps are first review, second review, first
+rewrite or comparison, and first share, each read from the workspace's earliest
+facts of that kind. The time between steps comes from the same timestamps.
+
+**Retention.** Counted as active **workspaces** per week (any fact that week),
+and as cohorts by the week a workspace was made. Not active writers per week:
+counting distinct people across days whose rows have been purged would need a
+record of each person's activity, which this feature doesn't keep. A
+personal workspace is one writer, so for most accounts the two are the same.
+
+**Friction.** Failed and cancelled reviews and judge failures come from
+`REVIEW` facts (`status`, `judgeFailures`, `errorCode`). A review refused for
+credits or budget while being claimed has `errorCode` `INSUFFICIENT_CREDITS`
+or `BUDGET_EXCEEDED`. Refusals at the request, intake refusals, deletes, and
+reviews kept nowhere (`store: false`, which leave no row) are counted actions
+(t-121).
+
+## What is lost, and when
+
+- **A comparison whose original is purged before its draft's review ends**
+  records no lift: by the time the comparison is final, the original's scores
+  are gone. This needs a retention window shorter than one review run.
+- **Rows deleted between two ticks while the pass fails** are lost. Each
+  failure is logged at error level.
+
+## Tests
+
+- `tests/unit/lib/app/insights/facts.test.ts`: a stateful fake of the source
+  rows and facts. Each kind's fact is checked against a hand-written
+  population. It also checks that only final rows are recorded, that a second
+  pass writes nothing, that the SET NULL keeps facts after their rows go, and
+  that the lift picks the original and the best draft.
+- `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before
+  deleting, and a one-day window loses no day. A failed pass still purges.

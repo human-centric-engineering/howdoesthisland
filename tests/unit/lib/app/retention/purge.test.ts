@@ -283,7 +283,23 @@ vi.mock('@/lib/tenancy/context', () => ({
   },
 }));
 
+/**
+ * The Insights pass (t-120) is its own module, tested in
+ * `tests/unit/lib/app/insights/facts.test.ts`. Here it records which
+ * assessments existed when it ran, so a test can show it ran before the purge
+ * took any.
+ */
+const facts = vi.hoisted(() => ({ seen: [] as string[][], fail: false }));
+vi.mock('@/lib/app/insights/facts', () => ({
+  recordInsightFacts: vi.fn(() => {
+    if (facts.fail) return Promise.reject(new Error('database is down'));
+    facts.seen.push(db.assessments.map((a) => a.id).sort());
+    return Promise.resolve({ reviews: 0, rewrites: 0, sets: 0, shares: 0 });
+  }),
+}));
+
 import { purgeExpiredContent, PURGE_BATCH } from '@/lib/app/retention/purge';
+import { logger } from '@/lib/logging';
 
 const WS = 'cmorg000000000000000team1';
 const OTHER = 'cmorg0000000000000000org2';
@@ -344,6 +360,8 @@ beforeEach(() => {
   pdfs.refuse.clear();
   pdfs.deletes = [];
   pdfs.caching = true;
+  facts.seen = [];
+  facts.fail = false;
 });
 
 describe('with a content window', () => {
@@ -714,5 +732,42 @@ describe('comparisons (t-87)', () => {
 
     expect(await purgeExpiredContent(NOW)).toMatchObject({ comparisons: 0 });
     expect(db.sets).toEqual([set]);
+  });
+});
+
+describe('insight facts first (t-120)', () => {
+  beforeEach(() => {
+    db.settings.set(WS, { app: { retention: { days: 1 } } });
+  });
+
+  it('records the facts of every row before deleting any, so a one-day window loses no day', async () => {
+    const old = piece(WS, 2);
+    const today = piece(WS, 0);
+
+    await purgeExpiredContent(NOW);
+
+    // The pass saw the expired review, which the purge then took.
+    expect(facts.seen).toEqual([ids([old.assessment, today.assessment])]);
+    expect(ids(db.assessments)).toEqual(ids([today.assessment]));
+  });
+
+  it('purges anyway when the pass fails, and says so', async () => {
+    piece(WS, 2);
+    facts.fail = true;
+
+    expect(await purgeExpiredContent(NOW)).toMatchObject({ assessments: 1 });
+    expect(logger.error).toHaveBeenCalledWith(
+      'Retention purge: could not record insight facts first; purging anyway',
+      expect.objectContaining({ orgId: WS })
+    );
+  });
+
+  it('does not run without a content window, where nothing is deleted that it would need', async () => {
+    db.settings.set(WS, null);
+    piece(WS, 400);
+
+    await purgeExpiredContent(NOW);
+
+    expect(facts.seen).toEqual([]);
   });
 });
