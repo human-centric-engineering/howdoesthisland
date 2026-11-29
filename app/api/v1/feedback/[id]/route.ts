@@ -14,6 +14,10 @@
  *   the same).
  * - 409 `NO_REVIEW_TO_SHARE` — granting access on a report that names no
  *   review, or whose review was since deleted or purged.
+ * - 409 `NOT_IN_REVIEW_WORKSPACE` — granting access while acting in another
+ *   workspace than the report's: it is that workspace's review, so it is
+ *   granted from there (which needs the writer still to be a member).
+ *   Withdrawing works from anywhere.
  */
 import type { NextRequest } from 'next/server';
 import { withAuth } from '@/lib/auth/guards';

@@ -14,6 +14,7 @@
 import type { FeedbackKind, FeedbackReport, FeedbackStatus } from '@prisma/client';
 import { APIError, NotFoundError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
+import { lockSubjects } from '@/lib/privacy/erased-subjects';
 import { requireOrgId } from '@/lib/tenancy/context';
 import {
   reportSectionSchema,
@@ -63,7 +64,9 @@ export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
     rewriteId: row.rewriteId,
     section: section.success ? section.data : null,
     item: row.item,
-    reviewAccess: row.reviewAccess,
+    // A review since deleted or purged takes its access with it: there is
+    // nothing left to look at, whatever the flag still says.
+    reviewAccess: row.reviewAccess && row.assessmentId !== null,
     reviewAccessChangedAt: row.reviewAccessChangedAt?.toISOString() ?? null,
     status: STATUS_FROM_DB[row.status],
     createdAt: row.createdAt.toISOString(),
@@ -92,6 +95,14 @@ async function assertTargetInWorkspace(
 /**
  * Store what `userId` sent from the workspace the guard entered. Review
  * access is off unless the body grants it.
+ *
+ * **Never behind an erasure's back.** Erasure scrubs the writer's reports and
+ * then deletes them as a user; a report stored between the two would keep
+ * their name with no one to link it to. So the write takes the writer's
+ * erasure lock (shared, `lib/privacy/erased-subjects.ts`), which erasure takes
+ * at the start of its transaction, and refuses an account whose erasure has
+ * been asked for. Either the report commits first and erasure scrubs it, or
+ * erasure has started and the report is refused.
  */
 export async function createFeedback(
   userId: string,
@@ -102,19 +113,27 @@ export async function createFeedback(
     await assertTargetInWorkspace(workspaceId, body.assessmentId, body.rewriteId);
   }
   const reviewAccess = body.reviewAccess === true;
-  const row = await prisma.feedbackReport.create({
-    data: {
-      userId,
-      workspaceId,
-      kind: KIND_TO_DB[body.kind],
-      message: body.message,
-      assessmentId: body.assessmentId ?? null,
-      rewriteId: body.rewriteId ?? null,
-      section: body.section ?? null,
-      item: body.item ?? null,
-      reviewAccess,
-      reviewAccessChangedAt: reviewAccess ? new Date() : null,
-    },
+  const row = await prisma.$transaction(async (tx) => {
+    await lockSubjects(tx, { userIds: [userId] }, { shared: true });
+    const writer = await tx.user.findUnique({
+      where: { id: userId },
+      select: { erasureRequestedAt: true },
+    });
+    if (!writer || writer.erasureRequestedAt) throw new AccountBeingDeletedError();
+    return tx.feedbackReport.create({
+      data: {
+        userId,
+        workspaceId,
+        kind: KIND_TO_DB[body.kind],
+        message: body.message,
+        assessmentId: body.assessmentId ?? null,
+        rewriteId: body.rewriteId ?? null,
+        section: body.section ?? null,
+        item: body.item ?? null,
+        reviewAccess,
+        reviewAccessChangedAt: reviewAccess ? new Date() : null,
+      },
+    });
   });
   return toFeedbackWire(row);
 }
@@ -131,8 +150,13 @@ export async function listOwnFeedback(userId: string): Promise<FeedbackReportWir
 
 /**
  * Grant or withdraw the team's access to the review behind one of `userId`'s
- * reports. A report with no review cannot be granted it (it would grant
- * nothing). Setting what is already set changes nothing, including the date.
+ * reports. Setting what is already set changes nothing, including the date.
+ *
+ * **Granting is the workspace's review, so it is asked in that workspace.**
+ * A writer may withdraw from anywhere, but grants only while acting in the
+ * workspace the report came from (which the guard entered only because they
+ * are still a member) and while the review is still there. Someone who has
+ * left cannot open the workspace's review to the team.
  */
 export async function setReviewAccess(
   userId: string,
@@ -141,10 +165,8 @@ export async function setReviewAccess(
 ): Promise<FeedbackReportWire> {
   const row = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
   if (!row) throw new NotFoundError('Feedback not found');
+  if (reviewAccess) await assertCanGrant(row);
   if (row.reviewAccess === reviewAccess) return toFeedbackWire(row);
-  if (reviewAccess && row.assessmentId === null) {
-    throw new NoReviewToShareError();
-  }
   // `userId` in the where as well as the read: the write is the caller's alone.
   const { count } = await prisma.feedbackReport.updateMany({
     where: { id: reportId, userId },
@@ -154,6 +176,39 @@ export async function setReviewAccess(
   const updated = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
   if (!updated) throw new NotFoundError('Feedback not found');
   return toFeedbackWire(updated);
+}
+
+/** Refuse a grant on a report whose review is gone, or from outside its workspace. */
+async function assertCanGrant(row: FeedbackReport): Promise<void> {
+  if (row.assessmentId === null) throw new NoReviewToShareError();
+  if (row.workspaceId === null || row.workspaceId !== requireOrgId()) {
+    throw new NotInReviewWorkspaceError();
+  }
+  const review = await prisma.assessment.findFirst({
+    where: { id: row.assessmentId, orgId: row.workspaceId },
+    select: { id: true },
+  });
+  if (!review) throw new NoReviewToShareError();
+}
+
+/** 409 `NOT_IN_REVIEW_WORKSPACE`: grant access from the workspace the review is in. */
+export class NotInReviewWorkspaceError extends APIError {
+  constructor() {
+    super(
+      'Switch to the workspace this review is in to let the team look at it',
+      'NOT_IN_REVIEW_WORKSPACE',
+      409
+    );
+    this.name = 'NotInReviewWorkspaceError';
+  }
+}
+
+/** 403 `ACCOUNT_BEING_DELETED`: the writer's erasure has been asked for. */
+export class AccountBeingDeletedError extends APIError {
+  constructor() {
+    super('This account is being deleted', 'ACCOUNT_BEING_DELETED', 403);
+    this.name = 'AccountBeingDeletedError';
+  }
 }
 
 /** 409 `NO_REVIEW_TO_SHARE`: the report names no review, or its review is gone. */

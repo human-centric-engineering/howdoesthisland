@@ -30,7 +30,7 @@
 import type { Prisma } from '@prisma/client';
 import { CORE_RULES_DETECTOR_ID } from '@/lib/privacy/adapters/core-defaults';
 import { runPrivacyDetectors } from '@/lib/privacy/adapters/run';
-import type { KnownValue } from '@/lib/privacy/adapters/types';
+import { CORE_ENTITY_TYPES, type KnownValue } from '@/lib/privacy/adapters/types';
 import type { ErasureCleanupHook } from '@/lib/privacy/erasure-hooks';
 
 /** What a scrubbed detail is replaced with. */
@@ -44,7 +44,14 @@ export const REMOVED = '[removed]';
 export const KNOWN_VALUES_DETECTOR = 'core.known-values';
 
 /** The span types replaced. A type the detectors find outside these is left. */
-const SCRUBBED_TYPES = new Set(['PERSON', 'EMAIL', 'PHONE']);
+const SCRUBBED_TYPES: ReadonlySet<string> = new Set(['PERSON', 'EMAIL', 'PHONE']);
+
+/**
+ * Every other type, dropped by the runner BEFORE overlaps merge. A merged span
+ * takes its most specific member's type, so a phone number overlapping a UTR
+ * match would otherwise come back as a `UK_UTR` span and be left in.
+ */
+const IGNORED_TYPES = CORE_ENTITY_TYPES.filter((type) => !SCRUBBED_TYPES.has(type));
 
 /**
  * `text` with the subject's name and email address, and every email address
@@ -60,6 +67,7 @@ export async function scrubIdentifyingDetails(
     scopeId: 'feedback-erasure',
     knownValues,
     detectorIds: [CORE_RULES_DETECTOR_ID, KNOWN_VALUES_DETECTOR],
+    ignoredEntityTypes: IGNORED_TYPES,
   });
   if (failures.length > 0) {
     throw new Error(

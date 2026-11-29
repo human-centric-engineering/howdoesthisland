@@ -76,6 +76,12 @@ describe('scrubIdentifyingDetails', () => {
     expect(out).not.toContain('sales@harlowfinch.co.uk');
   });
 
+  it('removes a phone number that another, more specific match overlaps', async () => {
+    const out = await scrubIdentifyingDetails('UTR / phone 0123456789', subject);
+
+    expect(out).not.toContain('0123456789');
+  });
+
   it('leaves text that names nobody unchanged', async () => {
     const text = 'The second recommendation misreads who our buyer is.';
 

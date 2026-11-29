@@ -69,8 +69,16 @@ from one writer (`lib/app/feedback/limiter.ts`, in memory like the app's
 other per-user caps). The route logs that a report arrived, never what it
 says.
 
+A `review` report names its review, and a `rewrite` report both the review
+and the rewrite; only a `rewrite` report names a rewrite (400 otherwise).
+
 `PATCH` setting what is already set changes nothing, the date included.
-Granting access on a report with no review is 409 `NO_REVIEW_TO_SHARE`.
+Granting is the workspace's review, so it is done from that workspace: while
+acting in another, it is 409 `NOT_IN_REVIEW_WORKSPACE`, which also stops a
+writer who has left from opening its review to the team. Withdrawing works
+from anywhere. Granting on a report whose review is gone (none, deleted or
+purged) is 409 `NO_REVIEW_TO_SHARE`, and such a report reads `reviewAccess:
+false` whatever the stored flag says.
 
 ## Erasure: the report stays, the person goes
 
@@ -84,12 +92,23 @@ erasure hook (`lib/app/erasure.ts`), scrubs each report's `message` and
 - their email address;
 - any email address or phone number at all.
 
+Every other type is dropped before the runner merges overlapping spans
+(`ignoredEntityTypes`): a merged span takes its most specific member's type,
+so a phone number overlapping a UTR match would otherwise come back as a
+`UK_UTR` span and be left in.
+
 It finds them through the privacy registry (`runPrivacyDetectors`, the
 `core.rules` and `core.known-values` tiers), so an app's replacement of
 either applies. It does not guess at other names (`core.lists`): a customer
 the writer named is not the person being erased, and guessing would cut
 ordinary words out of what the team reads. A detector that fails throws,
 which rolls the erasure back for the maintenance tick to try again.
+
+**No report slips in behind it.** `createFeedback` takes the writer's
+erasure lock (shared, `lib/privacy/erased-subjects.ts`), which erasure takes
+at the start of its transaction, and refuses an account whose erasure has
+been asked for (403 `ACCOUNT_BEING_DELETED`). So either the report commits
+first and erasure scrubs it, or erasure has started and the report is refused.
 
 Their feedback conversations go by core's cascade on `AiConversation.userId`,
 and `conversationId` sets null with them.

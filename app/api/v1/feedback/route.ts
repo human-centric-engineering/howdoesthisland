@@ -14,8 +14,12 @@
  * Errors:
  * - 400 `VALIDATION_ERROR` — an unknown kind, an empty or over-long message,
  *   an unknown section, a malformed item, or a rewrite, section, item or
- *   review access without an `assessmentId`.
+ *   review access without an `assessmentId`; a `review` or `rewrite` report
+ *   with no `assessmentId`, a `rewrite` one with no `rewriteId`, or a
+ *   `rewriteId` on any other kind.
  * - 401 `UNAUTHORIZED`; 403 `FORBIDDEN` for an API key.
+ * - 403 `ACCOUNT_BEING_DELETED` — POST: the writer's erasure has been asked
+ *   for (the write takes their erasure lock, so it cannot slip in behind it).
  * - 404 `NOT_FOUND` — no such review in this workspace, or the rewrite is
  *   not one of its.
  * - 429 `RATE_LIMIT_EXCEEDED` — POST: over `FEEDBACK_REPORTS_PER_HOUR`

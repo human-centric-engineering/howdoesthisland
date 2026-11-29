@@ -35,6 +35,10 @@ const db = vi.hoisted(() => ({
   reports: [] as Row[],
   assessments: [] as Row[],
   rewrites: [] as Row[],
+  /** Writers whose erasure has been asked for. */
+  erasing: new Set<string>(),
+  /** The erasure lock each write took, in order. */
+  locks: [] as string[],
   nextId: 1,
 }));
 
@@ -80,8 +84,18 @@ vi.mock('@/lib/db/client', () => {
     orgMembership: { findUnique: mocks.membership, findMany: vi.fn(async () => []) },
     orgSupportGrant: { findFirst: vi.fn(async () => null) },
     aiApiKey: { findFirst: mocks.apiKey, update: vi.fn(async () => ({})) },
-    user: { findUnique: vi.fn(async () => null) },
+    // Every writer exists; the ones being erased say so.
+    user: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        erasureRequestedAt: db.erasing.has(where.id) ? new Date() : null,
+      })),
+    },
     org: { findUnique: vi.fn(async () => null) },
+    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      db.locks.push(`${strings.join('?')} ${values.join(',')}`);
+      return 1;
+    }),
   };
   client.$transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(client));
   return { prisma: client };
@@ -186,6 +200,8 @@ const report = (id: string, over: Row): Row => ({
 beforeEach(() => {
   vi.clearAllMocks();
   db.nextId = 1;
+  db.erasing.clear();
+  db.locks.length = 0;
   db.assessments = [
     { id: 'as-a', orgId: WS_A },
     { id: 'as-b', orgId: WS_B },
@@ -232,6 +248,35 @@ describe('POST /api/v1/feedback', () => {
     });
     const stored = db.reports.find((r) => r.id === sent.id);
     expect(stored).toMatchObject({ userId: ALICE, workspaceId: WS_A, kind: 'REVIEW' });
+  });
+
+  it('takes the writer’s erasure lock, shared, before it writes', async () => {
+    await post({ kind: 'bug', message: 'The PDF is blank.' });
+
+    expect(db.locks).toHaveLength(1);
+    expect(db.locks[0]).toContain('pg_advisory_xact_lock_shared');
+  });
+
+  it('refuses a writer whose erasure has been asked for, storing nothing', async () => {
+    db.erasing.add(ALICE);
+
+    const res = await post({ kind: 'bug', message: 'alice@example.com here' });
+
+    expect(res.status).toBe(403);
+    expect((await json(res)).error?.code).toBe('ACCOUNT_BEING_DELETED');
+    expect(db.reports).toHaveLength(3);
+  });
+
+  it('takes a dimension’s key, whose framework id has underscores', async () => {
+    const res = await post({
+      kind: 'review',
+      message: 'This hook is fine.',
+      assessmentId: 'as-a',
+      section: 'dimensions',
+      item: 'dim-aud_hook',
+    });
+
+    expect(res.status).toBe(201);
   });
 
   it('stores review access only when the writer grants it, with when', async () => {
@@ -296,6 +341,10 @@ describe('POST /api/v1/feedback', () => {
       { kind: 'rewrite', message: 'x', rewriteId: 'rw-a' },
       { kind: 'bug', message: 'x', reviewAccess: true },
       { kind: 'bug', message: 'x', other: 1 },
+      // A review or rewrite report names what it is about, and only a rewrite one a rewrite.
+      { kind: 'review', message: 'x' },
+      { kind: 'rewrite', message: 'x', assessmentId: 'as-a' },
+      { kind: 'bug', message: 'x', assessmentId: 'as-a', rewriteId: 'rw-a' },
     ]) {
       const res = await post(body);
       expect(res.status, JSON.stringify(body)).toBe(400);
@@ -358,6 +407,40 @@ describe('PATCH /api/v1/feedback/{id}', () => {
     const withdrawn = await send('alice-old', { reviewAccess: false });
     expect(withdrawn.status).toBe(200);
     expect(db.reports.find((r) => r.id === 'alice-old')).toMatchObject({ reviewAccess: false });
+  });
+
+  it('refuses a grant from another workspace, and takes a withdrawal from anywhere', async () => {
+    db.reports[0].reviewAccess = true;
+    signedIn(ALICE, WS_B);
+
+    const withdrawn = await send('alice-old', { reviewAccess: false });
+    expect(withdrawn.status).toBe(200);
+
+    const regrant = await send('alice-old', { reviewAccess: true });
+    expect(regrant.status).toBe(409);
+    expect((await json(regrant)).error?.code).toBe('NOT_IN_REVIEW_WORKSPACE');
+    expect(db.reports[0]).toMatchObject({ reviewAccess: false });
+  });
+
+  it('is 409 granting access once the review is gone, and shows the access as off', async () => {
+    db.reports[0].reviewAccess = true;
+    db.reports[0].assessmentId = null;
+
+    const res = await send('alice-old', { reviewAccess: true });
+    expect(res.status).toBe(409);
+    expect((await json(res)).error?.code).toBe('NO_REVIEW_TO_SHARE');
+
+    const listed = feedbackReportSchema.array().parse((await json(await getList())).data);
+    expect(listed.find((r) => r.id === 'alice-old')?.reviewAccess).toBe(false);
+  });
+
+  it('is 409 granting access on a review the workspace no longer has', async () => {
+    db.assessments = db.assessments.filter((a) => a.id !== 'as-a');
+
+    const res = await send('alice-old', { reviewAccess: true });
+
+    expect(res.status).toBe(409);
+    expect((await json(res)).error?.code).toBe('NO_REVIEW_TO_SHARE');
   });
 
   it('changes nothing, the date included, when it is already set', async () => {

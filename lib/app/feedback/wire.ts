@@ -48,18 +48,21 @@ export const reportSectionSchema = z.enum(REPORT_SECTIONS);
 
 /**
  * An item within a section, by the report's own key: `rec-3`, `note-2`,
- * `ethos`, `dim-<id>`. Opaque here; lower-case words, digits and hyphens.
+ * `ethos`, `dim-<id>`. Opaque here; lower-case letters, digits, hyphens and
+ * underscores.
  */
 export const reportItemSchema = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'An item is a key such as rec-3 or ethos');
+  // Underscores too: a dimension's key carries the framework's id (`dim-aud_hook`).
+  .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'An item is a key such as rec-3 or ethos');
 
 const id = z.string().trim().min(1).max(64);
 
 /**
  * `POST /api/v1/feedback`. A report about a review names it; one about a
- * rewrite names both, and the rewrite must be the review's. A section or an
- * item, and review access, need a review.
+ * rewrite names both, and the rewrite must be the review's (and only a
+ * `rewrite` report names one). A section or an item, and review access, need a
+ * review.
  */
 export const createFeedbackSchema = z
   .object({
@@ -74,6 +77,27 @@ export const createFeedbackSchema = z
   })
   .strict()
   .superRefine((body, ctx) => {
+    if ((body.kind === 'review' || body.kind === 'rewrite') && !body.assessmentId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['assessmentId'],
+        message: `A ${body.kind} report names the review`,
+      });
+    }
+    if (body.kind === 'rewrite' && !body.rewriteId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rewriteId'],
+        message: 'A rewrite report names the rewrite',
+      });
+    }
+    if (body.kind !== 'rewrite' && body.rewriteId !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rewriteId'],
+        message: 'Only a rewrite report names a rewrite',
+      });
+    }
     if (body.assessmentId) return;
     for (const field of ['rewriteId', 'section', 'item'] as const) {
       if (body[field] !== undefined) {
