@@ -1,7 +1,7 @@
 /**
  * Your feedback (t-115): what the writer has sent the HowDoesThisLand team,
  * from every workspace, newest first, with the switch that grants or
- * withdraws the team's access to the review behind each.
+ * withdraws the team's access to what each is about (t-118).
  *
  * A thin shell over `GET /api/v1/feedback` (t-114); `FeedbackList` does the
  * writes. Under `/settings`, which core's proxy already protects.
@@ -51,8 +51,9 @@ export default async function YourFeedbackPage() {
         </p>
         <h1 className="text-2xl font-bold">Your feedback</h1>
         <p className="text-muted-foreground">
-          What you have sent the HowDoesThisLand team. The team may look at a review only while you
-          let them, and you can change that here.{' '}
+          What you have sent the HowDoesThisLand team. The team sees what your feedback is about
+          (the review, your copy and the conversation) only while you let them, and you can change
+          that here.{' '}
           <Link href={FEEDBACK_PAGE} className="underline">
             Send more feedback
           </Link>

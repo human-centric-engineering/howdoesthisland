@@ -22,7 +22,7 @@ describe('what the note is about', () => {
       message: 'The rewrite lost my voice.',
       assessmentId: 'as-1',
       rewriteId: 'rw-1',
-      reviewAccess: true,
+      contextAccess: true,
     });
 
     expect(JSON.parse(contextId)).toEqual({
@@ -105,7 +105,7 @@ describe('propose_feedback_summary', () => {
   it.each([
     ['empty', { summary: ' ' }],
     ['too long', { summary: 'x'.repeat(MAX_FEEDBACK_SUMMARY + 1) }],
-    ['with a stray field', { summary: 'ok', reviewAccess: true }],
+    ['with a stray field', { summary: 'ok', contextAccess: true }],
   ])('refuses a summary that is %s', (_what, args) => {
     expect(() => tool.validate(args)).toThrow();
   });

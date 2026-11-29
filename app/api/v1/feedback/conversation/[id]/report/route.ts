@@ -2,11 +2,13 @@
  * Confirm a feedback conversation's summary (t-116, `.context/app/feedback.md`).
  *
  * POST /api/v1/feedback/conversation/{id}/report — `{ summary,
- *   reviewAccess? }`: store the report the conversation was about, with the
+ *   contextAccess? }`: store the report the conversation was about, with the
  *   summary the writer confirmed (as the listener proposed it, or as they
  *   edited it) and the conversation linked. Answers the report, 201.
  *
- * Only the summary and review access come from the request. What the report
+ * Only the summary and the team's access (`contextAccess`, t-118: the
+ * conversation, and the review and copy when it names one) come from the
+ * request. What the report
  * is about, and the note itself, are the conversation's: what it was started
  * with (`contextId`) and the writer's first message. Nothing is stored until
  * this is called, so a summary the writer never confirms makes no report.
@@ -14,8 +16,7 @@
  * Authentication: a browser session. An API key is refused.
  *
  * Errors:
- * - 400 `VALIDATION_ERROR` — an empty or over-long summary; review access on
- *   a note about no review.
+ * - 400 `VALIDATION_ERROR` — an empty or over-long summary.
  * - 401; 403 for an API key; 403 `ACCOUNT_BEING_DELETED`.
  * - 404 `NOT_FOUND` — no such conversation of the writer's with the listener,
  *   or the review it names is not in the workspace the writer is acting in.
@@ -27,7 +28,7 @@ import { withAuth } from '@/lib/auth/guards';
 import { successResponse } from '@/lib/api/responses';
 import { validateQueryParams, validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
-import { NotFoundError, ValidationError } from '@/lib/api/errors';
+import { NotFoundError } from '@/lib/api/errors';
 import { createRateLimitResponse } from '@/lib/security/rate-limit';
 import { feedbackLimiter } from '@/lib/app/feedback/limiter';
 import { createFeedback } from '@/lib/app/feedback/reports';
@@ -63,17 +64,13 @@ export const POST = withAuth<{ id: string }>(async (request: NextRequest, sessio
   });
   if (!held) throw new NotFoundError('Conversation not found');
   const { about } = held.conversation;
-  if (body.reviewAccess && !about.assessmentId) {
-    throw new ValidationError('Review access needs a review', {
-      reviewAccess: ['Review access needs a review'],
-    });
-  }
-
+  // A conversation is always something to share, so the team's access needs
+  // no review here (t-118).
   // Stored from the writer's workspace, as a report sent directly is: the
   // review it names is checked there again.
   const report = await createFeedback(
     userId,
-    { ...about, message: held.note, reviewAccess: body.reviewAccess },
+    { ...about, message: held.note, contextAccess: body.contextAccess },
     { id: held.conversation.id, summary: body.summary }
   );
   const log = await getRouteLogger(request);

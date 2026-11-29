@@ -2,10 +2,11 @@
  * A writer's feedback (t-114, `.context/app/feedback.md`).
  *
  * POST /api/v1/feedback — send a report: `{ kind, message, assessmentId?,
- *   rewriteId?, section?, item?, reviewAccess? }`. A report about a review
+ *   rewriteId?, section?, item?, contextAccess? }`. A report about a review
  *   names it (it must be in the workspace the caller is acting in); one about
- *   a rewrite names both. The HowDoesThisLand team may look at the review only
- *   if `reviewAccess` is `true`; it is off unless given. Free: no CopyCredits.
+ *   a rewrite names both. The HowDoesThisLand team may see the review, its
+ *   copy and the rewrite only if `contextAccess` is `true` (t-118); it is off
+ *   unless given, and needs a review. Free: no CopyCredits.
  * GET  /api/v1/feedback — the caller's own reports, from any workspace,
  *   newest first (at most `MAX_LISTED_REPORTS`).
  *
@@ -14,7 +15,7 @@
  * Errors:
  * - 400 `VALIDATION_ERROR` — an unknown kind, an empty or over-long message,
  *   an unknown section, a malformed item, or a rewrite, section, item or
- *   review access without an `assessmentId`; a `review` or `rewrite` report
+ *   `contextAccess` without an `assessmentId`; a `review` or `rewrite` report
  *   with no `assessmentId`, a `rewrite` one with no `rewriteId`, or a
  *   `rewriteId` on any other kind.
  * - 401 `UNAUTHORIZED`; 403 `FORBIDDEN` for an API key.

@@ -73,8 +73,9 @@ export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
     item: row.item,
     // A review since deleted or purged takes its access with it: there is
     // nothing left to look at, whatever the flag still says.
-    reviewAccess: row.reviewAccess && row.assessmentId !== null,
-    reviewAccessChangedAt: row.reviewAccessChangedAt?.toISOString() ?? null,
+    conversationId: row.conversationId,
+    contextAccess: row.contextAccess && hasSomethingToShare(row),
+    contextAccessChangedAt: row.contextAccessChangedAt?.toISOString() ?? null,
     status: STATUS_FROM_DB[row.status],
     createdAt: row.createdAt.toISOString(),
   };
@@ -124,7 +125,7 @@ export async function createFeedback(
   if (body.assessmentId) {
     await assertTargetInWorkspace(workspaceId, body.assessmentId, body.rewriteId);
   }
-  const reviewAccess = body.reviewAccess === true;
+  const contextAccess = body.contextAccess === true;
   const row = await prisma
     .$transaction(async (tx) => {
       await lockSubjects(tx, { userIds: [userId] }, { shared: true });
@@ -143,8 +144,9 @@ export async function createFeedback(
           rewriteId: body.rewriteId ?? null,
           section: body.section ?? null,
           item: body.item ?? null,
-          reviewAccess,
-          reviewAccessChangedAt: reviewAccess ? new Date() : null,
+          namedReview: body.assessmentId !== undefined,
+          contextAccess,
+          contextAccessChangedAt: contextAccess ? new Date() : null,
           summary: conversation?.summary ?? null,
           conversationId: conversation?.id ?? null,
         },
@@ -177,39 +179,53 @@ export async function listOwnFeedback(userId: string): Promise<FeedbackReportWir
 }
 
 /**
- * Grant or withdraw the team's access to the review behind one of `userId`'s
- * reports. Setting what is already set changes nothing, including the date.
- *
- * **Granting is the workspace's review, so it is asked in that workspace.**
- * A writer may withdraw from anywhere, but grants only while acting in the
- * workspace the report came from (which the guard entered only because they
- * are still a member) and while the review is still there. Someone who has
- * left cannot open the workspace's review to the team.
+ * Whether a report still has something the team could see: its review, or
+ * the conversation it came from. A grant on one with neither reads as off.
  */
-export async function setReviewAccess(
+export function hasSomethingToShare(
+  row: Pick<FeedbackReport, 'assessmentId' | 'conversationId'>
+): boolean {
+  return row.assessmentId !== null || row.conversationId !== null;
+}
+
+/**
+ * Grant or withdraw the team's access to what one of `userId`'s reports is
+ * about: its review with the copy, the rewrite, and its conversation (t-118).
+ * Setting what is already set changes nothing, including the date.
+ *
+ * **Granting a review is the workspace's to allow, so it is asked there.** A
+ * writer may withdraw from anywhere, but grants on a report that names a
+ * review only while acting in the workspace it came from (which the guard
+ * entered only because they are still a member) and while the review is
+ * there: someone who has left cannot open the workspace's review to the team.
+ * A report with only a conversation (the conversation is the writer's own,
+ * kept by the platform) can be granted from anywhere.
+ */
+export async function setContextAccess(
   userId: string,
   reportId: string,
-  { reviewAccess }: UpdateFeedbackBody
+  { contextAccess }: UpdateFeedbackBody
 ): Promise<FeedbackReportWire> {
   const row = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
   if (!row) throw new NotFoundError('Feedback not found');
-  // Already so, and a grant whose review is still there: nothing to change,
-  // from whichever workspace it is asked.
-  // Compared as the writer sees it: a grant whose review is gone reads as off.
-  const unchanged = toFeedbackWire(row).reviewAccess === reviewAccess;
+  // Compared as the writer sees it: a grant with nothing left to share reads as off.
+  const unchanged = toFeedbackWire(row).contextAccess === contextAccess;
   if (unchanged) return toFeedbackWire(row);
-  if (reviewAccess) await assertCanGrant(row);
-  // `userId` in the where as well as the read: the write is the caller's alone.
-  // A grant only while the report still names its review: one deleted since
-  // the check above leaves the flag as it was.
+  if (contextAccess) await assertCanGrant(row);
+  // `userId` in the where as well as the read: the write is the caller's
+  // alone. A grant only while the report still names what it checked: a
+  // review deleted since the check leaves the flag as it was.
   const { count } = await prisma.feedbackReport.updateMany({
-    where: reviewAccess
-      ? { id: reportId, userId, assessmentId: { not: null } }
-      : { id: reportId, userId },
-    data: { reviewAccess, reviewAccessChangedAt: new Date() },
+    where: !contextAccess
+      ? { id: reportId, userId }
+      : row.conversationId !== null
+        ? // A conversation is enough, so a review deleted meanwhile changes nothing.
+          { id: reportId, userId, conversationId: { not: null } }
+        : { id: reportId, userId, assessmentId: row.assessmentId ?? { not: null } },
+    data: { contextAccess, contextAccessChangedAt: new Date() },
   });
   if (count === 0) {
-    if (reviewAccess) throw new NoReviewToShareError();
+    if (contextAccess) throw new NothingToShareError();
     throw new NotFoundError('Feedback not found');
   }
   const updated = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
@@ -217,9 +233,13 @@ export async function setReviewAccess(
   return toFeedbackWire(updated);
 }
 
-/** Refuse a grant on a report whose review is gone, or from outside its workspace. */
+/**
+ * Refuse a grant with nothing to share, or one naming a review asked for
+ * from outside its workspace or after the review is gone.
+ */
 async function assertCanGrant(row: FeedbackReport): Promise<void> {
-  if (row.assessmentId === null) throw new NoReviewToShareError();
+  if (!hasSomethingToShare(row)) throw new NothingToShareError();
+  if (row.assessmentId === null) return;
   if (row.workspaceId === null || row.workspaceId !== requireOrgId()) {
     throw new NotInReviewWorkspaceError();
   }
@@ -227,7 +247,9 @@ async function assertCanGrant(row: FeedbackReport): Promise<void> {
     where: { id: row.assessmentId, orgId: row.workspaceId },
     select: { id: true },
   });
-  if (!review) throw new NoReviewToShareError();
+  // A review gone with its id not yet cleared still leaves the conversation,
+  // when there is one, to share.
+  if (!review && row.conversationId === null) throw new NothingToShareError();
 }
 
 /** 409 `FEEDBACK_ALREADY_SENT`: this conversation already made its report (t-116). */
@@ -242,7 +264,7 @@ export class FeedbackAlreadySentError extends APIError {
 export class NotInReviewWorkspaceError extends APIError {
   constructor() {
     super(
-      'Switch to the workspace this review is in to let the team look at it',
+      'Switch to the workspace this review is in to let the team see it',
       'NOT_IN_REVIEW_WORKSPACE',
       409
     );
@@ -258,14 +280,14 @@ export class AccountBeingDeletedError extends APIError {
   }
 }
 
-/** 409 `NO_REVIEW_TO_SHARE`: the report names no review, or its review is gone. */
-export class NoReviewToShareError extends APIError {
+/** 409 `NOTHING_TO_SHARE`: the report names no review that still exists, and came from no conversation. */
+export class NothingToShareError extends APIError {
   constructor() {
     super(
-      'This feedback is not about a review that still exists, so there is nothing to share',
-      'NO_REVIEW_TO_SHARE',
+      'This feedback is not about a review that still exists, nor from a conversation, so there is nothing to share',
+      'NOTHING_TO_SHARE',
       409
     );
-    this.name = 'NoReviewToShareError';
+    this.name = 'NothingToShareError';
   }
 }

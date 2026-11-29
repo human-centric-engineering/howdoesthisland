@@ -160,6 +160,7 @@ import {
   listShares,
   readSharedReport,
   revokeShare,
+  shareableAssessment,
 } from '@/lib/app/reports/share/service';
 import { hashShareToken } from '@/lib/app/reports/share/token';
 import { getTenantContext, runAsOrg } from '@/lib/tenancy/context';
@@ -555,5 +556,39 @@ describe('readSharedReport', () => {
     });
     expect(await readSharedReport(share.token, NOW)).toEqual({ ok: false, refused: 'closed' });
     expect(db.shares[0].viewCount).toBe(0);
+  });
+});
+
+describe('shareableAssessment', () => {
+  // `detail` is the mocked service's shape; the function takes the detail type.
+  const asDetail = (over: Record<string, unknown> = {}) =>
+    ({ ...detail, ...over }) as unknown as Parameters<typeof shareableAssessment>[0];
+
+  it('is null for a review that is still running, or has no copy', () => {
+    expect(shareableAssessment(asDetail({ status: 'running', completedAt: null }))).toBeNull();
+    expect(shareableAssessment(asDetail({ text: null }))).toBeNull();
+  });
+
+  it('is null for a result the report cannot read', () => {
+    expect(shareableAssessment(asDetail({ result: { nonsense: true } }))).toBeNull();
+  });
+
+  it('serves the report’s fields, dropping cost, source, context and the stored result’s source', () => {
+    const shared = shareableAssessment(asDetail());
+
+    expect(shared).not.toBeNull();
+    const wire = JSON.stringify(shared);
+    expect(wire).not.toContain('s3cret');
+    expect(wire).not.toContain('secret passage');
+    expect(shared).toMatchObject({ title: 'Spring launch email', text: 'The copy.' });
+    const keys = Object.keys(shared as object);
+    for (const dropped of ['costUsd', 'source', 'context', 'id', 'error']) {
+      expect(keys).not.toContain(dropped);
+    }
+    expect(Object.keys((shared?.judgeRuns ?? [])[0] ?? {}).sort()).toEqual([
+      'judge',
+      'model',
+      'status',
+    ]);
   });
 });

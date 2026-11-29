@@ -79,10 +79,56 @@ export function reportItemKey(key: string): string | undefined {
 const id = z.string().trim().min(1).max(64);
 
 /**
+ * The rules on what a report is about, for a report sent and for its preview
+ * (t-118): a `review` report names its review, a `rewrite` report both the
+ * review and the rewrite, only a `rewrite` report names a rewrite, and a
+ * section or item needs a review.
+ */
+function aboutRules(
+  about: {
+    kind: FeedbackKindWire;
+    assessmentId?: string;
+    rewriteId?: string;
+    section?: string;
+    item?: string;
+  },
+  ctx: z.RefinementCtx
+): void {
+  if ((about.kind === 'review' || about.kind === 'rewrite') && !about.assessmentId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['assessmentId'],
+      message: `A ${about.kind} report names the review`,
+    });
+  }
+  if (about.kind === 'rewrite' && !about.rewriteId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rewriteId'],
+      message: 'A rewrite report names the rewrite',
+    });
+  }
+  if (about.kind !== 'rewrite' && about.rewriteId !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rewriteId'],
+      message: 'Only a rewrite report names a rewrite',
+    });
+  }
+  if (about.assessmentId) return;
+  for (const field of ['rewriteId', 'section', 'item'] as const) {
+    if (about[field] !== undefined) {
+      ctx.addIssue({ code: 'custom', path: [field], message: `${field} needs an assessmentId` });
+    }
+  }
+}
+
+/**
  * `POST /api/v1/feedback`. A report about a review names it; one about a
  * rewrite names both, and the rewrite must be the review's (and only a
- * `rewrite` report names one). A section or an item, and review access, need a
- * review.
+ * `rewrite` report names one). A section or an item needs a review. So does
+ * `contextAccess` on a note sent as written: with no review and no
+ * conversation there is nothing to share.
  */
 export const createFeedbackSchema = z
   .object({
@@ -92,51 +138,28 @@ export const createFeedbackSchema = z
     rewriteId: id.optional(),
     section: reportSectionSchema.optional(),
     item: reportItemSchema.optional(),
-    /** Whether the team may look at the review. Off unless given. */
-    reviewAccess: z.boolean().optional(),
+    /**
+     * Whether the team may see what it is about: the review with its copy,
+     * the rewrite, and the conversation it came from (t-118). Off unless given.
+     */
+    contextAccess: z.boolean().optional(),
   })
   .strict()
   .superRefine((body, ctx) => {
-    if ((body.kind === 'review' || body.kind === 'rewrite') && !body.assessmentId) {
+    aboutRules(body, ctx);
+    if (!body.assessmentId && body.contextAccess) {
       ctx.addIssue({
         code: 'custom',
-        path: ['assessmentId'],
-        message: `A ${body.kind} report names the review`,
-      });
-    }
-    if (body.kind === 'rewrite' && !body.rewriteId) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rewriteId'],
-        message: 'A rewrite report names the rewrite',
-      });
-    }
-    if (body.kind !== 'rewrite' && body.rewriteId !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rewriteId'],
-        message: 'Only a rewrite report names a rewrite',
-      });
-    }
-    if (body.assessmentId) return;
-    for (const field of ['rewriteId', 'section', 'item'] as const) {
-      if (body[field] !== undefined) {
-        ctx.addIssue({ code: 'custom', path: [field], message: `${field} needs an assessmentId` });
-      }
-    }
-    if (body.reviewAccess) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['reviewAccess'],
-        message: 'Review access needs an assessmentId',
+        path: ['contextAccess'],
+        message: 'A note about no review has nothing to share',
       });
     }
   });
 
 export type CreateFeedbackBody = z.infer<typeof createFeedbackSchema>;
 
-/** `PATCH /api/v1/feedback/{id}`: grant or withdraw review access, and nothing else. */
-export const updateFeedbackSchema = z.object({ reviewAccess: z.boolean() }).strict();
+/** `PATCH /api/v1/feedback/{id}`: grant or withdraw the team's access to what it is about, and nothing else. */
+export const updateFeedbackSchema = z.object({ contextAccess: z.boolean() }).strict();
 
 export type UpdateFeedbackBody = z.infer<typeof updateFeedbackSchema>;
 
@@ -158,8 +181,14 @@ export const feedbackReportSchema = z.object({
   workspaceId: z.string().nullable(),
   section: reportSectionSchema.nullable(),
   item: z.string().nullable(),
-  reviewAccess: z.boolean(),
-  reviewAccessChangedAt: z.iso.datetime().nullable(),
+  /** The feedback conversation it came from, or `null` (a note sent as written). */
+  conversationId: z.string().nullable(),
+  /**
+   * Whether the team may see what it is about (t-118). Reads as off once
+   * there is nothing left to share: no review, and no conversation.
+   */
+  contextAccess: z.boolean(),
+  contextAccessChangedAt: z.iso.datetime().nullable(),
   status: feedbackStatusSchema,
   createdAt: z.iso.datetime(),
 });
@@ -204,7 +233,7 @@ export type FeedbackAboutWire = z.infer<typeof feedbackAboutSchema>;
 
 /**
  * One turn of a feedback conversation: the first carries the draft (its note
- * is the writer's opening message, and review access waits for the
+ * is the writer's opening message, and the team's access waits for the
  * confirmation), every later one the conversation and what the writer says.
  */
 export const feedbackTurnSchema = z.union([
@@ -223,7 +252,8 @@ export type FeedbackTurnBody = z.infer<typeof feedbackTurnSchema>;
 export const confirmFeedbackSchema = z
   .object({
     summary: z.string().trim().min(1).max(MAX_FEEDBACK_SUMMARY),
-    reviewAccess: z.boolean().optional(),
+    /** Whether the team may see what it is about, the conversation included (t-118). */
+    contextAccess: z.boolean().optional(),
   })
   .strict();
 
@@ -341,12 +371,13 @@ export const adminFeedbackReportSchema = z.object({
   message: z.string(),
   summary: z.string().nullable(),
   target: adminFeedbackTargetSchema,
-  /** Whether the writer lets the team look at the review: off once the review is gone. */
-  reviewAccess: z.boolean(),
+  /** Whether the writer lets the team see what it is about (t-118), as the writer sees it. */
+  contextAccess: z.boolean(),
   /**
    * The feedback conversation it came from, or `null` (a note sent as
-   * written). Says only that there was one: the conversation is the writer's,
-   * and the inbox does not show it.
+   * written). The list says only that there was one; the conversation itself
+   * is read with what the report is about, and only with the writer's
+   * agreement (`GET /api/v1/admin/feedback/{id}/context`, t-118).
    */
   conversationId: z.string().nullable(),
   status: feedbackStatusSchema,
@@ -392,3 +423,139 @@ export const updateFeedbackStatusSchema = z
   .strict();
 
 export type UpdateFeedbackStatusBody = z.infer<typeof updateFeedbackStatusSchema>;
+
+// ─── What a report is about, shared with the writer's agreement (t-118) ────
+
+/**
+ * One turn of a feedback conversation as the team sees it: what the writer
+ * said and what the listener answered, never a tool call.
+ */
+export const contextTurnSchema = z.object({
+  from: z.enum(['writer', 'listener']),
+  text: z.string(),
+  at: z.iso.datetime(),
+});
+
+export type ContextTurn = z.infer<typeof contextTurnSchema>;
+
+/**
+ * What a report is about, as the team would see it: the same for the
+ * writer's preview and the admin's view (`lib/app/feedback/context.ts`).
+ *
+ * - `review`: the review as a share link serves it (`shareableAssessment`,
+ *   `lib/app/reports/share/service.ts`): the report's fields and the copy,
+ *   nothing of the workspace's (no cost, project, source or context). Never
+ *   the model, which is IP (t-67): the page reads that in process. `none`
+ *   when the report named no review; `unavailable` once it is deleted or
+ *   purged, or its writer has left the workspace; `not_ready` while it has
+ *   no report (still running, failed or cancelled).
+ * - `rewrite`: the rewrite a `rewrite` report is about, its focus and draft.
+ * - `conversation`: the feedback conversation's turns, when there was one.
+ */
+export const feedbackContextSchema = z.object({
+  about: z.object({
+    kind: feedbackKindSchema,
+    section: reportSectionSchema.nullable(),
+    item: z.string().nullable(),
+  }),
+  review: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('none') }),
+    z.object({ state: z.literal('unavailable') }),
+    z.object({ state: z.literal('not_ready') }),
+    z.object({ state: z.literal('shown'), assessment: z.unknown() }),
+  ]),
+  rewrite: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('none') }),
+    z.object({ state: z.literal('unavailable') }),
+    z.object({ state: z.literal('shown'), focus: z.string(), draft: z.string() }),
+  ]),
+  conversation: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('none') }),
+    z.object({ state: z.literal('unavailable') }),
+    z.object({ state: z.literal('shown'), turns: z.array(contextTurnSchema) }),
+  ]),
+});
+
+export type FeedbackContextWire = z.infer<typeof feedbackContextSchema>;
+
+/**
+ * Why the team cannot see what a report is about:
+ * - `not_granted`: the writer never turned the agreement on;
+ * - `withdrawn`: they turned it off;
+ * - `writer_left`: they are no longer a member of the workspace it was sent
+ *   from, which counts as withdrawing it (owner ruling, 2026-11-29);
+ * - `writer_erased`: their account was erased;
+ * - `nothing_left`: the review is deleted or purged and there was no
+ *   conversation, so nothing is left to show.
+ *
+ * A writer who has left a report that also has a conversation is not
+ * refused: the review and rewrite read as unavailable, and the conversation,
+ * which is theirs, is still shown.
+ */
+export const CONTEXT_REFUSALS = [
+  'not_granted',
+  'withdrawn',
+  'writer_left',
+  'writer_erased',
+  'nothing_left',
+] as const;
+
+export type ContextRefusal = (typeof CONTEXT_REFUSALS)[number];
+
+/** `GET /api/v1/admin/feedback/{id}/context`: what it is about, or why the team cannot see it. */
+export const adminFeedbackContextSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('shown'), context: feedbackContextSchema }),
+  z.object({ state: z.literal('refused'), reason: z.enum(CONTEXT_REFUSALS) }),
+]);
+
+export type AdminFeedbackContext = z.infer<typeof adminFeedbackContextSchema>;
+
+/**
+ * `GET /api/v1/feedback/preview`: what the team would see of a report not
+ * sent yet, so the writer can look before agreeing. Either what a note sent
+ * as written would be about (the fields a report is stored with, bar the
+ * note), or `conversationId` alone: the writer's own feedback conversation,
+ * which already holds what it is about.
+ */
+export const feedbackPreviewQuerySchema = z
+  .object({
+    conversationId: id.optional(),
+    kind: feedbackKindSchema.optional(),
+    assessmentId: id.optional(),
+    rewriteId: id.optional(),
+    section: reportSectionSchema.optional(),
+    item: reportItemSchema.optional(),
+  })
+  .strict()
+  // One object, not a union, so the API document lists every parameter; the
+  // either-or is held here.
+  .superRefine((query, ctx) => {
+    if (query.conversationId !== undefined) {
+      for (const field of ['kind', 'assessmentId', 'rewriteId', 'section', 'item'] as const) {
+        if (query[field] !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [field],
+            message: 'A conversation already holds what it is about',
+          });
+        }
+      }
+      return;
+    }
+    if (query.kind === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'Say what kind of note it is' });
+      return;
+    }
+    // What sending it as written would accept, so the preview never shows a
+    // report that could not be sent.
+    aboutRules({ ...query, kind: query.kind }, ctx);
+  });
+
+export type FeedbackPreviewQuery = z.infer<typeof feedbackPreviewQuerySchema>;
+
+/** Where a writer looks at what the team would see: before sending, and for a report sent. */
+export const FEEDBACK_PREVIEW_PATH = '/feedback/preview';
+export const yourFeedbackSharedPath = (id: string): string =>
+  `/settings/feedback/${encodeURIComponent(id)}/shared`;
+export const adminFeedbackContextPath = (id: string): string =>
+  `${ADMIN_FEEDBACK_PATH}/${encodeURIComponent(id)}`;

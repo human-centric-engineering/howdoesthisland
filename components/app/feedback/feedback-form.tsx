@@ -9,9 +9,10 @@
  * Shown in the dialog a report's "Doesn't land with me" control opens, and on
  * the Feedback page the app nav links to, which attaches no review.
  *
- * **Review access is off unless the writer turns it on**, and sent as chosen: the writer's
- * copy is theirs, and the team reads it only with their say-so. They can
- * withdraw it, or grant it later, from Your feedback.
+ * **The team's access is off unless the writer turns it on** (t-118), and sent
+ * as chosen: the review and the writer's copy are theirs, and the team sees
+ * them only with their say-so, after "Show what they'd see" if they want. They
+ * can withdraw it, or grant it later, from Your feedback.
  */
 import { useState } from 'react';
 import Link from 'next/link';
@@ -38,9 +39,12 @@ import { FeedbackConversation } from '@/components/app/feedback/feedback-convers
 import {
   FEEDBACK_ENDPOINT,
   KIND_LABEL,
+  SHOW_WHAT_THEY_SEE,
   YOUR_FEEDBACK_PAGE,
+  contextAccessLabel,
   feedbackBody,
   kindsFor,
+  previewHref,
   type FeedbackAbout,
 } from '@/components/app/feedback/schemas';
 
@@ -51,7 +55,7 @@ const feedbackFormSchema = z.object({
     .trim()
     .min(1, 'Say what you think')
     .max(MAX_FEEDBACK_MESSAGE, `Keep it under ${MAX_FEEDBACK_MESSAGE} characters`),
-  reviewAccess: z.boolean(),
+  contextAccess: z.boolean(),
 });
 
 type FeedbackFormInput = z.infer<typeof feedbackFormSchema>;
@@ -59,7 +63,7 @@ type FeedbackFormInput = z.infer<typeof feedbackFormSchema>;
 const SERVER_FIELDS: Partial<Record<string, keyof FeedbackFormInput>> = {
   kind: 'kind',
   message: 'message',
-  reviewAccess: 'reviewAccess',
+  contextAccess: 'contextAccess',
 };
 
 export function FeedbackForm({
@@ -98,6 +102,7 @@ export function FeedbackForm({
     handleSubmit,
     setError,
     reset,
+    watch,
     formState: { errors },
   } = useForm<FeedbackFormInput>({
     resolver: zodResolver(feedbackFormSchema),
@@ -105,9 +110,11 @@ export function FeedbackForm({
     defaultValues: {
       kind: kind && kinds.includes(kind) ? kind : kinds[0],
       message: '',
-      reviewAccess: false,
+      contextAccess: false,
     },
   });
+  // The kind chosen now, so the agreement's help and preview match it.
+  const watchedKind = watch('kind');
   const save = useSaveFailure({
     fallback: 'Your feedback could not be sent. Try again in a moment.',
     fields: SERVER_FIELDS,
@@ -140,7 +147,7 @@ export function FeedbackForm({
       <div className="space-y-4" role="status">
         <p>Thank you. The HowDoesThisLand team will read it.</p>
         <p className="text-muted-foreground text-sm">
-          You can see what you have sent, and change whether the team may look at the review, in{' '}
+          You can see what you have sent, and change whether the team may see what it is about, in{' '}
           <Link href={YOUR_FEEDBACK_PAGE} className="underline">
             Your feedback
           </Link>
@@ -259,7 +266,7 @@ export function FeedbackForm({
         <div className="flex items-center gap-2">
           <Controller
             control={control}
-            name="reviewAccess"
+            name="contextAccess"
             render={({ field }) => (
               <Checkbox
                 id={accessId}
@@ -271,19 +278,28 @@ export function FeedbackForm({
             )}
           />
           <Label htmlFor={accessId} className="font-normal">
-            The team may look at this review
+            {contextAccessLabel({ review: true, conversation: false })}
           </Label>
           {/* Beside the label, not in it: pressing the help must not change the checkbox. */}
-          <FieldHelp title="Letting the team look at this review" ariaLabel="About review access">
+          <FieldHelp title="Letting the team see this review" ariaLabel="About the team’s access">
             <p>
-              On, the HowDoesThisLand team may open this review, your copy and its report, to
-              understand what you mean. Off, they read your note and nothing else.
+              On, the HowDoesThisLand team may see this review, your copy and its report
+              {watchedKind === 'rewrite' ? ', and the rewrite' : ''}, to understand what you mean.
+              Off, they read your note and nothing else.
             </p>
             <p className="mt-2">
               It is off unless you turn it on. You can withdraw it, or grant it later, in Your
               feedback under Settings.
             </p>
           </FieldHelp>
+          <a
+            href={previewHref({ kind: watchedKind, about })}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary ml-auto text-sm underline-offset-4 hover:underline"
+          >
+            {SHOW_WHAT_THEY_SEE}
+          </a>
         </div>
       ) : null}
 

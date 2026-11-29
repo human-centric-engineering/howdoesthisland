@@ -34,7 +34,10 @@ import { FieldHelp } from '@/components/ui/field-help';
 import { SaveError } from '@/components/forms/form-error';
 import {
   FEEDBACK_ENDPOINT,
+  SHOW_WHAT_THEY_SEE,
+  contextAccessLabel,
   feedbackBody,
+  previewHref,
   type FeedbackAbout,
   type FeedbackDraft,
 } from '@/components/app/feedback/schemas';
@@ -101,7 +104,10 @@ export function FeedbackConversation({
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [summary, setSummary] = useState('');
-  const [reviewAccess, setReviewAccess] = useState(draft.reviewAccess);
+  // Off here whatever the form said: there it covered the review and the copy,
+  // here it covers the conversation too, so it is asked afresh rather than
+  // carried over to more than the writer agreed to (t-118).
+  const [contextAccess, setContextAccess] = useState(false);
   const [isSending, setIsSending] = useState(false);
   /** Why it stopped, in the route's words when it said. */
   const [stopNote, setStopNote] = useState<string | null>(null);
@@ -170,8 +176,8 @@ export function FeedbackConversation({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    // Review access waits for the confirmation; the draft is what the note is about.
-    const { reviewAccess: _later, ...rest } = feedbackBody(draft, about);
+    // The team's access waits for the confirmation; the draft is what the note is about.
+    const { contextAccess: _later, ...rest } = feedbackBody(draft, about);
     void takeTurn({ draft: rest });
     // Once, on mount: `draft` and `about` are the form's, fixed for this conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,7 +210,12 @@ export function FeedbackConversation({
   const sendAsWritten = () =>
     send(() =>
       apiClient.post<unknown>(FEEDBACK_ENDPOINT, {
-        body: feedbackBody({ ...draft, reviewAccess }, about),
+        // Without the conversation, so the form's agreement to the review and
+        // copy stands, or this one, which covers them too.
+        body: feedbackBody(
+          { ...draft, contextAccess: draft.contextAccess || contextAccess },
+          about
+        ),
       })
     );
 
@@ -213,7 +224,8 @@ export function FeedbackConversation({
     void send(() =>
       confirmFeedbackSummary(conversationId, {
         summary: summary.trim(),
-        ...(about ? { reviewAccess } : {}),
+        // The conversation is always something to share, review or not (t-118).
+        contextAccess,
       })
     );
   };
@@ -285,29 +297,39 @@ export function FeedbackConversation({
             disabled={isSending}
             onChange={(e) => setSummary(e.target.value)}
           />
-          {about ? (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id={accessId}
-                checked={reviewAccess}
-                disabled={isSending}
-                onCheckedChange={(on) => setReviewAccess(on === true)}
-              />
-              <Label htmlFor={accessId} className="font-normal">
-                The team may look at this review
-              </Label>
-              <FieldHelp
-                title="Letting the team look at this review"
-                ariaLabel="About review access"
+          <div className="flex flex-wrap items-center gap-2">
+            <Checkbox
+              id={accessId}
+              checked={contextAccess}
+              disabled={isSending}
+              onCheckedChange={(on) => setContextAccess(on === true)}
+            />
+            <Label htmlFor={accessId} className="font-normal">
+              {contextAccessLabel({ review: about !== null, conversation: true })}
+            </Label>
+            <FieldHelp title="Letting the team see this" ariaLabel="About the team’s access">
+              <p>
+                On, the HowDoesThisLand team may see this conversation
+                {about ? ', and the review, your copy and its report' : ''}, to understand what you
+                mean. Off, they read your note and the summary, and nothing else. Whatever you said
+                in the conversation, this is what counts.
+              </p>
+              <p className="mt-2">
+                It is off unless you turn it on, and you can withdraw it in Your feedback under
+                Settings.
+              </p>
+            </FieldHelp>
+            {conversationId ? (
+              <a
+                href={previewHref({ conversationId })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary ml-auto text-sm underline-offset-4 hover:underline"
               >
-                <p>
-                  On, the HowDoesThisLand team may open this review, your copy and its report, to
-                  understand what you mean. Off, they read your note and nothing else. Whatever you
-                  said in the conversation, this is what counts.
-                </p>
-              </FieldHelp>
-            </div>
-          ) : null}
+                {SHOW_WHAT_THEY_SEE}
+              </a>
+            ) : null}
+          </div>
           <div className="flex flex-wrap justify-end gap-2">
             {outOfTurns || ended ? null : (
               <Button

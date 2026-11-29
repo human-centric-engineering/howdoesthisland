@@ -19,7 +19,7 @@ vi.mock('@/lib/auth/clear-session', () => ({
 }));
 
 import { FeedbackForm } from '@/components/app/feedback/feedback-form';
-import { kindsFor } from '@/components/app/feedback/schemas';
+import { SHOW_WHAT_THEY_SEE, kindsFor, previewHref } from '@/components/app/feedback/schemas';
 import FeedbackPage from '@/app/(protected)/feedback/page';
 import {
   feedbackFetch,
@@ -49,19 +49,49 @@ describe('FeedbackForm — about a review', () => {
 
   it('has the review-access checkbox off by default, with its help, and sends it off', async () => {
     render(<FeedbackForm about={about} kind="review" />);
-    const access = screen.getByRole('checkbox', { name: /The team may look at this review/ });
+    const access = screen.getByRole('checkbox', {
+      name: /The team may see this review and my copy/,
+    });
     expect(access).not.toBeChecked();
-    expect(screen.getByRole('button', { name: 'About review access' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About the team’s access' })).toBeInTheDocument();
 
     write('Note 2 is wrong.');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]).toMatchObject({ reviewAccess: false });
+    expect(posts()[0]).toMatchObject({ contextAccess: false });
+  });
+
+  it('points “Show what they’d see” at the preview of this note, in a new tab', () => {
+    render(<FeedbackForm about={about} kind="review" />);
+    const link = screen.getByRole('link', { name: SHOW_WHAT_THEY_SEE });
+    expect(link).toHaveAttribute('href', previewHref({ kind: 'review', about }));
+    expect(link.getAttribute('href')).toBe(
+      '/feedback/preview?kind=review&assessmentId=asm_1&section=copy&item=note-2'
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('follows the kind and says the rewrite is shared only for a rewrite report', () => {
+    const onRewrite = { assessmentId: 'asm_1', rewriteId: 'rw_1' };
+    render(<FeedbackForm about={onRewrite} kind="rewrite" />);
+    const link = () => screen.getByRole('link', { name: SHOW_WHAT_THEY_SEE });
+    expect(link().getAttribute('href')).toBe(
+      '/feedback/preview?kind=rewrite&assessmentId=asm_1&rewriteId=rw_1'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'About the team’s access' }));
+    expect(screen.getByText(/and the rewrite, to understand/)).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Something that worked well' }));
+    // Not a rewrite report any more: the preview no longer names the rewrite.
+    expect(link().getAttribute('href')).toBe('/feedback/preview?kind=praise&assessmentId=asm_1');
   });
 
   it('sends review access when it is turned on', async () => {
     render(<FeedbackForm about={about} kind="review" />);
-    fireEvent.click(screen.getByRole('checkbox', { name: /The team may look at this review/ }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /The team may see this review and my copy/ })
+    );
     write('Note 2 is wrong.');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -71,7 +101,7 @@ describe('FeedbackForm — about a review', () => {
       assessmentId: 'asm_1',
       section: 'copy',
       item: 'note-2',
-      reviewAccess: true,
+      contextAccess: true,
     });
   });
 
@@ -111,7 +141,7 @@ describe('FeedbackForm — about a review', () => {
       message: 'It lost the offer.',
       assessmentId: 'asm_1',
       rewriteId: 'rw_1',
-      reviewAccess: false,
+      contextAccess: false,
     });
     unmount();
 
@@ -124,7 +154,7 @@ describe('FeedbackForm — about a review', () => {
       kind: 'praise',
       message: 'Lovely.',
       assessmentId: 'asm_1',
-      reviewAccess: false,
+      contextAccess: false,
     });
   });
 });
@@ -146,6 +176,7 @@ describe('the Feedback page (the nav entry)', () => {
     render(await FeedbackPage());
     expect(screen.getByText(/The HowDoesThisLand team reads every note/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('link', { name: SHOW_WHAT_THEY_SEE })).toBeNull();
     expect(screen.queryByRole('radio', { name: /review doesn’t land/ })).toBeNull();
     expect(screen.getByRole('radio', { name: 'Something I’d like it to do' })).toBeChecked();
 

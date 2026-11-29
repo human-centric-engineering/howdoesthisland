@@ -114,7 +114,7 @@ describe('Report — "Doesn’t land with me" (t-115)', () => {
       assessmentId: 'asm_1',
       section: 'recommendations',
       item: `rec-${second.number}`,
-      reviewAccess: false,
+      contextAccess: false,
     });
     expect(await within(dialog).findByRole('status')).toHaveTextContent(
       'The HowDoesThisLand team will read it.'
@@ -151,7 +151,7 @@ describe('Report — "Doesn’t land with me" (t-115)', () => {
       message: 'Off.',
       assessmentId: 'asm_1',
       section: 'dimensions',
-      reviewAccess: false,
+      contextAccess: false,
     });
   });
 
@@ -170,7 +170,7 @@ describe('Report — "Doesn’t land with me" (t-115)', () => {
       message: 'Too harsh.',
       assessmentId: 'asm_1',
       section: 'verdict',
-      reviewAccess: false,
+      contextAccess: false,
     });
   });
 });

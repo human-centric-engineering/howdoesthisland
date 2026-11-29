@@ -14,7 +14,8 @@
  * **What the note is about** is the conversation's `contextId`: the report's
  * fields bar the note itself ({@link encodeAbout}), validated when the
  * conversation starts. The note is the conversation's first message, the
- * writer's own. So confirming takes only the summary and review access, and
+ * writer's own. So confirming takes only the summary and the team's access
+ * (`contextAccess`, t-118), and
  * the report is built from what the conversation holds.
  */
 import { prisma } from '@/lib/db/client';
@@ -132,7 +133,7 @@ export function findListener(
  * talked enough notes through would be refused every new conversation for
  * good. A writer has one conversation open at a time; one in a second tab is
  * archived when the next starts, and can then still be confirmed, not
- * continued. Archived conversations stay on the admin conversations page.
+ * continued. An archived conversation is kept, not deleted.
  */
 export async function archiveListenerConversations(
   userId: string,

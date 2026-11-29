@@ -14,6 +14,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import { FeedbackForm } from '@/components/app/feedback/feedback-form';
 import { FEEDBACK_TURN_CAP } from '@/lib/app/feedback/wire';
+import { SHOW_WHAT_THEY_SEE, previewHref } from '@/components/app/feedback/schemas';
 import { bodyOf, ok, refused, report, urlOf } from '@/tests/unit/components/app/feedback/helpers';
 
 type Event = Record<string, unknown> & { type: string };
@@ -122,7 +123,9 @@ describe('starting a conversation', () => {
   it('starts from the note and what it is about, leaving review access to the confirmation', async () => {
     turns.push(() => stream(reply('What did you expect it to say?')));
     renderForm();
-    fireEvent.click(screen.getByRole('checkbox', { name: /The team may look at this review/ }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /The team may see this review and my copy/ })
+    );
 
     await talk();
 
@@ -302,7 +305,9 @@ describe('a summary already proposed', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
 
     expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
-    expect(calls(CONFIRM)).toEqual([{ summary: 'My reader is a regulator.', reviewAccess: false }]);
+    expect(calls(CONFIRM)).toEqual([
+      { summary: 'My reader is a regulator.', contextAccess: false },
+    ]);
   });
 });
 
@@ -315,15 +320,115 @@ describe('confirming the summary', () => {
     const summary = await screen.findByLabelText('The summary the team will read');
     expect(summary).toHaveValue('The verdict should allow for a regulator.');
     fireEvent.change(summary, { target: { value: 'My reader is a regulator, not a buyer.' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /The team may look at this review/ }));
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: /The team may see this review, my copy and our conversation/,
+      })
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
 
     expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
     expect(calls(CONFIRM)).toEqual([
-      { summary: 'My reader is a regulator, not a buyer.', reviewAccess: true },
+      { summary: 'My reader is a regulator, not a buyer.', contextAccess: true },
     ]);
     expect(calls(DIRECT)).toEqual([]);
     expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('always offers the agreement here, off unless turned on, and says it covers the conversation and the review', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm();
+    await talk();
+
+    const box = await screen.findByRole('checkbox', {
+      name: 'The team may see this review, my copy and our conversation',
+    });
+    expect(box).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(CONFIRM)).toEqual([{ summary: 'A summary.', contextAccess: false }]);
+  });
+
+  it('offers it for a conversation about no review too, labelled for the conversation alone, and sends it', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm({ about: null, kind: 'request' });
+    await talk('Let me export to Word.');
+
+    // The form had no checkbox (nothing to share there); a conversation is always shareable.
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'The team may see our conversation' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
+
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(CONFIRM)).toEqual([{ summary: 'A summary.', contextAccess: true }]);
+    // The first turn names no agreement: it waits for this step.
+    expect(calls(TURNS)).toEqual([
+      { draft: { kind: 'request', message: 'Let me export to Word.' } },
+    ]);
+  });
+
+  it('asks afresh: the confirmation starts off even when the form’s box was on, and confirming as is sends false', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm();
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /The team may see this review and my copy/ })
+    );
+    await talk();
+
+    expect(await screen.findByRole('checkbox', { name: /our conversation/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Send with this summary' }));
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(CONFIRM)).toEqual([{ summary: 'A summary.', contextAccess: false }]);
+  });
+
+  it('shows the preview of this conversation, opened without a referrer', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm();
+    await talk();
+
+    const link = await screen.findByRole('link', { name: SHOW_WHAT_THEY_SEE });
+    expect(link).toHaveAttribute('href', previewHref({ conversationId: 'conv_1' }));
+    expect(link.getAttribute('href')).toBe('/feedback/preview?conversationId=conv_1');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('sends the note as written with the form’s agreement even though the confirmation is off', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm();
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /The team may see this review and my copy/ })
+    );
+    await talk();
+    await screen.findByRole('checkbox', { name: /our conversation/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Send my note as written' }));
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(DIRECT)).toEqual([expect.objectContaining({ contextAccess: true })]);
+  });
+
+  it('sends the note as written with the confirmation’s agreement when only that was turned on', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm();
+    await talk();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /our conversation/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send my note as written' }));
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(DIRECT)).toEqual([expect.objectContaining({ contextAccess: true })]);
+  });
+
+  it('sends a note about no review as written without the agreement, so it is never refused for it', async () => {
+    turns.push(() => stream(proposal('A summary.')));
+    renderForm({ about: null, kind: 'request' });
+    await talk('Let me export to Word.');
+    // Turned on for the conversation, which a note sent as written does not carry.
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'The team may see our conversation' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send my note as written' }));
+
+    expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
+    expect(calls(DIRECT)).toEqual([{ kind: 'request', message: 'Let me export to Word.' }]);
   });
 
   it('sends nothing until the writer confirms: they can keep talking instead', async () => {
@@ -369,7 +474,9 @@ describe('falling back to the note as written', () => {
       ])
     );
     const { onSent } = renderForm();
-    fireEvent.click(screen.getByRole('checkbox', { name: /The team may look at this review/ }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /The team may see this review and my copy/ })
+    );
     await talk();
 
     expect(await screen.findByText(/can’t go on just now/)).toBeInTheDocument();
@@ -383,7 +490,7 @@ describe('falling back to the note as written', () => {
         message: NOTE,
         assessmentId: 'asm_1',
         section: 'verdict',
-        reviewAccess: true,
+        contextAccess: true,
       },
     ]);
     expect(calls(CONFIRM)).toEqual([]);

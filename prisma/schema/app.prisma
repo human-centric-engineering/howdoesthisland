@@ -943,44 +943,50 @@ enum FactSource {
 /// SET NULL, and erasure scrubs the writer's name and email address from
 /// `message` and `summary` first (`lib/app/feedback/erasure.ts`).
 model FeedbackReport {
-  id                    String         @id @default(cuid())
+  id                     String         @id @default(cuid())
   /// Who sent it. FK → user, ON DELETE SET NULL (the report is kept, scrubbed).
-  userId                String?
+  userId                 String?
   /// The workspace they sent it from, for filtering. FK → org, ON DELETE SET NULL.
-  workspaceId           String?
-  kind                  FeedbackKind
+  workspaceId            String?
+  kind                   FeedbackKind
   /// The review it is about, or none (a request from the app's Feedback entry,
   /// or a review since deleted or purged).
-  assessmentId          String?
-  assessment            Assessment?    @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  assessmentId           String?
+  assessment             Assessment?    @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
   /// The rewrite it is about, when it is about one (always one of `assessmentId`'s).
-  rewriteId             String?
-  rewrite               Rewrite?       @relation(fields: [rewriteId], references: [id], onDelete: SetNull)
+  rewriteId              String?
+  rewrite                Rewrite?       @relation(fields: [rewriteId], references: [id], onDelete: SetNull)
   /// The report's section, by its id (`verdict`, `recommendations`…), when it is about one.
-  section               String?
+  section                String?
   /// The item within the section, by the report's own key (`rec-3`, `note-2`, `ethos`).
-  item                  String?
+  item                   String?
   /// What the writer wrote, as they wrote it.
-  message               String
+  message                String
   /// The summary the writer confirmed at the end of a feedback conversation (t-116).
-  summary               String?
+  summary                String?
   /// That conversation. FK → ai_conversation, ON DELETE SET NULL (hand-written:
   /// core's table): erasing the writer deletes it and keeps the report. One
   /// report per conversation (t-116).
-  conversationId        String?        @unique
-  /// Whether the writer lets the HowDoesThisLand team look at the review behind
-  /// it. Off unless they say so; only with `assessmentId`.
-  reviewAccess          Boolean        @default(false)
-  /// When `reviewAccess` last changed, or none if it never did.
-  reviewAccessChangedAt DateTime?
-  status                FeedbackStatus @default(NEW)
+  conversationId         String?        @unique
+  /// Whether the report named a review when it was sent (t-118). Kept, so a
+  /// review since deleted or purged reads as "no longer available" rather
+  /// than as never named.
+  namedReview            Boolean        @default(false)
+  /// Whether the writer lets the HowDoesThisLand team see what the report is
+  /// about (t-118, owner 2026-11-29): the review with its copy, the rewrite,
+  /// and the feedback conversation, as far as each exists. One agreement for
+  /// all of it, off unless they turn it on, and only with something to share.
+  contextAccess          Boolean        @default(false)
+  /// When `contextAccess` last changed, or none if it never did.
+  contextAccessChangedAt DateTime?
+  status                 FeedbackStatus @default(NEW)
   /// The team's note on where it stands, set with a status in the inbox
   /// (t-117). Part of the writer's subject export, and scrubbed on erasure.
-  statusNote            String?
+  statusNote             String?
   /// When `status` last changed, or none if it never has.
-  statusChangedAt       DateTime?
-  createdAt             DateTime       @default(now())
-  updatedAt             DateTime       @updatedAt
+  statusChangedAt        DateTime?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
 
   /// A writer's own, newest first.
   @@index([userId, createdAt])

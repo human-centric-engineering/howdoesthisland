@@ -124,6 +124,7 @@ import { createMockAuthSession } from '@/tests/helpers/auth';
 import { APP_ROUTES } from '@/lib/app/api/registry';
 import { FEEDBACK_REPORTS_PER_HOUR } from '@/lib/app/feedback/limiter';
 import { feedbackReportSchema } from '@/lib/app/feedback/wire';
+import { prisma } from '@/lib/db/client';
 
 const WS_A = 'org-a';
 const WS_B = 'org-b';
@@ -203,8 +204,8 @@ const report = (id: string, over: Row): Row => ({
   message: `Message ${id}.`,
   summary: null,
   conversationId: null,
-  reviewAccess: false,
-  reviewAccessChangedAt: null,
+  contextAccess: false,
+  contextAccessChangedAt: null,
   status: 'NEW',
   createdAt: new Date(Date.UTC(2026, 10, 1)),
   updatedAt: new Date(Date.UTC(2026, 10, 1)),
@@ -258,8 +259,8 @@ describe('POST /api/v1/feedback', () => {
       assessmentId: 'as-a',
       section: 'recommendations',
       item: 'rec-3',
-      reviewAccess: false,
-      reviewAccessChangedAt: null,
+      contextAccess: false,
+      contextAccessChangedAt: null,
       status: 'new',
     });
     const stored = db.reports.find((r) => r.id === sent.id);
@@ -300,12 +301,12 @@ describe('POST /api/v1/feedback', () => {
       kind: 'review',
       message: 'The score is too low.',
       assessmentId: 'as-a',
-      reviewAccess: true,
+      contextAccess: true,
     });
 
     const sent = feedbackReportSchema.parse((await json(res)).data);
-    expect(sent.reviewAccess).toBe(true);
-    expect(sent.reviewAccessChangedAt).not.toBeNull();
+    expect(sent.contextAccess).toBe(true);
+    expect(sent.contextAccessChangedAt).not.toBeNull();
   });
 
   it('stores a request with no review', async () => {
@@ -363,7 +364,7 @@ describe('POST /api/v1/feedback', () => {
       // A section, a rewrite or review access needs a review.
       { kind: 'review', message: 'x', section: 'verdict' },
       { kind: 'rewrite', message: 'x', rewriteId: 'rw-a' },
-      { kind: 'bug', message: 'x', reviewAccess: true },
+      { kind: 'bug', message: 'x', contextAccess: true },
       { kind: 'bug', message: 'x', other: 1 },
       // A review or rewrite report names what it is about, and only a rewrite one a rewrite.
       { kind: 'review', message: 'x' },
@@ -425,93 +426,161 @@ describe('GET /api/v1/feedback', () => {
 describe('PATCH /api/v1/feedback/{id}', () => {
   it('grants review access, then withdraws it', async () => {
     const granted = feedbackReportSchema.parse(
-      (await json(await send('alice-old', { reviewAccess: true }))).data
+      (await json(await send('alice-old', { contextAccess: true }))).data
     );
-    expect(granted.reviewAccess).toBe(true);
-    expect(granted.reviewAccessChangedAt).not.toBeNull();
+    expect(granted.contextAccess).toBe(true);
+    expect(granted.contextAccessChangedAt).not.toBeNull();
 
-    const withdrawn = await send('alice-old', { reviewAccess: false });
+    const withdrawn = await send('alice-old', { contextAccess: false });
     expect(withdrawn.status).toBe(200);
-    expect(db.reports.find((r) => r.id === 'alice-old')).toMatchObject({ reviewAccess: false });
+    expect(db.reports.find((r) => r.id === 'alice-old')).toMatchObject({ contextAccess: false });
   });
 
   it('refuses a grant from another workspace, and takes a withdrawal from anywhere', async () => {
-    db.reports[0].reviewAccess = true;
+    db.reports[0].contextAccess = true;
     signedIn(ALICE, WS_B);
 
-    const withdrawn = await send('alice-old', { reviewAccess: false });
+    const withdrawn = await send('alice-old', { contextAccess: false });
     expect(withdrawn.status).toBe(200);
 
-    const regrant = await send('alice-old', { reviewAccess: true });
+    const regrant = await send('alice-old', { contextAccess: true });
     expect(regrant.status).toBe(409);
     expect((await json(regrant)).error?.code).toBe('NOT_IN_REVIEW_WORKSPACE');
-    expect(db.reports[0]).toMatchObject({ reviewAccess: false });
+    expect(db.reports[0]).toMatchObject({ contextAccess: false });
   });
 
   it('changes nothing re-granting a standing grant, from another workspace too', async () => {
-    db.reports[0].reviewAccess = true;
+    db.reports[0].contextAccess = true;
     signedIn(ALICE, WS_B);
 
-    const res = await send('alice-old', { reviewAccess: true });
+    const res = await send('alice-old', { contextAccess: true });
 
     expect(res.status).toBe(200);
-    expect(feedbackReportSchema.parse((await json(res)).data).reviewAccess).toBe(true);
+    expect(feedbackReportSchema.parse((await json(res)).data).contextAccess).toBe(true);
   });
 
   it('is 409 granting access once the review is gone, and shows the access as off', async () => {
-    db.reports[0].reviewAccess = true;
+    db.reports[0].contextAccess = true;
     db.reports[0].assessmentId = null;
 
-    const res = await send('alice-old', { reviewAccess: true });
+    const res = await send('alice-old', { contextAccess: true });
     expect(res.status).toBe(409);
-    expect((await json(res)).error?.code).toBe('NO_REVIEW_TO_SHARE');
+    expect((await json(res)).error?.code).toBe('NOTHING_TO_SHARE');
 
     const listed = feedbackReportSchema.array().parse((await json(await getList())).data);
-    expect(listed.find((r) => r.id === 'alice-old')?.reviewAccess).toBe(false);
+    expect(listed.find((r) => r.id === 'alice-old')?.contextAccess).toBe(false);
   });
 
   it('changes nothing, the date included, withdrawing a grant whose review is gone', async () => {
-    db.reports[0].reviewAccess = true;
+    db.reports[0].contextAccess = true;
     db.reports[0].assessmentId = null;
 
-    const res = await send('alice-old', { reviewAccess: false });
+    const res = await send('alice-old', { contextAccess: false });
 
     expect(res.status).toBe(200);
-    expect(db.reports[0].reviewAccessChangedAt).toBeNull();
+    expect(db.reports[0].contextAccessChangedAt).toBeNull();
   });
 
   it('is 409 granting access on a review the workspace no longer has', async () => {
     db.assessments = db.assessments.filter((a) => a.id !== 'as-a');
 
-    const res = await send('alice-old', { reviewAccess: true });
+    const res = await send('alice-old', { contextAccess: true });
 
     expect(res.status).toBe(409);
-    expect((await json(res)).error?.code).toBe('NO_REVIEW_TO_SHARE');
+    expect((await json(res)).error?.code).toBe('NOTHING_TO_SHARE');
+  });
+
+  it('still grants the conversation when the review is gone but its id not yet cleared', async () => {
+    db.assessments = db.assessments.filter((a) => a.id !== 'as-a');
+    db.reports.find((r) => r.id === 'alice-old')!.conversationId = 'conv-2';
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(db.reports.find((r) => r.id === 'alice-old')).toMatchObject({ contextAccess: true });
   });
 
   it('changes nothing, the date included, when it is already set', async () => {
-    const res = await send('alice-old', { reviewAccess: false });
+    const res = await send('alice-old', { contextAccess: false });
 
     expect(res.status).toBe(200);
-    expect(db.reports.find((r) => r.id === 'alice-old')?.reviewAccessChangedAt).toBeNull();
+    expect(db.reports.find((r) => r.id === 'alice-old')?.contextAccessChangedAt).toBeNull();
   });
 
-  it('is 409 granting access on a report with no review', async () => {
-    const res = await send('alice-request', { reviewAccess: true });
+  it('grants a report with a conversation though its review is deleted mid-grant', async () => {
+    const row = db.reports.find((r) => r.id === 'alice-old')!;
+    row.conversationId = 'conv-3';
+    // The review is deleted after the grant's check and before its write:
+    // its foreign key sets the report's assessmentId to null.
+    const update = vi.mocked(prisma.feedbackReport.updateMany);
+    const write = update.getMockImplementation();
+    if (!write) throw new Error('the fake has an updateMany');
+    update.mockImplementationOnce((args: Parameters<typeof write>[0]) => {
+      row.assessmentId = null;
+      return write(args);
+    });
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(row.contextAccess).toBe(true);
+  });
+
+  it('is 409 granting access on a report with no review and no conversation', async () => {
+    const res = await send('alice-request', { contextAccess: true });
 
     expect(res.status).toBe(409);
-    expect((await json(res)).error?.code).toBe('NO_REVIEW_TO_SHARE');
+    expect((await json(res)).error?.code).toBe('NOTHING_TO_SHARE');
+    expect(db.reports.find((r) => r.id === 'alice-request')).toMatchObject({
+      contextAccess: false,
+    });
+  });
+
+  it('grants a report with only a conversation from any workspace', async () => {
+    // alice-request is from WS_B; she is acting in WS_A.
+    db.reports.find((r) => r.id === 'alice-request')!.conversationId = 'conv-1';
+
+    const res = await send('alice-request', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(feedbackReportSchema.parse((await json(res)).data).contextAccess).toBe(true);
+    expect(db.reports.find((r) => r.id === 'alice-request')).toMatchObject({
+      contextAccess: true,
+    });
+    expect(db.reports.find((r) => r.id === 'alice-request')?.contextAccessChangedAt).not.toBeNull();
+  });
+
+  it('grants a report whose review is gone while its conversation remains', async () => {
+    // As the database leaves it once the review is deleted: the id set null.
+    db.reports[0].assessmentId = null;
+    db.reports[0].conversationId = 'conv-1';
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(db.reports[0]).toMatchObject({ contextAccess: true });
+  });
+
+  it('still asks a report naming a review, with a conversation, to be granted from its workspace', async () => {
+    db.reports[0].conversationId = 'conv-1';
+    signedIn(ALICE, WS_B);
+
+    const res = await send('alice-old', { contextAccess: true });
+
+    expect(res.status).toBe(409);
+    expect((await json(res)).error?.code).toBe('NOT_IN_REVIEW_WORKSPACE');
+    expect(db.reports[0]).toMatchObject({ contextAccess: false });
   });
 
   it('is 404 for another writer’s report, and leaves it alone', async () => {
-    const res = await send('bob-1', { reviewAccess: true });
+    const res = await send('bob-1', { contextAccess: true });
 
     expect(res.status).toBe(404);
-    expect(db.reports.find((r) => r.id === 'bob-1')).toMatchObject({ reviewAccess: false });
+    expect(db.reports.find((r) => r.id === 'bob-1')).toMatchObject({ contextAccess: false });
   });
 
   it('is 400 for any other field', async () => {
-    for (const body of [{}, { status: 'actioned' }, { reviewAccess: true, message: 'edited' }]) {
+    for (const body of [{}, { status: 'actioned' }, { contextAccess: true, message: 'edited' }]) {
       expect((await send('alice-old', body)).status).toBe(400);
     }
   });
@@ -523,6 +592,8 @@ describe('the route registry', () => {
 
     expect(ours.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
       'GET /api/v1/feedback',
+      'GET /api/v1/feedback/preview',
+      'GET /api/v1/feedback/{id}/context',
       'PATCH /api/v1/feedback/{id}',
       'POST /api/v1/feedback',
       // The feedback conversation (t-116).

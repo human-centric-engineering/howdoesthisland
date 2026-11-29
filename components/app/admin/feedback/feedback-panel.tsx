@@ -17,6 +17,7 @@
  */
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 
 import { SaveError } from '@/components/forms/form-error';
@@ -46,6 +47,7 @@ import {
   MAX_FEEDBACK_SEARCH,
   MAX_STATUS_NOTE,
   REPORT_SECTIONS,
+  adminFeedbackContextPath,
   adminFeedbackReportSchema,
   type AdminFeedbackList,
   type AdminFeedbackQuery,
@@ -406,7 +408,7 @@ export function FeedbackPanel({ initial, filters }: FeedbackPanelProps) {
               <TableHead>Kind</TableHead>
               <TableHead>What they said</TableHead>
               <TableHead>About</TableHead>
-              <TableHead>Review access</TableHead>
+              <TableHead>Writer&rsquo;s agreement</TableHead>
               <TableHead>Status</TableHead>
             </TableRow>
           </TableHeader>
@@ -426,7 +428,7 @@ export function FeedbackPanel({ initial, filters }: FeedbackPanelProps) {
                     </p>
                   ) : null}
                   {/* The conversation itself is the writer's: the team sees it only
-                      with their agreement, which is not built yet. */}
+                      with their agreement, under "See what it's about" (t-118). */}
                   {report.conversationId ? (
                     <p className="text-muted-foreground text-xs">Sent after a conversation</p>
                   ) : null}
@@ -435,7 +437,19 @@ export function FeedbackPanel({ initial, filters }: FeedbackPanelProps) {
                   <Target report={report} />
                 </TableCell>
                 <TableCell className="text-sm">
-                  {report.reviewAccess ? 'Granted' : 'Not granted'}
+                  {report.contextAccess ? (
+                    <>
+                      Granted
+                      <Link
+                        href={adminFeedbackContextPath(report.id)}
+                        className="text-primary block text-xs underline-offset-4 hover:underline"
+                      >
+                        See what it&rsquo;s about
+                      </Link>
+                    </>
+                  ) : (
+                    'Not granted'
+                  )}
                 </TableCell>
                 <TableCell className="min-w-56">
                   <StatusForm

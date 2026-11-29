@@ -38,7 +38,7 @@ const REPORT = {
     rewrite: null,
     workspace: { id: 'cmorg000000000000000000001', name: 'Acme copy' },
   },
-  reviewAccess: false,
+  contextAccess: false,
   conversationId: null,
   status: 'new',
   statusNote: null,

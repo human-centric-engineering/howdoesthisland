@@ -145,15 +145,15 @@ describe('scrubFeedbackOf', () => {
         message: 'The score is wrong.',
         summary: null,
         statusNote: null,
-        reviewAccess: true,
+        contextAccess: true,
       },
     ];
     const tx = fakeTx(reports, [ALICE]);
 
     await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
 
-    expect(reports[0]).toMatchObject({ message: 'The score is wrong.', reviewAccess: false });
-    expect(reports[0].reviewAccessChangedAt).toBeInstanceOf(Date);
+    expect(reports[0]).toMatchObject({ message: 'The score is wrong.', contextAccess: false });
+    expect(reports[0].contextAccessChangedAt).toBeInstanceOf(Date);
   });
 
   it('scrubs the team’s note on a report, which may name the writer too (t-117)', async () => {

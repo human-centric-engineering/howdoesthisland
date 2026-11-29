@@ -78,6 +78,8 @@ import {
   feedbackTurnEventSchema,
   feedbackTurnSchema,
   updateFeedbackSchema,
+  adminFeedbackContextSchema,
+  feedbackPreviewQuerySchema,
   adminFeedbackListSchema,
   adminFeedbackQuerySchema,
   adminFeedbackReportSchema,
@@ -1196,7 +1198,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'POST',
     path: '/api/v1/feedback',
     summary:
-      "Send the HowDoesThisLand team feedback: that a review or a rewrite doesn't land, a request, a bug, praise. One about a review names it and may say which section and item; the team looks at that review only if `reviewAccess` is true. Free.",
+      "Send the HowDoesThisLand team feedback: that a review or a rewrite doesn't land, a request, a bug, praise. One about a review names it and may say which section and item; the team sees that review, its copy and the rewrite only if `contextAccess` is true (t-118). Free.",
     auth: SIGNED_IN,
     request: { body: createFeedbackSchema },
     response: { status: 201, data: feedbackReportSchema },
@@ -1213,10 +1215,51 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'PATCH',
     path: '/api/v1/feedback/{id}',
     summary:
-      'Grant or withdraw the team’s access to the review behind one of your feedback reports. Nothing else about a sent report changes.',
+      'Grant or withdraw the team’s access to what one of your feedback reports is about: its review with your copy and the rewrite, and its conversation (t-118). Granting on a report that names a review is done from that review’s workspace; one with only a conversation, and withdrawing, from anywhere. Nothing else about a sent report changes.',
     auth: SIGNED_IN,
     request: { params: feedbackParamSchema, body: updateFeedbackSchema },
+    errors: [
+      {
+        status: 409,
+        code: 'NOTHING_TO_SHARE',
+        description:
+          'Granting on a report with no review that still exists and no conversation: there is nothing to share.',
+      },
+      {
+        status: 409,
+        code: 'NOT_IN_REVIEW_WORKSPACE',
+        description:
+          'Granting on a report that names a review, from another workspace than the review’s.',
+      },
+    ],
     response: { status: 200, data: feedbackReportSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/feedback/{id}/context',
+    summary:
+      'What the HowDoesThisLand team sees, or would see, of one of your feedback reports (t-118): the review with your copy, the rewrite and the conversation, built exactly as the team’s view is, whether or not you have agreed yet. `state: refused` when the team could not see it whatever you agreed (`writer_left`, `nothing_left`).',
+    auth: SIGNED_IN,
+    request: { params: feedbackParamSchema, invalidParamsStatus: 404 },
+    errors: [{ status: 404, code: 'NOT_FOUND', description: 'No such report of yours.' }],
+    response: { status: 200, data: adminFeedbackContextSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/feedback/preview',
+    summary:
+      'What the HowDoesThisLand team would see of feedback not sent yet (t-118), so you can look before agreeing: what a note sent as written would be about (`kind`, `assessmentId`, `rewriteId`, `section`, `item`), or `conversationId` alone for your feedback conversation. Built exactly as the team’s view is. Nothing is stored.',
+    auth: SIGNED_IN,
+    request: { query: feedbackPreviewQuerySchema },
+    errors: [
+      {
+        status: 404,
+        code: 'NOT_FOUND',
+        description:
+          'A review not in the workspace you act in, a rewrite not of it, or a conversation not yours with the feedback listener.',
+      },
+    ],
+    response: { status: 200, data: adminFeedbackContextSchema },
   },
   // The feedback conversation (t-116).
   {
@@ -1250,7 +1293,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'POST',
     path: '/api/v1/feedback/conversation/{id}/report',
     summary:
-      "Send the feedback a conversation was about, with the summary you confirmed (as proposed, or edited) and the conversation linked. What it is about and the note itself are the conversation's; only the summary and review access come from the request. One report per conversation.",
+      "Send the feedback a conversation was about, with the summary you confirmed (as proposed, or edited) and the conversation linked. What it is about and the note itself are the conversation's; only the summary and the team’s access (`contextAccess`: the conversation, and the review and copy when it names one) come from the request. One report per conversation.",
     auth: SIGNED_IN,
     request: { params: feedbackParamSchema, body: confirmFeedbackSchema },
     errors: [
@@ -1832,6 +1875,16 @@ export const APP_ROUTES: readonly RouteContract[] = [
       },
     ],
     response: { status: 200, data: adminFeedbackReportSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/feedback/{id}/context',
+    summary:
+      'What a feedback report is about (t-118): the review with its copy, the rewrite and the conversation, read live, only while the writer’s agreement stands. `{ state: shown, context }`, or `{ state: refused, reason }`: `not_granted`, `withdrawn`, `writer_left` (no longer a member of the workspace it came from, which counts as withdrawing), `writer_erased`, or `nothing_left`. Support access is not a way round it. Each read is logged, never its content.',
+    auth: { who: 'platform-admin' },
+    request: { params: feedbackParamSchema, invalidParamsStatus: 404 },
+    errors: [{ status: 404, code: 'NOT_FOUND', description: 'No report has this id.' }],
+    response: { status: 200, data: adminFeedbackContextSchema },
   },
   {
     method: 'POST',

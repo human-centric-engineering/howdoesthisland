@@ -9,28 +9,29 @@ doesn't land, what they want next, or what broke, right where it happens
 This page covers **the report and the writer's routes** (t-114), the
 "Doesn't land with me" control, the Feedback entry and Your feedback
 (t-115), the feedback conversation (t-116) and the feedback inbox (t-117).
-The review behind a report (t-118) and calibration candidates (t-119) add
-their sections as they land.
+What a report is about, shared with the writer's agreement (t-118), has its
+section; calibration candidates (t-119) add theirs as they land.
 
 ## The report
 
 `FeedbackReport` (`prisma/schema/app.prisma`, `app_feedback_report`):
 
-| Field                   | What it holds                                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `kind`                  | `review` (the review doesn't land), `rewrite` (a rewrite got it wrong), `request`, `bug`, `praise`, `other`.                         |
-| `assessmentId`          | The review it is about, or none: a request from anywhere in the app, or a review since deleted or purged.                            |
-| `rewriteId`             | The rewrite it is about, always one of `assessmentId`'s.                                                                             |
-| `section`, `item`       | Which part of the report: the section's id (`verdict`, `recommendations`…) and the report's own key for the item (`rec-3`, `ethos`). |
-| `message`               | What the writer wrote, as they wrote it.                                                                                             |
-| `summary`               | The summary they confirmed at the end of a feedback conversation (t-116).                                                            |
-| `conversationId`        | That conversation, in core's `AiConversation`.                                                                                       |
-| `reviewAccess`          | Whether the team may look at the review behind it. Off unless the writer says so, and only with a review.                            |
-| `reviewAccessChangedAt` | When that last changed.                                                                                                              |
-| `status`                | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
-| `statusNote`            | The team's note on where it stands, set in the inbox (t-117).                                                                        |
-| `statusChangedAt`       | When `status` last changed, or none if it never has.                                                                                 |
-| `userId`, `workspaceId` | Who sent it, and the workspace they sent it from.                                                                                    |
+| Field                    | What it holds                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`                   | `review` (the review doesn't land), `rewrite` (a rewrite got it wrong), `request`, `bug`, `praise`, `other`.                         |
+| `assessmentId`           | The review it is about, or none: a request from anywhere in the app, or a review since deleted or purged.                            |
+| `rewriteId`              | The rewrite it is about, always one of `assessmentId`'s.                                                                             |
+| `section`, `item`        | Which part of the report: the section's id (`verdict`, `recommendations`…) and the report's own key for the item (`rec-3`, `ethos`). |
+| `message`                | What the writer wrote, as they wrote it.                                                                                             |
+| `summary`                | The summary they confirmed at the end of a feedback conversation (t-116).                                                            |
+| `conversationId`         | That conversation, in core's `AiConversation`.                                                                                       |
+| `namedReview`            | Whether it named a review when it was sent, so a review since deleted reads as no longer available (t-118).                          |
+| `contextAccess`          | Whether the team may see what it is about: the review with its copy, the rewrite and the conversation (t-118). Off unless turned on. |
+| `contextAccessChangedAt` | When that last changed, or none if it never did.                                                                                     |
+| `status`                 | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
+| `statusNote`             | The team's note on where it stands, set in the inbox (t-117).                                                                        |
+| `statusChangedAt`        | When `status` last changed, or none if it never has.                                                                                 |
+| `userId`, `workspaceId`  | Who sent it, and the workspace they sent it from.                                                                                    |
 
 A section or item is keyed on the report's ids, never on a section's
 number, which shifts when an empty section is left out
@@ -55,18 +56,19 @@ Feedback is sent to the platform, not kept by the workspace. So:
 
 ## Routes
 
-| Route                         | What it does                                                                                 |
-| ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `POST /api/v1/feedback`       | Send a report. Answers it, 201.                                                              |
-| `GET /api/v1/feedback`        | The caller's own reports, from every workspace, newest first, at most 200.                   |
-| `PATCH /api/v1/feedback/{id}` | `{ reviewAccess }`: grant or withdraw the team's access to the review. Nothing else changes. |
+| Route                         | What it does                                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/feedback`       | Send a report. Answers it, 201.                                                                     |
+| `GET /api/v1/feedback`        | The caller's own reports, from every workspace, newest first, at most 200.                          |
+| `PATCH /api/v1/feedback/{id}` | `{ contextAccess }`: grant or withdraw the team's access to what it is about. Nothing else changes. |
 
 A browser session only. An API key is 403: feedback is a person's, and a key
 is a workspace's integration. Sending is free: no CopyCredits.
 
 `POST` takes `{ kind, message, assessmentId?, rewriteId?, section?, item?,
-reviewAccess? }`. A rewrite, a section, an item or review access needs an
-`assessmentId` (400 otherwise). Errors: 404 for a review not in this
+contextAccess? }`. A rewrite, a section, an item or `contextAccess` needs an
+`assessmentId` (400 otherwise): a note sent as written with no review has
+nothing to share. Errors: 404 for a review not in this
 workspace, or a rewrite not of it; 429 past `FEEDBACK_REPORTS_PER_HOUR` (30)
 attempts from one writer (a refused one counts too) (`lib/app/feedback/limiter.ts`, in memory like the app's
 other per-user caps). The route logs that a report arrived, never what it
@@ -76,12 +78,14 @@ A `review` report names its review, and a `rewrite` report both the review
 and the rewrite; only a `rewrite` report names a rewrite (400 otherwise).
 
 `PATCH` setting what is already set changes nothing, the date included.
-Granting is the workspace's review, so it is done from that workspace: while
-acting in another, it is 409 `NOT_IN_REVIEW_WORKSPACE`, which also stops a
-writer who has left from opening its review to the team. Withdrawing works
-from anywhere. Granting on a report whose review is gone (none, deleted or
-purged) is 409 `NO_REVIEW_TO_SHARE`, and such a report reads `reviewAccess:
-false` whatever the stored flag says.
+Granting on a report that names a review is the workspace's review, so it is
+done from that workspace: while acting in another, it is 409
+`NOT_IN_REVIEW_WORKSPACE`, which also stops a writer who has left from opening
+its review to the team. A report with only a conversation (the writer's own,
+kept by the platform) is granted from anywhere, and withdrawing works from
+anywhere. Granting on a report with nothing to share (no review that still
+exists, and no conversation) is 409 `NOTHING_TO_SHARE`, and such a report
+reads `contextAccess: false` whatever the stored flag says.
 
 ## Where a writer sends it (t-115)
 
@@ -104,16 +108,18 @@ Two ways in, one form (`components/app/feedback/feedback-form.tsx`):
 
 The form offers `review` and `rewrite` only where there is one to name
 (`kindsFor`), presets the kind from the way in, and, about a review, asks
-**"The team may look at this review"**: off unless the writer turns it on, and sent as chosen. It
+**"The team may see this review and my copy"** (t-118), with "Show what they'd see"
+beside it: off unless the writer turns it on, and sent as chosen. It
 says the HowDoesThisLand team reads it, and shows a failed send with
 `<SaveError>`.
 
 **Your feedback** (`/settings/feedback`, linked from a section at the foot of
 `/settings`) lists what the writer sent, newest first, from one
-`GET /api/v1/feedback`, with a switch granting or withdrawing review access
-through `PATCH /api/v1/feedback/{id}`. A refused grant (from another
+`GET /api/v1/feedback`, with a switch granting or withdrawing the team's
+access to what it is about through `PATCH /api/v1/feedback/{id}`, and "Show
+what they'd see" (t-118). A refused grant (from another
 workspace, or for a review since deleted) shows the route's words. A report
-there cannot be withdrawn: only its review access changes.
+there cannot be withdrawn: only the team's access changes.
 
 The list spans every workspace, but a review opens only in its own. Each
 report carries the `workspaceId` it was sent from, and in a multi-workspace
@@ -164,7 +170,7 @@ note is about:
 | Route                                            | What it does                                                                                                                                                                                  |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /api/v1/feedback/conversation`             | `{ draft }` starts one: the draft is what `POST /api/v1/feedback` takes, checked in the writer's workspace first. `{ conversationId, message }` takes the next turn. Answers SSE chat events. |
-| `POST /api/v1/feedback/conversation/{id}/report` | `{ summary, reviewAccess? }`: stores the report from what the conversation holds, with the confirmed summary. 201.                                                                            |
+| `POST /api/v1/feedback/conversation/{id}/report` | `{ summary, contextAccess? }`: stores the report from what the conversation holds, with the confirmed summary. 201.                                                                           |
 
 - The agent is pinned by slug; the org is the install org (`asPlatform`,
   `lib/app/feedback/conversation.ts`); the bodies are strict, so an
@@ -174,7 +180,8 @@ note is about:
   it starts. A later turn passes the stored one on, and the listener's context
   block (`lib/app/context-contributors.ts`) says only the kind and the part of
   the review, never an id. The note is the writer's first message.
-- Confirming takes only the summary and review access. The kind, the review,
+- Confirming takes only the summary and the team's access (`contextAccess`,
+  which a conversation can always have, review or not). The kind, the review,
   the part and the note come from the conversation, and the report is stored
   by `createFeedback` in the writer's workspace, which checks the review there
   again. **One report per conversation**: `conversationId` is unique, so a
@@ -259,19 +266,17 @@ and a search too long is cut to fit.
 Each report shows:
 
 - **its words and summary**, and whether it was sent after a feedback
-  conversation. Not the conversation itself: it is the writer's, and core's
-  admin conversations page shows a conversation only to its owner, so a link
-  there would not open. Showing it waits on the writer's agreement, still to
-  be planned;
+  conversation. Not the conversation itself in the list: it is the writer's
+  (core's admin conversations page shows a conversation only to its owner),
+  and the team sees it only with their agreement, under "See what it's about";
 - **what it is about**: the review's framework version, the section and item,
   and the workspace by name. A report that named a review since deleted or
   purged says "Review no longer available" (likewise a rewrite, and a
-  workspace since deleted). A report about a review is known by what only
-  such a report carries: a `review` or `rewrite` kind, a section or item, or
-  a review-access setting. A request or praise sent from a review, with none
-  of those, reads as about no review once the review is gone;
-- **review access**, granted or not, read as the writer sees it: a grant
-  whose review is gone is off;
+  workspace since deleted). Whether a report named a review is recorded when
+  it is sent (`namedReview`, t-118);
+- **the writer's agreement** (`contextAccess`), granted or not, read as the
+  writer sees it (a grant with nothing left to share is off), with "See what
+  it's about" while it stands (t-118);
 - **its status**, with the note and the date it last moved.
 
 **Never the review's content.** Of the review a report names, the read selects
@@ -305,6 +310,82 @@ so beside the field: write it as you would to them. Who changed a status is
 not recorded: that would be a second person's id on the writer's row, with its
 own export and erasure to answer for, and nothing reads it yet.
 
+## What a report is about, with the writer's agreement (t-118)
+
+An admin often cannot act on "this score is wrong" without seeing what the
+writer saw. **One agreement per report, `contextAccess`, lets the team see
+what it is about**: the review with the writer's copy (the report in its
+`shared` variant), the rewrite a `rewrite` report names, and the feedback
+conversation (owner ruling, 2026-11-29). Support access is not a way round it.
+
+**The writer sees exactly what will be shared, first.** Beside the
+agreement, wherever it is offered, "Show what they'd see" opens it:
+
+| Where                                              | Label                                                                               | Preview                                   |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------- |
+| The form, about a review                           | "The team may see this review and my copy"                                          | `/feedback/preview?kind=…&assessmentId=…` |
+| The conversation's confirm step                    | "…this review, my copy and our conversation", or "…our conversation" with no review | `/feedback/preview?conversationId=…`      |
+| Your feedback, each report with something to share | as above, for what the report has                                                   | `/settings/feedback/{id}/shared`          |
+
+It is off unless the writer turns it on, and they can withdraw it in Your
+feedback. The conversation's confirm step asks afresh, off, whatever the
+form said: there it covered the review and copy, here it covers the
+conversation too. Sending the note as written instead keeps the form's
+agreement. A note sent as written about no review has nothing to share, so
+no checkbox. A conversation is always something to share, review or not.
+
+**One builder, one view.** `lib/app/feedback/context.ts` builds what is
+shown, and `components/app/feedback/feedback-context-view.tsx` draws it, for
+all three:
+
+| Route                                     | Who                 | Answers                                                 |
+| ----------------------------------------- | ------------------- | ------------------------------------------------------- |
+| `GET /api/v1/admin/feedback/{id}/context` | platform admins     | the context while the agreement stands, else the reason |
+| `GET /api/v1/feedback/{id}/context`       | the report's writer | the same, whether or not they have agreed yet           |
+| `GET /api/v1/feedback/preview`            | a writer            | the same for a note not sent yet                        |
+
+Each answers `{ state: 'shown', context }` or `{ state: 'refused', reason }`.
+A refusal is an answer, not an error, so the page can say why (a 404 would
+reach the server page without its reason). The reasons:
+
+- `not_granted` — never turned on; `withdrawn` — turned off;
+- `writer_left` — no longer a member of the workspace it came from, which
+  counts as withdrawing the workspace's review (owner ruling, 2026-11-29),
+  checked on every read. A report that also has its conversation is still
+  shown, with the review and rewrite as unavailable: the conversation is the
+  writer's own, so it is not the workspace's to withdraw. Refused only when
+  nothing else is left;
+- `writer_erased` — the account was erased;
+- `nothing_left` — the review is deleted or purged and there was no
+  conversation.
+
+Only the admin's read needs the agreement; the writer's previews apply every
+other rule, so they never show what the team could not see.
+
+**Only what the report shows travels.** The review goes on the wire as a
+share link serves it (`shareableAssessment`, `lib/app/reports/share/service.ts`):
+the report's fields and the copy, none of the workspace's (no cost, project,
+source, brief or judge-run cost). The model is IP (t-67) and never travels:
+the page that draws the report reads it in process. A review with no report
+yet (running, failed, cancelled) is `not_ready`.
+
+**Read live, never copied.** The review and rewrite are read inside their
+workspace (`runAsOrg`), by the report's own ids, through the reader the
+review's own route uses; the conversation is read in the install org, by its
+id and the writer's. So withdrawal, a deletion and the workspace's retention
+apply at once. The conversation shows what was said, never a tool call.
+
+**The page.** `/admin/feedback/{id}`, linked "See what it's about" from a
+granted report in the inbox: the conversation and rewrite first (they are
+short), then the review, with the section and item reacted to outlined. Each
+read is logged with the admin, the report and which parts were shown, never
+what they say.
+
+**Existing grants were reset.** The migration renamed `reviewAccess` to
+`contextAccess` and turned every grant off, undated: those writers agreed to
+the review alone, and carrying it over would have widened their consent to
+their conversation without asking.
+
 ## Erasure: the report stays, the person goes
 
 Erasing a writer keeps their reports, so the inbox and its counts stay true
@@ -332,11 +413,11 @@ ordinary words out of what the team reads. A detector that fails, or is not regi
 then find nothing and report nothing), throws, which rolls the erasure back
 for the maintenance tick to try again.
 
-**Review access goes with the writer.** The scrub also withdraws every
-grant they gave (`reviewAccess` off, dated now): it was theirs to give and
+**The team's access goes with the writer.** The scrub also withdraws every
+grant they gave (`contextAccess` off, dated now): it was theirs to give and
 take back, and once they are gone nobody can. A writer who leaves a
-workspace keeps their account, so their grant is stored still; t-118, which
-reads it, treats leaving as withdrawal.
+workspace keeps their account, so their grant is stored still; the team's
+read treats leaving as withdrawal (t-118).
 
 **What it cannot find.** Only the name and address the account holds at the
 moment of erasure are known values: a name the writer used before renaming

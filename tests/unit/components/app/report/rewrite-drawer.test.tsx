@@ -213,7 +213,7 @@ describe('RewriteDrawer', () => {
       message: 'It dropped the price.',
       assessmentId: 'asm_1',
       rewriteId: 'rw_old',
-      reviewAccess: false,
+      contextAccess: false,
     });
   });
 
