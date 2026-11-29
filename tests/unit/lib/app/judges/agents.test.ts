@@ -174,9 +174,11 @@ describe('initAppPlatformAgents (the real seam)', () => {
   it("registers the ten agents after core's, replacing no core agent", () => {
     const listed = listPlatformAgents();
     expect(listed.slice(0, CORE_PLATFORM_AGENTS.length)).toEqual(CORE_PLATFORM_AGENTS);
-    expect(listed.slice(CORE_PLATFORM_AGENTS.length).map((d) => d.slug)).toEqual(
-      judgeAgentDefinitions().map((d) => d.slug)
-    );
+    // Then the feedback listener (t-116), which has its own tests.
+    expect(listed.slice(CORE_PLATFORM_AGENTS.length).map((d) => d.slug)).toEqual([
+      ...judgeAgentDefinitions().map((d) => d.slug),
+      'hdtl-feedback-listener',
+    ]);
     const coreSlugs = new Set(CORE_PLATFORM_AGENTS.map((d) => d.slug));
     expect(judgeAgentDefinitions().filter((d) => coreSlugs.has(d.slug))).toEqual([]);
   });

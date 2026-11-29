@@ -21,6 +21,7 @@ import { GetComparisonCapability } from '@/lib/app/mcp/get-comparison';
 import { GetRewriteCapability } from '@/lib/app/mcp/get-rewrite';
 import { QuickScanCapability } from '@/lib/app/mcp/quick-scan';
 import { RewriteDraftCapability } from '@/lib/app/mcp/rewrite-draft';
+import { ProposeFeedbackSummaryCapability } from '@/lib/app/feedback/summary-capability';
 
 export function initAppCapabilities(): void {
   // HowDoesThisLand as MCP tools (t-92, t-93, t-94): `lib/app/mcp/`, `.context/app/mcp.md`.
@@ -31,4 +32,6 @@ export function initAppCapabilities(): void {
   registerAppCapability(new GetComparisonCapability());
   registerAppCapability(new RewriteDraftCapability());
   registerAppCapability(new GetRewriteCapability());
+  // The feedback listener's one tool (t-116): `.context/app/feedback.md`.
+  registerAppCapability(new ProposeFeedbackSummaryCapability());
 }

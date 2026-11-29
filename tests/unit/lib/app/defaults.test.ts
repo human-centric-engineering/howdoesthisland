@@ -40,6 +40,7 @@ import {
   resolveProviderCredential,
 } from '@/lib/orchestration/llm/provider-credentials';
 import { initAppContextContributors } from '@/lib/app/context-contributors';
+import { __resetContextContributorsForTests } from '@/lib/orchestration/chat/context-builder';
 import { initAppNav } from '@/lib/app/admin-nav';
 import { publicNavItems, footerNavItems, footerLegalItems } from '@/lib/app/public-nav';
 import { protectedNavItems } from '@/lib/app/protected-nav';
@@ -298,7 +299,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/capabilities.ts',
     risk: 'a stray capability would be dispatchable on every install',
     // Behavioural reach into the dispatcher is covered by bootstrap-wiring.test.ts.
-    // FORK (HowDoesThisLand): pinned to our seven MCP tools (t-92, t-93, t-94), each
+    // FORK (HowDoesThisLand): pinned to our seven MCP tools (t-92, t-93, t-94) and
+    // the feedback listener's summary tool (t-116), each
     // registered once with no slug override, guard or scope binding. Ledger:
     // .context/app/platform-divergences.md row 2.
     assert: () => {
@@ -317,6 +319,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['get_comparison', undefined],
         ['rewrite_draft', undefined],
         ['get_rewrite', undefined],
+        // FORK (HowDoesThisLand): the feedback listener's one tool (t-116).
+        ['propose_feedback_summary', undefined],
       ]);
     },
   },
@@ -324,7 +328,19 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/context-contributors.ts',
     risk: 'a stray contributor would inject prompt context into every chat turn',
     // Behavioural reach into buildContext is covered by context-builder.test.ts.
-    assert: () => expect(initAppContextContributors()).toBeUndefined(),
+    // FORK (HowDoesThisLand): pinned to our one loader, what a note to the
+    // feedback listener is about (t-116), registered under its own type only.
+    // Ledger: .context/app/platform-divergences.md row 2.
+    // Read from the shared registry itself: a spy on the module misses, since
+    // the seam and `context-builder.ts` import each other.
+    assert: () => {
+      __resetContextContributorsForTests();
+      expect(initAppContextContributors()).toBeUndefined();
+      const registry = (globalThis as { sunriseChatContextContributors?: Map<string, unknown> })
+        .sunriseChatContextContributors;
+      expect([...(registry?.keys() ?? [])]).toEqual(['hdtl-feedback-draft']);
+      __resetContextContributorsForTests();
+    },
   },
   {
     seam: 'lib/app/admin-nav.ts',
@@ -841,7 +857,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // The read triggers the lazy init, so this exercises the REAL file:
       // exactly core's definitions, the same objects, in the same order.
       // FORK (HowDoesThisLand): pinned to core's followed by our nine judges
-      // and the editor (t-17), none replacing a core slug. Ledger:
+      // and the editor (t-17), then the feedback listener (t-116), none
+      // replacing a core slug. Ledger:
       // .context/app/platform-divergences.md row 2.
       const listed = listPlatformAgents();
       listed
@@ -858,6 +875,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'hdtl-judge-audience',
         'hdtl-judge-culture',
         'hdtl-editor',
+        'hdtl-feedback-listener',
       ]);
     },
   },
@@ -1059,7 +1077,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/capability-seed-pairs.ts',
     risk: 'a stray pair fails the capability parity test on every install (for a slug no seed writes it is a pair nothing wrote, for a slug core already pairs a duplicate), and a stray unchecked seed switches the parity checks off for that seed',
     assert: () => {
-      // FORK (HowDoesThisLand): pinned to our seven MCP tools' pairs (t-92, t-93, t-94).
+      // FORK (HowDoesThisLand): pinned to our seven MCP tools' pairs (t-92, t-93, t-94),
+      // then the feedback listener's summary tool (t-116).
       // Ledger: .context/app/platform-divergences.md row 2.
       expect(APP_CAPABILITY_PAIRS.map((p) => [p.slug, p.instance.constructor.name])).toEqual([
         ['quick_scan', 'QuickScanCapability'],
@@ -1069,6 +1088,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['get_comparison', 'GetComparisonCapability'],
         ['rewrite_draft', 'RewriteDraftCapability'],
         ['get_rewrite', 'GetRewriteCapability'],
+        ['propose_feedback_summary', 'ProposeFeedbackSummaryCapability'],
       ]);
       expect(APP_UNCHECKED_SEEDS).toEqual({});
     },
@@ -1159,7 +1179,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'tests/unit/lib/app/prototype-guard.test.ts',
         'tests/unit/scripts/app/baseline/fixtures.test.ts',
       ]);
-      expect(appOwnerlessSurfaceExceptions).toEqual([]);
+      // FORK (HowDoesThisLand): pinned to our one exception, the feedback
+      // conversation's own-row reads (t-116). Ledger: .context/app/platform-divergences.md row 2.
+      expect(appOwnerlessSurfaceExceptions.map((e) => [e.path, e.disposition])).toEqual([
+        ['lib/app/feedback/conversation.ts', 'by-design'],
+      ]);
     },
   },
 ];

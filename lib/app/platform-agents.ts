@@ -47,9 +47,12 @@
  * Full guide: .context/orchestration/platform-agents.md
  */
 import { judgeAgentDefinitions } from '@/lib/app/judges/agents';
+import { FEEDBACK_LISTENER_AGENT } from '@/lib/app/feedback/listener';
 import { registerPlatformAgent } from '@/lib/orchestration/agents/platform-agents';
 
 export function initAppPlatformAgents(): void {
   // The nine judges and the editor, one instance per workspace (t-17, D17).
   for (const definition of judgeAgentDefinitions()) registerPlatformAgent(definition);
+  // The feedback listener, the install org's only (t-116, `.context/app/feedback.md`).
+  registerPlatformAgent(FEEDBACK_LISTENER_AGENT);
 }
