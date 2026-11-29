@@ -183,15 +183,13 @@ describe('PUT /api/v1/admin/feedback/{id}/calibration', () => {
 
   it('stores nothing of the review: only the mark, the note and the date', async () => {
     mockGetSession.mockResolvedValue(session('ADMIN'));
-    db.findUnique
-      .mockResolvedValueOnce(row() as never)
-      .mockResolvedValueOnce(
-        row({
-          calibrationCandidate: true,
-          calibrationNote: NOTE,
-          calibrationMarkedAt: MARKED,
-        }) as never
-      );
+    db.findUnique.mockResolvedValueOnce(row() as never).mockResolvedValueOnce(
+      row({
+        calibrationCandidate: true,
+        calibrationNote: NOTE,
+        calibrationMarkedAt: MARKED,
+      }) as never
+    );
 
     await put({ note: NOTE });
 
