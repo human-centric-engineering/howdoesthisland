@@ -1,0 +1,112 @@
+# Feedback
+
+Most writers who think a review missed the point never say so: `/contact` is
+the only way to reach us, and it is a long way from the report. Feedback
+gives them a way to tell the HowDoesThisLand team that a review or rewrite
+doesn't land, what they want next, or what broke, right where it happens
+(f-feedback).
+
+This page covers **the report and the writer's routes** (t-114). The
+"Doesn't land with me" control and the Feedback entry (t-115), the feedback
+conversation (t-116), the admin inbox (t-117), the review behind a report
+(t-118) and calibration candidates (t-119) add their sections as they land.
+
+## The report
+
+`FeedbackReport` (`prisma/schema/app.prisma`, `app_feedback_report`):
+
+| Field                   | What it holds                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`                  | `review` (the review doesn't land), `rewrite` (a rewrite got it wrong), `request`, `bug`, `praise`, `other`.                         |
+| `assessmentId`          | The review it is about, or none: a request from anywhere in the app, or a review since deleted or purged.                            |
+| `rewriteId`             | The rewrite it is about, always one of `assessmentId`'s.                                                                             |
+| `section`, `item`       | Which part of the report: the section's id (`verdict`, `recommendations`…) and the report's own key for the item (`rec-3`, `ethos`). |
+| `message`               | What the writer wrote, as they wrote it.                                                                                             |
+| `summary`               | The summary they confirmed at the end of a feedback conversation (t-116).                                                            |
+| `conversationId`        | That conversation, in core's `AiConversation`.                                                                                       |
+| `reviewAccess`          | Whether the team may look at the review behind it. Off unless the writer says so, and only with a review.                            |
+| `reviewAccessChangedAt` | When that last changed.                                                                                                              |
+| `status`                | `new`, `triaged`, `actioned`, `wont_do`. Only the inbox moves it (t-117).                                                            |
+| `userId`, `workspaceId` | Who sent it, and the workspace they sent it from.                                                                                    |
+
+A section or item is keyed on the report's ids, never on a section's
+number, which shifts when an empty section is left out
+(`components/app/report/report.tsx`).
+
+### Whose it is
+
+Feedback is sent to the platform, not kept by the workspace. So:
+
+- **It has no `orgId`.** It is `userOwned` (`lib/app/tenancy-classification.ts`),
+  with no row isolation. Every writer route scopes it by `userId` in the query,
+  and another writer's report reads as not found. The owner layer enforces the
+  same (`lib/app/owner-classification.ts`, `personal`, `enforced`). A platform
+  admin is not narrowed and reads them all.
+- **A review it names must be in the workspace the writer is acting in.** It
+  is read in that workspace before the report is stored, so another
+  workspace's id is 404.
+- **It outlives the writer, the workspace and the conversation** (owner,
+  2026-11-29). `userId`, `workspaceId` and `conversationId` are hand-written
+  FKs, `ON DELETE SET NULL`, with drift probes in `lib/app/db-drift.ts`.
+  `assessmentId` and `rewriteId` are Prisma relations, `SetNull` too.
+
+## Routes
+
+| Route                         | What it does                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `POST /api/v1/feedback`       | Send a report. Answers it, 201.                                                              |
+| `GET /api/v1/feedback`        | The caller's own reports, from every workspace, newest first, at most 200.                   |
+| `PATCH /api/v1/feedback/{id}` | `{ reviewAccess }`: grant or withdraw the team's access to the review. Nothing else changes. |
+
+A browser session only. An API key is 403: feedback is a person's, and a key
+is a workspace's integration. Sending is free: no CopyCredits.
+
+`POST` takes `{ kind, message, assessmentId?, rewriteId?, section?, item?,
+reviewAccess? }`. A rewrite, a section, an item or review access needs an
+`assessmentId` (400 otherwise). Errors: 404 for a review not in this
+workspace, or a rewrite not of it; 429 past `FEEDBACK_REPORTS_PER_HOUR` (30)
+from one writer (`lib/app/feedback/limiter.ts`, in memory like the app's
+other per-user caps). The route logs that a report arrived, never what it
+says.
+
+`PATCH` setting what is already set changes nothing, the date included.
+Granting access on a report with no review is 409 `NO_REVIEW_TO_SHARE`.
+
+## Erasure: the report stays, the person goes
+
+Erasing a writer keeps their reports, so the inbox and its counts stay true
+(owner, 2026-11-29). `userId` sets null with the user row, which drops the
+link but not the words, so first `lib/app/feedback/erasure.ts`, the app's
+erasure hook (`lib/app/erasure.ts`), scrubs each report's `message` and
+`summary` inside the erasure transaction, replacing with `[removed]`:
+
+- the writer's name, and the parts of it that follow it (a surname alone);
+- their email address;
+- any email address or phone number at all.
+
+It finds them through the privacy registry (`runPrivacyDetectors`, the
+`core.rules` and `core.known-values` tiers), so an app's replacement of
+either applies. It does not guess at other names (`core.lists`): a customer
+the writer named is not the person being erased, and guessing would cut
+ordinary words out of what the team reads. A detector that fails throws,
+which rolls the erasure back for the maintenance tick to try again.
+
+Their feedback conversations go by core's cascade on `AiConversation.userId`,
+and `conversationId` sets null with them.
+
+No `STALE_WRITERS` entry: that list is for columns core's erasure scrubs, and
+only `createFeedback` writes these, so no copy can be put back stale.
+
+**Export:** a writer's reports are in their subject export
+(`lib/app/data-export.ts`, section `feedback`). There is no org export entry:
+the model has no `orgId`, and a member's feedback to the platform is theirs,
+not the workspace's.
+
+**Smoke** against the dev database, as the restricted app role:
+
+```
+npx tsx --env-file=.env.local scripts/app/smoke-feedback-erasure.ts
+```
+
+It erases a writer, then their workspace, and checks the report outlives
+both, scrubbed, while another writer's report that names them is untouched.
