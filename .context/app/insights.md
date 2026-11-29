@@ -131,3 +131,7 @@ reviews kept nowhere (`store: false`, which leave no row) are counted actions
   that the lift picks the original and the best draft.
 - `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before
   deleting, and a one-day window loses no day. A failed pass still purges.
+- `tests/unit/app/api/v1/{assessments,comparisons,batches}/routes.test.ts`:
+  deleting a review, comparison or batch records its facts while the row
+  still exists; and a comparison marks the original that joined as it was
+  (`reused`).
