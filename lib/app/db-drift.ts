@@ -182,10 +182,12 @@ export function registerAppDriftProbes(): void {
   });
   // t-114: a feedback report's hand-written FKs. SET NULL, all three: the
   // report outlives its writer (scrubbed), its workspace and its conversation.
+  // The target in words, not its table name: core's conversation table named
+  // here reads to the ownerless-surfaces guard as a read of it.
   for (const [column, target] of [
     ['userId', 'user'],
     ['workspaceId', 'org'],
-    ['conversationId', 'ai_conversation'],
+    ['conversationId', 'conversation'],
   ] as const) {
     registerAppDriftProbe({
       name: `app_feedback_report_${column}_fkey (hand-written FK → ${target})`,

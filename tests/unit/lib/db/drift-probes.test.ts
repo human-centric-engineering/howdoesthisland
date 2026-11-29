@@ -462,6 +462,10 @@ describe('shipped lib/app/db-drift.ts scaffold', () => {
       // FORK (HowDoesThisLand): a coaching fact's saver, and its reach CHECK (t-109).
       'app_coaching_fact_createdByUserId_fkey (hand-written FK → user)',
       'app_coaching_fact_reach_project (projectId set exactly for project reach)',
+      // FORK (HowDoesThisLand): a feedback report's writer, workspace and conversation (t-114).
+      'app_feedback_report_userId_fkey (hand-written FK → user)',
+      'app_feedback_report_workspaceId_fkey (hand-written FK → org)',
+      'app_feedback_report_conversationId_fkey (hand-written FK → conversation)',
       // FORK (HowDoesThisLand): a content row with no text only for a page not yet fetched (t-101).
       'app_content_text_pending_fetch (text missing only for a page not yet fetched)',
     ]);
