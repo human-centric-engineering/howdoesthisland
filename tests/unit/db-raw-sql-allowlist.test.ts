@@ -116,6 +116,20 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     calls: 1,
     why: "making a workspace's webhook counts its subscriptions and writes the new one under `pg_advisory_xact_lock(hashtext(key))`, keyed on the workspace's id, so two made at once cannot both pass the cap of ten (t-99). Prisma has no call for it, and it touches no table, so RLS has nothing to filter",
   },
+  // FORK (HowDoesThisLand): the feedback inbox's versioned status change (t-117).
+  // Ledger: .context/app/platform-divergences.md row 19.
+  {
+    file: 'lib/app/feedback/admin.ts',
+    calls: 1,
+    why: "a platform admin's status change locks the report with `SELECT … FOR NO KEY UPDATE` and checks its version (`If-Match`) in the transaction that writes, so a page loaded before another admin's save, or before erasure scrubbed the note, is refused rather than written over it (t-117). Prisma has no row lock; it reads `app_feedback_report` by id, a `userOwned` table with no `orgId` and no RLS policy, read deliberately as the system by a platform admin",
+  },
+  // FORK (HowDoesThisLand): erasure locks a writer's feedback before scrubbing it (t-117).
+  // Ledger: .context/app/platform-divergences.md row 19.
+  {
+    file: 'lib/app/feedback/erasure.ts',
+    calls: 1,
+    why: "erasure locks the erased writer's feedback reports with `SELECT … FOR NO KEY UPDATE` before reading them to scrub, so the inbox's versioned status change is ordered against it and the scrub never writes over a note saved after it read (t-117). Prisma has no row lock; it reads `app_feedback_report` by `userId` inside the erasure transaction, a `userOwned` table with no `orgId` and no RLS policy",
+  },
   // FORK (HowDoesThisLand): the budget check's per-workspace lock (t-50, t-81).
   // Ledger: .context/app/platform-divergences.md.
   {
