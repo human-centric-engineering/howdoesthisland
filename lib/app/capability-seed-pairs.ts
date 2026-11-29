@@ -32,6 +32,8 @@ import { GetComparisonCapability } from '@/lib/app/mcp/get-comparison';
 import { GetRewriteCapability } from '@/lib/app/mcp/get-rewrite';
 import { QuickScanCapability } from '@/lib/app/mcp/quick-scan';
 import { RewriteDraftCapability } from '@/lib/app/mcp/rewrite-draft';
+import { ProposeFeedbackSummaryCapability } from '@/lib/app/feedback/summary-capability';
+import { PROPOSE_SUMMARY_SLUG } from '@/lib/app/feedback/wire';
 
 /** One capability slug and the class whose definition its seed must write. */
 export interface AppCapabilityPair {
@@ -64,6 +66,8 @@ export const APP_CAPABILITY_PAIRS: readonly AppCapabilityPair[] = [
   { slug: 'get_comparison', instance: new GetComparisonCapability() },
   { slug: 'rewrite_draft', instance: new RewriteDraftCapability() },
   { slug: 'get_rewrite', instance: new GetRewriteCapability() },
+  // `prisma/seeds/app-howdoesthisland/004-feedback-listener.ts` (t-116).
+  { slug: PROPOSE_SUMMARY_SLUG, instance: new ProposeFeedbackSummaryCapability() },
 ];
 
 /**

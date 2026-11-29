@@ -965,8 +965,9 @@ model FeedbackReport {
   /// The summary the writer confirmed at the end of a feedback conversation (t-116).
   summary               String?
   /// That conversation. FK → ai_conversation, ON DELETE SET NULL (hand-written:
-  /// core's table): erasing the writer deletes it and keeps the report.
-  conversationId        String?
+  /// core's table): erasing the writer deletes it and keeps the report. One
+  /// report per conversation (t-116).
+  conversationId        String?        @unique
   /// Whether the writer lets the HowDoesThisLand team look at the review behind
   /// it. Off unless they say so; only with `assessmentId`.
   reviewAccess          Boolean        @default(false)

@@ -525,6 +525,9 @@ describe('the route registry', () => {
       'GET /api/v1/feedback',
       'PATCH /api/v1/feedback/{id}',
       'POST /api/v1/feedback',
+      // The feedback conversation (t-116).
+      'POST /api/v1/feedback/conversation',
+      'POST /api/v1/feedback/conversation/{id}/report',
     ]);
     for (const route of ours) expect(route.auth).toEqual({ who: 'signed-in', apiKeyScope: null });
   });

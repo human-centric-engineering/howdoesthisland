@@ -70,9 +70,13 @@ import {
   updateFactSchema,
 } from '@/lib/app/coaching/wire';
 import {
+  FEEDBACK_TURN_CAP,
+  confirmFeedbackSchema,
   createFeedbackSchema,
   feedbackParamSchema,
   feedbackReportSchema,
+  feedbackTurnEventSchema,
+  feedbackTurnSchema,
   updateFeedbackSchema,
 } from '@/lib/app/feedback/wire';
 import {
@@ -1209,6 +1213,44 @@ export const APP_ROUTES: readonly RouteContract[] = [
     auth: SIGNED_IN,
     request: { params: feedbackParamSchema, body: updateFeedbackSchema },
     response: { status: 200, data: feedbackReportSchema },
+  },
+  // The feedback conversation (t-116).
+  {
+    method: 'POST',
+    path: '/api/v1/feedback/conversation',
+    summary: `Talk a note through with the feedback listener before sending it. \`{ draft }\` (what \`POST /api/v1/feedback\` takes) starts a conversation, its note the first message; \`{ conversationId, message }\` takes the next turn, up to ${FEEDBACK_TURN_CAP} in all. Answers the listener's reply as Server-Sent Events; a summary it proposes arrives as a \`capability_result\` from \`propose_feedback_summary\` and ends the turn. The HowDoesThisLand platform pays for it, not the workspace. Free.`,
+    auth: SIGNED_IN,
+    request: { body: feedbackTurnSchema },
+    errors: [
+      {
+        status: 409,
+        code: 'FEEDBACK_TURN_CAP',
+        description: `The writer has taken this conversation's ${FEEDBACK_TURN_CAP} turns. Send the note with \`POST /api/v1/feedback\` instead.`,
+      },
+      {
+        status: 503,
+        code: 'FEEDBACK_LISTENER_UNAVAILABLE',
+        description:
+          'The feedback listener is not set up on this install, or is switched off. Send the note with `POST /api/v1/feedback` instead.',
+      },
+    ],
+    response: { status: 200, data: feedbackTurnEventSchema, stream: 'sse' },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/feedback/conversation/{id}/report',
+    summary:
+      "Send the feedback a conversation was about, with the summary you confirmed (as proposed, or edited) and the conversation linked. What it is about and the note itself are the conversation's; only the summary and review access come from the request. One report per conversation.",
+    auth: SIGNED_IN,
+    request: { params: feedbackParamSchema, body: confirmFeedbackSchema },
+    errors: [
+      {
+        status: 409,
+        code: 'FEEDBACK_ALREADY_SENT',
+        description: 'This conversation has already made its report.',
+      },
+    ],
+    response: { status: 201, data: feedbackReportSchema },
   },
   // Share links (t-32).
   {

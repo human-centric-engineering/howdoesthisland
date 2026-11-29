@@ -15,7 +15,7 @@ import type { FeedbackKind, FeedbackReport, FeedbackStatus } from '@prisma/clien
 import { APIError, NotFoundError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { lockSubjects } from '@/lib/privacy/erased-subjects';
-import { isForeignKeyFailure } from '@/lib/app/assessments/prisma-errors';
+import { isForeignKeyFailure, isUniqueFailure } from '@/lib/app/assessments/prisma-errors';
 import { requireOrgId } from '@/lib/tenancy/context';
 import {
   MAX_LISTED_REPORTS,
@@ -74,7 +74,7 @@ export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
 }
 
 /** Refuse a review, or a rewrite of it, that is not in `orgId`. */
-async function assertTargetInWorkspace(
+export async function assertTargetInWorkspace(
   orgId: string,
   assessmentId: string,
   rewriteId: string | undefined
@@ -106,7 +106,12 @@ async function assertTargetInWorkspace(
  */
 export async function createFeedback(
   userId: string,
-  body: CreateFeedbackBody
+  body: CreateFeedbackBody,
+  /**
+   * The conversation it came out of, and the summary the writer confirmed
+   * there (t-116). One report per conversation: a second is refused (409).
+   */
+  conversation?: { id: string; summary: string }
 ): Promise<FeedbackReportWire> {
   const workspaceId = requireOrgId();
   if (body.assessmentId) {
@@ -133,12 +138,15 @@ export async function createFeedback(
           item: body.item ?? null,
           reviewAccess,
           reviewAccessChangedAt: reviewAccess ? new Date() : null,
+          summary: conversation?.summary ?? null,
+          conversationId: conversation?.id ?? null,
         },
       });
     })
     // The review, its rewrite or the workspace deleted since the check above:
     // the insert's foreign key refuses it, and it reads as not found.
     .catch((err: unknown) => {
+      if (conversation && isUniqueFailure(err)) throw new FeedbackAlreadySentError();
       if (isForeignKeyFailure(err)) {
         throw new NotFoundError('The review or workspace this feedback names no longer exists');
       }
@@ -212,6 +220,14 @@ async function assertCanGrant(row: FeedbackReport): Promise<void> {
 }
 
 /** 409 `NOT_IN_REVIEW_WORKSPACE`: grant access from the workspace the review is in. */
+/** 409: this conversation already made its report (t-116). */
+export class FeedbackAlreadySentError extends APIError {
+  constructor() {
+    super('This conversation’s feedback has already been sent', 'FEEDBACK_ALREADY_SENT', 409);
+    this.name = 'FeedbackAlreadySentError';
+  }
+}
+
 export class NotInReviewWorkspaceError extends APIError {
   constructor() {
     super(

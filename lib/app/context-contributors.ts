@@ -13,6 +13,12 @@
  *
  * Full guide + example: CUSTOMIZATION.md §4 · .context/orchestration/chat.md
  */
+import { registerContextContributor } from '@/lib/orchestration/chat/context-builder';
+import { FEEDBACK_DRAFT_CONTEXT } from '@/lib/app/feedback/listener';
+import { feedbackDraftContext } from '@/lib/app/feedback/conversation';
+
 export function initAppContextContributors(): void {
-  // No app context contributors by default.
+  // What a writer's note to the feedback listener is about (t-116,
+  // `.context/app/feedback.md`).
+  registerContextContributor(FEEDBACK_DRAFT_CONTEXT, feedbackDraftContext);
 }

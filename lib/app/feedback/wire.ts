@@ -165,3 +165,103 @@ export const feedbackReportSchema = z.object({
 });
 
 export type FeedbackReportWire = z.infer<typeof feedbackReportSchema>;
+
+// ─── The feedback conversation (t-116) ──────────────────────────────────────
+
+/** The feedback listener's one tool: hand the writer a summary to confirm. */
+export const PROPOSE_SUMMARY_SLUG = 'propose_feedback_summary';
+
+/**
+ * The most turns a writer may take in one conversation, the note included.
+ * Past it the dialog offers to send the note as written: a conversation that
+ * has not reached a summary in eight turns will not, and each turn is the
+ * platform's spend.
+ */
+export const FEEDBACK_TURN_CAP = 8;
+
+/** The longest a confirmed summary may be, in characters. */
+export const MAX_FEEDBACK_SUMMARY = 2000;
+
+/** The longest one turn of the writer's in a feedback conversation may be. */
+export const MAX_FEEDBACK_TURN = 2000;
+
+/**
+ * What a note is about, without the note: the fields of a report a
+ * conversation fixes when it starts, held as its `contextId`. Read back by
+ * the listener's context and when the summary is confirmed.
+ */
+export const feedbackAboutSchema = z
+  .object({
+    kind: feedbackKindSchema,
+    assessmentId: id.optional(),
+    rewriteId: id.optional(),
+    section: reportSectionSchema.optional(),
+    item: reportItemSchema.optional(),
+  })
+  .strict();
+
+export type FeedbackAboutWire = z.infer<typeof feedbackAboutSchema>;
+
+/**
+ * One turn of a feedback conversation: the first carries the draft (its note
+ * is the writer's opening message, and review access waits for the
+ * confirmation), every later one the conversation and what the writer says.
+ */
+export const feedbackTurnSchema = z.union([
+  z.object({ draft: createFeedbackSchema }).strict(),
+  z
+    .object({
+      conversationId: id,
+      message: z.string().trim().min(1).max(MAX_FEEDBACK_TURN),
+    })
+    .strict(),
+]);
+
+export type FeedbackTurnBody = z.infer<typeof feedbackTurnSchema>;
+
+/** The writer confirms a summary, as proposed or as they edited it. */
+export const confirmFeedbackSchema = z
+  .object({
+    summary: z.string().trim().min(1).max(MAX_FEEDBACK_SUMMARY),
+    reviewAccess: z.boolean().optional(),
+  })
+  .strict();
+
+export type ConfirmFeedbackBody = z.infer<typeof confirmFeedbackSchema>;
+
+/** What the listener's `propose_feedback_summary` answers, as the stream carries it. */
+export const proposedSummarySchema = z.object({
+  success: z.literal(true),
+  data: z.object({ summary: z.string().min(1).max(MAX_FEEDBACK_SUMMARY) }),
+});
+
+/**
+ * The events a feedback conversation's stream carries, as the API documents
+ * them: core's chat events (`components/admin/orchestration/chat/chat-events.ts`
+ * reads them all), with the one tool result the listener can send typed.
+ */
+export const feedbackTurnEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('start'),
+    conversationId: z.string(),
+    messageId: z.string().optional(),
+  }),
+  z.object({ type: z.literal('content'), delta: z.string() }),
+  z.object({ type: z.literal('content_reset'), reason: z.string().optional() }),
+  z.object({ type: z.literal('status'), message: z.string() }),
+  z.object({
+    type: z.literal('capability_result'),
+    capabilitySlug: z.literal(PROPOSE_SUMMARY_SLUG),
+    result: proposedSummarySchema,
+  }),
+  z.object({ type: z.literal('warning'), code: z.string().optional(), message: z.string() }),
+  z.object({
+    type: z.literal('budget_exceeded_per_turn'),
+    code: z.literal('budget_exceeded_per_turn'),
+    message: z.string(),
+    usedUsd: z.number(),
+    limitUsd: z.number(),
+  }),
+  z.object({ type: z.literal('error'), code: z.string(), message: z.string() }),
+  z.object({ type: z.literal('done'), finishReason: z.string().optional() }),
+]);
