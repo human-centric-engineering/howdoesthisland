@@ -377,6 +377,13 @@ describe('PATCH /api/v1/admin/feedback/{id}', () => {
     expect(db.updateMany).not.toHaveBeenCalled();
   });
 
+  it('answers 404 for an id that cannot be a report’s, reading nothing', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+
+    expect((await patch({ status: 'triaged' }, 'x'.repeat(65))).status).toBe(404);
+    expect(db.findUnique).not.toHaveBeenCalled();
+  });
+
   it('answers 404 for a report deleted between the read and the write', async () => {
     db.updateMany.mockResolvedValue({ count: 0 });
     mockGetSession.mockResolvedValue(session('ADMIN'));
