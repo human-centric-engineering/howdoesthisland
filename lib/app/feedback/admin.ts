@@ -19,7 +19,13 @@ import { assertCurrentVersion, recordVersion } from '@/lib/api/record-version';
 import { prisma } from '@/lib/db/client';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { likeLiteral } from '@/lib/app/credits/admin';
-import { KIND_FROM_DB, KIND_TO_DB, STATUS_FROM_DB, STATUS_TO_DB } from '@/lib/app/feedback/reports';
+import {
+  hasSomethingToShare,
+  KIND_FROM_DB,
+  KIND_TO_DB,
+  STATUS_FROM_DB,
+  STATUS_TO_DB,
+} from '@/lib/app/feedback/reports';
 import {
   ADMIN_FEEDBACK_LIST_LIMIT,
   reportSectionSchema,
@@ -52,21 +58,12 @@ function versionLabel(version: { version: string; framework: { name: string } })
 }
 
 /**
- * Whether a report named a review when it was sent. Once the review is
- * deleted or purged `assessmentId` is null, so this reads what only a report
- * about a review carries: a `review` or `rewrite` kind, a section or item, or
- * a review-access setting. A request or praise sent from a review, with none
- * of those, reads as about no review once the review is gone.
+ * Whether a report named a review when it was sent, recorded then
+ * (`namedReview`, t-118), so a review since deleted or purged reads as no
+ * longer available rather than as never named.
  */
 function namedAReview(row: FeedbackReport): boolean {
-  return (
-    row.assessmentId !== null ||
-    row.kind === 'REVIEW' ||
-    row.kind === 'REWRITE' ||
-    row.section !== null ||
-    row.item !== null ||
-    row.reviewAccessChangedAt !== null
-  );
+  return row.assessmentId !== null || row.namedReview;
 }
 
 function toAdminView(row: InboxRow, workspaces: Map<string, string>): AdminFeedbackReport {
@@ -98,7 +95,7 @@ function toAdminView(row: InboxRow, workspaces: Map<string, string>): AdminFeedb
           : null,
     },
     // As the writer sees it: a grant whose review is gone reads as off.
-    reviewAccess: row.reviewAccess && row.assessmentId !== null,
+    contextAccess: row.contextAccess && hasSomethingToShare(row),
     conversationId: row.conversationId,
     status: STATUS_FROM_DB[row.status],
     statusNote: row.statusNote,

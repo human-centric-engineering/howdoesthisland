@@ -132,7 +132,7 @@ export function findListener(
  * talked enough notes through would be refused every new conversation for
  * good. A writer has one conversation open at a time; one in a second tab is
  * archived when the next starts, and can then still be confirmed, not
- * continued. Archived conversations stay on the admin conversations page.
+ * continued. An archived conversation is kept, not deleted.
  */
 export async function archiveListenerConversations(
   userId: string,

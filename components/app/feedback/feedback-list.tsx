@@ -21,6 +21,7 @@ import { useSaveFailure } from '@/lib/hooks/use-save-failure';
 import {
   MAX_LISTED_REPORTS,
   feedbackReportSchema,
+  yourFeedbackSharedPath,
   type FeedbackReportWire,
 } from '@/lib/app/feedback/wire';
 import { Label } from '@/components/ui/label';
@@ -28,7 +29,13 @@ import { Switch } from '@/components/ui/switch';
 import { ClientDate } from '@/components/ui/client-date';
 import { FieldHelp } from '@/components/ui/field-help';
 import { SaveError } from '@/components/forms/form-error';
-import { FEEDBACK_PAGE, KIND_SHORT, feedbackItemEndpoint } from '@/components/app/feedback/schemas';
+import {
+  FEEDBACK_PAGE,
+  KIND_SHORT,
+  SHOW_WHAT_THEY_SEE,
+  contextAccessLabel,
+  feedbackItemEndpoint,
+} from '@/components/app/feedback/schemas';
 
 const STATUS_LABEL: Readonly<Record<FeedbackReportWire['status'], string>> = {
   new: 'Not read yet',
@@ -99,7 +106,7 @@ export function FeedbackList({
    */
   const [failedFor, setFailedFor] = useState<string | null>(null);
 
-  const setAccess = async (report: FeedbackReportWire, reviewAccess: boolean) => {
+  const setAccess = async (report: FeedbackReportWire, contextAccess: boolean) => {
     if (failedFor === null || failedFor === report.id) {
       save.clear();
       setFailedFor(null);
@@ -108,7 +115,7 @@ export function FeedbackList({
     try {
       const updated = feedbackReportSchema.parse(
         await apiClient.patch<unknown>(feedbackItemEndpoint(report.id), {
-          body: { reviewAccess },
+          body: { contextAccess },
         })
       );
       setReports((list) => list.map((r) => (r.id === updated.id ? updated : r)));
@@ -159,29 +166,48 @@ export function FeedbackList({
                 <span>{STATUS_LABEL[r.status]}</span>
               </p>
               <p className="whitespace-pre-wrap">{shownText(r)}</p>
-              {r.assessmentId ? (
+              {r.assessmentId || r.conversationId ? (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                  <ReviewLink assessmentId={r.assessmentId} place={place} />
+                  {r.assessmentId ? (
+                    <ReviewLink assessmentId={r.assessmentId} place={place} />
+                  ) : null}
                   <div className="flex items-center gap-2">
                     <Switch
                       id={switchId}
-                      checked={r.reviewAccess}
-                      // On, it can always be turned off; off, only where a grant can work.
-                      disabled={busy.has(r.id) || (!r.reviewAccess && place.kind !== 'here')}
+                      checked={r.contextAccess}
+                      // On, it can always be turned off. Off, a report naming a
+                      // review only where a grant can work; one with only a
+                      // conversation from anywhere (t-118).
+                      disabled={
+                        busy.has(r.id) ||
+                        (!r.contextAccess && r.assessmentId !== null && place.kind !== 'here')
+                      }
                       onCheckedChange={(on) => void setAccess(r, on)}
                     />
                     <Label htmlFor={switchId} className="font-normal">
-                      The team may look at this review
+                      {contextAccessLabel({
+                        review: r.assessmentId !== null,
+                        conversation: r.conversationId !== null,
+                      })}
                     </Label>
                     <FieldHelp
-                      title="Letting the team look at this review"
-                      ariaLabel="About review access"
+                      title="Letting the team see this"
+                      ariaLabel="About the team’s access"
                     >
-                      On, the HowDoesThisLand team may open the review, your copy and its report, to
-                      understand your note. Off, they read your note and nothing else. Turn it on
-                      from the workspace the review is in.
+                      On, the HowDoesThisLand team may see what this feedback is about
+                      {r.assessmentId ? ': the review, your copy and its report' : ''}
+                      {r.conversationId
+                        ? r.assessmentId
+                          ? ', and the conversation'
+                          : ': the conversation'
+                        : ''}
+                      , to understand your note. Off, they read your note and nothing else.
+                      {r.assessmentId ? ' Turn it on from the workspace the review is in.' : ''}
                     </FieldHelp>
                   </div>
+                  <Link href={yourFeedbackSharedPath(r.id)} className="underline">
+                    {SHOW_WHAT_THEY_SEE}
+                  </Link>
                 </div>
               ) : null}
             </li>

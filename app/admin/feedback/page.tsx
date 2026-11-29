@@ -44,8 +44,9 @@ export default async function FeedbackInboxPage({
               conversation carries the summary the writer confirmed.
             </p>
             <p className="mt-2">
-              The review behind a report is never shown here. Review access says whether the writer
-              lets the team look at it.
+              The review, the copy and the conversation behind a report are never shown in this
+              list. The writer&rsquo;s agreement says whether they let the team see them, and
+              &ldquo;See what it&rsquo;s about&rdquo; opens them while it stands.
             </p>
           </FieldHelp>
         </h1>

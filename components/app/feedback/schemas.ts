@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import {
+  FEEDBACK_PREVIEW_PATH,
   feedbackReportSchema,
   type CreateFeedbackBody,
   type FeedbackKindWire,
@@ -69,11 +70,11 @@ export function kindsFor(about: FeedbackAbout | null): FeedbackKindWire[] {
   return about.rewriteId ? ['rewrite', 'review', ...anywhere] : ['review', ...anywhere];
 }
 
-/** What the form asks: the kind, the note, and review access. */
+/** What the form asks: the kind, the note, and whether the team may see what it is about. */
 export interface FeedbackDraft {
   kind: FeedbackKindWire;
   message: string;
-  reviewAccess: boolean;
+  contextAccess: boolean;
 }
 
 /** What is sent, for what the report is about. Only a `rewrite` report names its rewrite. */
@@ -89,6 +90,48 @@ export function feedbackBody(
     ...(about.section ? { section: about.section } : {}),
     ...(about.item ? { item: about.item } : {}),
     ...(draft.kind === 'rewrite' && about.rewriteId ? { rewriteId: about.rewriteId } : {}),
-    reviewAccess: draft.reviewAccess,
+    contextAccess: draft.contextAccess,
   };
+}
+
+/**
+ * The agreement's label, for what there is to share (t-118): the review and
+ * the copy behind it, the conversation, or both.
+ */
+export function contextAccessLabel({
+  review,
+  conversation,
+}: {
+  review: boolean;
+  conversation: boolean;
+}): string {
+  if (review && conversation) return 'The team may see this review, my copy and our conversation';
+  if (review) return 'The team may see this review and my copy';
+  return 'The team may see our conversation';
+}
+
+/** What it opens, said under the agreement wherever it is offered. */
+export const SHOW_WHAT_THEY_SEE = 'Show what they’d see';
+
+/**
+ * The preview of a note not sent yet: what it is about, or the conversation
+ * it is being talked through in, which holds that already.
+ */
+export function previewHref(
+  target: { conversationId: string } | { kind: FeedbackKindWire; about: FeedbackAbout | null }
+): string {
+  const query = new URLSearchParams();
+  if ('conversationId' in target) {
+    query.set('conversationId', target.conversationId);
+  } else {
+    query.set('kind', target.kind);
+    const { about } = target;
+    if (about) {
+      query.set('assessmentId', about.assessmentId);
+      if (about.section) query.set('section', about.section);
+      if (about.item) query.set('item', about.item);
+      if (target.kind === 'rewrite' && about.rewriteId) query.set('rewriteId', about.rewriteId);
+    }
+  }
+  return `${FEEDBACK_PREVIEW_PATH}?${query.toString()}`;
 }

@@ -115,7 +115,8 @@ export async function scrubIdentifyingDetails(
 
 /**
  * Scrub every report of `userId`'s, inside the erasure transaction, and
- * withdraw the review access each gave. The grant was the writer's to give
+ * withdraw the team's access each gave (t-118: to the review, its copy and the
+ * conversation). The grant was the writer's to give
  * and to take back; once they are gone nobody can, so it goes with them.
  */
 export async function scrubFeedbackOf(
@@ -131,7 +132,7 @@ export async function scrubFeedbackOf(
   await tx.$queryRaw`SELECT id FROM app_feedback_report WHERE "userId" = ${userId} FOR NO KEY UPDATE`;
   const reports = await tx.feedbackReport.findMany({
     where: { userId },
-    select: { id: true, message: true, summary: true, statusNote: true, reviewAccess: true },
+    select: { id: true, message: true, summary: true, statusNote: true, contextAccess: true },
   });
   if (reports.length === 0) return;
   const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
@@ -145,14 +146,16 @@ export async function scrubFeedbackOf(
       report.statusNote === null ? null : await scrubIdentifyingDetails(report.statusNote, subject);
     const scrubbed =
       message !== report.message || summary !== report.summary || statusNote !== report.statusNote;
-    if (!scrubbed && !report.reviewAccess) continue;
+    if (!scrubbed && !report.contextAccess) continue;
     await tx.feedbackReport.update({
       where: { id: report.id },
       data: {
         message,
         summary,
         statusNote,
-        ...(report.reviewAccess ? { reviewAccess: false, reviewAccessChangedAt: new Date() } : {}),
+        ...(report.contextAccess
+          ? { contextAccess: false, contextAccessChangedAt: new Date() }
+          : {}),
       },
     });
   }
