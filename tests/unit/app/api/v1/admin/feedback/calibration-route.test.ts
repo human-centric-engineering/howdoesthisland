@@ -387,3 +387,22 @@ describe('GET /api/v1/admin/feedback/{id}', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('an id that cannot be a report’s', () => {
+  it('answers 404 on every route, reading nothing', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN'));
+    const bad = 'x'.repeat(65);
+    const req = (method: string) =>
+      new Request(`http://localhost/api/v1/admin/feedback/${bad}/calibration`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'If-Match': versionOf(row()) },
+        ...(method === 'PUT' ? { body: JSON.stringify({ note: NOTE }) } : {}),
+      }) as unknown as NextRequest;
+
+    expect((await PUT(req('PUT'), ctx(bad))).status).toBe(404);
+    expect((await DELETE(req('DELETE'), ctx(bad))).status).toBe(404);
+    expect((await GET(req('GET'), ctx(bad))).status).toBe(404);
+    expect(mockReportContext).not.toHaveBeenCalled();
+    expect(db.findUnique).not.toHaveBeenCalled();
+  });
+});
