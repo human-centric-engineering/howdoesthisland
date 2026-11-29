@@ -192,6 +192,19 @@ export async function findListenerConversation(
   return { id: row.id, about, contextId: row.contextId, writerTurns: row._count.messages };
 }
 
+/**
+ * Whether a report already came out of this conversation. Its conversation
+ * is archived once it does, so a turn never finds it; this holds the line
+ * too when that archive failed.
+ */
+export async function hasReport(conversationId: string): Promise<boolean> {
+  const report = await prisma.feedbackReport.findFirst({
+    where: { conversationId },
+    select: { id: true },
+  });
+  return report !== null;
+}
+
 /** Whether the writer may take another turn. */
 export function turnsLeft(conversation: ListenerConversation): boolean {
   return conversation.writerTurns < FEEDBACK_TURN_CAP;

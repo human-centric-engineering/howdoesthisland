@@ -17,7 +17,11 @@ import { PROPOSE_SUMMARY } from '@/lib/app/feedback/summary-capability';
  */
 const unit: SeedUnit = {
   name: 'app-howdoesthisland/004-feedback-listener',
-  hashInputs: ['../../../lib/app/feedback/summary-capability.ts'],
+  // The definition takes its name and its length limit from the wire.
+  hashInputs: [
+    '../../../lib/app/feedback/summary-capability.ts',
+    '../../../lib/app/feedback/wire.ts',
+  ],
   async run({ prisma, logger }) {
     const codeOwned = {
       executionType: 'internal' as const,

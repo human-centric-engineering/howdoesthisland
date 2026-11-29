@@ -1228,6 +1228,12 @@ export const APP_ROUTES: readonly RouteContract[] = [
         description: `The writer has taken this conversation's ${FEEDBACK_TURN_CAP} turns. Send the note with \`POST /api/v1/feedback\` instead.`,
       },
       {
+        status: 409,
+        code: 'FEEDBACK_ALREADY_SENT',
+        description:
+          'This conversation has already made its report, and takes no more turns. Start another to say something new.',
+      },
+      {
         status: 503,
         code: 'FEEDBACK_LISTENER_UNAVAILABLE',
         description:

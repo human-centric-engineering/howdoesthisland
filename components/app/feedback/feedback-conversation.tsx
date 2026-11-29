@@ -18,7 +18,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { apiClient } from '@/lib/api/client';
+import { APIClientError, apiClient } from '@/lib/api/client';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
 import {
   FEEDBACK_TURN_CAP,
@@ -59,6 +59,11 @@ type Phase =
   /** It cannot go on: only the note as written can be sent. */
   | 'stopped';
 
+/** A refusal worth trying again in a moment: a rate limit, or no answer at all. */
+function isRetryable(err: unknown): boolean {
+  return err instanceof APIClientError && (err.status === 429 || err.code === 'NETWORK_ERROR');
+}
+
 /** A refusal's words as a sentence: a route's message may end without a full stop. */
 function sentence(text: string): string {
   const trimmed = text.trim();
@@ -96,6 +101,8 @@ export function FeedbackConversation({
   const [isSending, setIsSending] = useState(false);
   /** Why it stopped, in the route's words when it said. */
   const [stopNote, setStopNote] = useState<string | null>(null);
+  /** Why the writer's last reply is back in the box, unsent. */
+  const [retryNote, setRetryNote] = useState<string | null>(null);
   const save = useSaveFailure({
     fallback: 'Your feedback could not be sent. Try again in a moment.',
   });
@@ -109,6 +116,7 @@ export function FeedbackConversation({
   };
 
   const takeTurn = async (body: FeedbackTurnBody) => {
+    setRetryNote(null);
     setPhase('listening');
     setTurns((list) => [...list, { from: 'listener', text: '' }]);
     const appendToReply = (update: (text: string) => string) =>
@@ -129,6 +137,16 @@ export function FeedbackConversation({
         new AbortController().signal
       );
     } catch (err) {
+      // A reply refused for now (a rate limit, the network) is the writer's to
+      // send again: take it back off the transcript, which the server never
+      // stored, and put it back in the box.
+      if ('conversationId' in body && isRetryable(err)) {
+        setTurns((list) => list.slice(0, -2));
+        setReply(body.message);
+        setRetryNote('That reply didn’t go. Send it again in a moment.');
+        setPhase('waiting');
+        return;
+      }
       setStopNote(err instanceof Error && err.message ? err.message : null);
       outcome = { kind: 'stopped' };
     }
@@ -204,19 +222,22 @@ export function FeedbackConversation({
   return (
     <div className="space-y-4">
       <ol className="max-h-80 space-y-3 overflow-y-auto" aria-label="Your conversation">
-        {turns.map((turn, i) => (
-          <li
-            key={i}
-            className={
-              turn.from === 'writer'
-                ? 'bg-muted ml-8 rounded-md p-3 text-sm whitespace-pre-wrap'
-                : 'mr-8 rounded-md border p-3 text-sm whitespace-pre-wrap'
-            }
-          >
-            <span className="sr-only">{turn.from === 'writer' ? 'You: ' : 'The listener: '}</span>
-            {turn.text}
-          </li>
-        ))}
+        {/* A reply not yet begun draws nothing: "Listening…" says it is coming. */}
+        {turns.map((turn, i) =>
+          turn.from === 'listener' && !turn.text ? null : (
+            <li
+              key={i}
+              className={
+                turn.from === 'writer'
+                  ? 'bg-muted ml-8 rounded-md p-3 text-sm whitespace-pre-wrap'
+                  : 'mr-8 rounded-md border p-3 text-sm whitespace-pre-wrap'
+              }
+            >
+              <span className="sr-only">{turn.from === 'writer' ? 'You: ' : 'The listener: '}</span>
+              {turn.text}
+            </li>
+          )
+        )}
       </ol>
       <div aria-live="polite" className="text-muted-foreground text-sm">
         {phase === 'listening' ? (
@@ -323,6 +344,11 @@ export function FeedbackConversation({
                 Reply
               </Button>
             </div>
+            {retryNote ? (
+              <p role="status" className="text-muted-foreground text-sm">
+                {retryNote}
+              </p>
+            ) : null}
           </div>
         )
       ) : null}

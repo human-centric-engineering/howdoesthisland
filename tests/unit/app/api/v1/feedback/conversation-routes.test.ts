@@ -94,6 +94,9 @@ vi.mock('@/lib/db/client', () => {
       ),
     },
     feedbackReport: {
+      findFirst: vi.fn(
+        async ({ where }: { where: Row }) => db.reports.find((r) => matches(r, where)) ?? null
+      ),
       create: vi.fn(async ({ data }: { data: Row }) => {
         if (
           data.conversationId &&
@@ -337,6 +340,18 @@ describe('POST /api/v1/feedback/conversation', () => {
     expect((await send({ conversationId: id, message: 'Mine now?' })).status).toBe(404);
     signedIn(ALICE, WS_A);
     expect((await send({ conversationId: 'conv-other-agent', message: 'Hi' })).status).toBe(404);
+    expect(turn.calls).toHaveLength(1);
+  });
+
+  it('refuses a turn on a conversation that made its report, even if its archive failed', async () => {
+    const id = await started();
+    expect((await confirm(id, { summary: 'Done.' })).status).toBe(201);
+    db.conversations[0].isActive = true;
+
+    const more = await send({ conversationId: id, message: 'One more thing.' });
+
+    expect(more.status).toBe(409);
+    expect(await errorCode(more)).toBe('FEEDBACK_ALREADY_SENT');
     expect(turn.calls).toHaveLength(1);
   });
 

@@ -305,7 +305,8 @@ export function FeedbackForm({
           type="button"
           variant="outline"
           disabled={isSending}
-          onClick={() => void handleSubmit((data) => setTalking(data), save.invalid)()}
+          // Through `save.submit`, as Send is: a press clears the last failure first.
+          onClick={save.submit(handleSubmit((data) => setTalking(data), save.invalid))}
         >
           Talk it through first
         </Button>

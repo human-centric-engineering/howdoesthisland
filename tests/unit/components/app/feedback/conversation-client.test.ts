@@ -110,6 +110,34 @@ describe('streamFeedbackTurn', () => {
     expect(h.onText).toHaveBeenCalledWith('Which part?');
   });
 
+  it('takes the last summary from tool results that arrive together', async () => {
+    const proposed = (summary: string) => ({
+      capabilitySlug: 'propose_feedback_summary',
+      result: { success: true, data: { summary } },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        streamOf([
+          frame({
+            type: 'capability_results',
+            results: [
+              proposed('First go.'),
+              { capabilitySlug: 'other_tool', result: { success: true } },
+              proposed('Second go.'),
+            ],
+          }),
+          frame({ type: 'done' }),
+        ])
+      )
+    );
+
+    expect(await streamFeedbackTurn(BODY, handlers(), new AbortController().signal)).toEqual({
+      kind: 'proposed',
+      summary: 'Second go.',
+    });
+  });
+
   it('reads a last frame the stream ended without its blank line', async () => {
     const last = frame({ type: 'done' }).trimEnd();
     vi.stubGlobal(

@@ -180,9 +180,15 @@ note is about:
   counts their active ones against the install org's
   `maxConversationsPerUser`. So starting a conversation archives the writer's
   earlier open ones, and storing a report archives its conversation, which
-  then takes no more turns (404). An archived conversation can still be
+  then takes no more turns (404; 409 `FEEDBACK_ALREADY_SENT` if that archive
+  failed, since a turn also checks for its report). An archived conversation can still be
   confirmed, and so can one whose listener was switched off after it proposed
   the summary. Archived conversations stay on the admin conversations page.
+- A reply refused for now (a 429, or no answer) goes back in the box to send
+  again, and the conversation carries on; any other refusal, a budget cap or a
+  broken stream ends it, with the note as written on offer.
+- The listener may call its tool more than once in a reply; the batched
+  `capability_results` event is read as well, and the last summary stands.
 - "Back to my note" returns to the form with its answers as they were, to
   change the note or its kind; the conversation is left to be archived.
 

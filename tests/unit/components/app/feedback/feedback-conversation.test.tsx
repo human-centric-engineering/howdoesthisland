@@ -46,7 +46,7 @@ const TURNS = '/api/v1/feedback/conversation';
 const CONFIRM = '/api/v1/feedback/conversation/conv_1/report';
 const DIRECT = '/api/v1/feedback';
 
-let turns: Array<() => Response>;
+let turns: Array<() => Response | Promise<Response>>;
 let answers: {
   confirm: (body: unknown) => Response;
   direct: (body: unknown) => Response | Promise<Response>;
@@ -129,12 +129,41 @@ describe('starting a conversation', () => {
     expect(calls(TURNS)).toEqual([
       { draft: { kind: 'review', message: NOTE, assessmentId: 'asm_1', section: 'verdict' } },
     ]);
+    await within(conversation()).findByText('What did you expect it to say?');
     const said = within(conversation()).getAllByRole('listitem');
     expect(said.map((li) => li.textContent)).toEqual([
       `You: ${NOTE}`,
       'The listener: What did you expect it to say?',
     ]);
     expect(await screen.findByLabelText('Your reply')).toBeInTheDocument();
+  });
+
+  it('draws no empty bubble while the listener has said nothing yet', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    turns.push(() => new Promise<Response>((resolve) => (answer = resolve)));
+    renderForm();
+
+    await talk();
+
+    expect(await screen.findByText('Listening…')).toBeInTheDocument();
+    expect(within(conversation()).getAllByRole('listitem')).toHaveLength(1);
+    answer(stream(reply('Which part?')));
+    await within(conversation()).findByText('Which part?');
+  });
+
+  it('clears a failed send when the writer chooses to talk it through instead', async () => {
+    answers.direct = () => refused(500, 'INTERNAL_ERROR', 'Something went wrong.');
+    turns.push(() => stream(reply('Which part?')));
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Your note'), { target: { value: NOTE } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/Something went wrong/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Talk it through first' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to my note' }));
+
+    await screen.findByLabelText('Your note');
+    expect(screen.queryByText(/Something went wrong/)).not.toBeInTheDocument();
   });
 
   it('takes the next turn in the same conversation', async () => {
@@ -205,6 +234,42 @@ describe('going back', () => {
     release(ok(report(), 201));
     expect(await screen.findByText(/Thank you/)).toBeInTheDocument();
   });
+});
+
+describe('a reply refused for now', () => {
+  it.each([
+    ['a rate limit', () => refused(429, 'RATE_LIMIT_EXCEEDED', 'Too many requests.')],
+    [
+      'no answer',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])(
+    'after %s, puts the reply back to send again, and keeps the conversation',
+    async (_what, answer) => {
+      turns.push(() => stream(reply('Who is the reader?')));
+      turns.push(answer);
+      turns.push(() => stream(reply('How much does it matter?')));
+      renderForm();
+      await talk();
+
+      fireEvent.change(await screen.findByLabelText('Your reply'), {
+        target: { value: 'A regulator.' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+
+      expect(await screen.findByText(/That reply didn’t go/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Your reply')).toHaveValue('A regulator.');
+      expect(within(conversation()).queryByText('A regulator.')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+
+      await within(conversation()).findByText('How much does it matter?');
+      expect(screen.queryByText(/That reply didn’t go/)).not.toBeInTheDocument();
+      expect(calls(TURNS)[2]).toEqual({ conversationId: 'conv_1', message: 'A regulator.' });
+    }
+  );
 });
 
 describe('confirming the summary', () => {

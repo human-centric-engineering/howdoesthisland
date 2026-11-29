@@ -46,6 +46,19 @@ export type TurnOutcome =
    */
   | { kind: 'stopped' };
 
+/** The last summary the listener proposed among these tool results, as an outcome, or `null`. */
+function proposalIn(
+  results: ReadonlyArray<{ capabilitySlug: string; result: unknown }>
+): TurnOutcome | null {
+  let summary: string | null = null;
+  for (const { capabilitySlug, result } of results) {
+    if (capabilitySlug !== PROPOSE_SUMMARY_SLUG) continue;
+    const proposal = proposedSummarySchema.safeParse(result);
+    if (proposal.success) summary = proposal.data.data.summary;
+  }
+  return summary === null ? null : { kind: 'proposed', summary };
+}
+
 /**
  * Take one turn and read its stream.
  *
@@ -93,11 +106,11 @@ export async function streamFeedbackTurn(
         replied = false;
         handlers.onReset();
         return null;
-      case 'capability_result': {
-        if (event.capabilitySlug !== PROPOSE_SUMMARY_SLUG) return null;
-        const proposal = proposedSummarySchema.safeParse(event.result);
-        return proposal.success ? { kind: 'proposed', summary: proposal.data.data.summary } : null;
-      }
+      case 'capability_result':
+        return proposalIn([event]);
+      // Several tool calls in one reply arrive together: the last proposal stands.
+      case 'capability_results':
+        return proposalIn(event.results);
       case 'error':
       case 'budget_exceeded_per_turn':
         return { kind: 'stopped' };

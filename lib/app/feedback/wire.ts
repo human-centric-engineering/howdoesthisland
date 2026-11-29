@@ -254,6 +254,12 @@ export const feedbackTurnEventSchema = z.discriminatedUnion('type', [
     capabilitySlug: z.literal(PROPOSE_SUMMARY_SLUG),
     result: proposedSummarySchema,
   }),
+  z.object({
+    type: z.literal('capability_results'),
+    results: z.array(
+      z.object({ capabilitySlug: z.literal(PROPOSE_SUMMARY_SLUG), result: proposedSummarySchema })
+    ),
+  }),
   z.object({ type: z.literal('warning'), code: z.string().optional(), message: z.string() }),
   z.object({
     type: z.literal('budget_exceeded_per_turn'),

@@ -25,6 +25,8 @@
  *   conversation of the writer's with the listener: one that has made its
  *   report, or was archived when the writer started another, takes no turns.
  * - 409 `FEEDBACK_TURN_CAP` — the writer has taken `FEEDBACK_TURN_CAP` turns.
+ * - 409 `FEEDBACK_ALREADY_SENT` — the conversation already made its report
+ *   (it is archived when it does, so this holds if that archive failed).
  * - 429 — the per-user chat limit, or the listener's own rate.
  * - 503 `FEEDBACK_LISTENER_UNAVAILABLE` — the listener is not set up, or is
  *   switched off.
@@ -58,6 +60,7 @@ import {
   encodeAbout,
   findListener,
   findListenerConversation,
+  hasReport,
   turnsLeft,
 } from '@/lib/app/feedback/conversation';
 import { FEEDBACK_TURN_CAP, feedbackTurnSchema } from '@/lib/app/feedback/wire';
@@ -101,6 +104,12 @@ export const POST = withAuth(async (request: NextRequest, session) => {
     } else {
       const conversation = await findListenerConversation(userId, listener.id, body.conversationId);
       if (!conversation) throw new NotFoundError('Conversation not found');
+      if (await hasReport(conversation.id)) {
+        return errorResponse('This conversation’s feedback has already been sent', {
+          code: 'FEEDBACK_ALREADY_SENT',
+          status: 409,
+        });
+      }
       if (!turnsLeft(conversation)) {
         return errorResponse(
           `This conversation has reached its ${FEEDBACK_TURN_CAP} turns. Send your note as written.`,
