@@ -346,6 +346,21 @@ describe('POST /api/v1/feedback/conversation', () => {
     expect(turn.calls).toHaveLength(1);
   });
 
+  it('stores the report even when archiving its conversation fails, and says so in the log', async () => {
+    const id = await started();
+    const { prisma } = await import('@/lib/db/client');
+    vi.mocked(prisma.aiConversation.updateMany).mockRejectedValueOnce(new Error('db blip'));
+
+    const res = await confirm(id, { summary: 'Done anyway.' });
+
+    expect(res.status).toBe(201);
+    expect(db.reports).toHaveLength(1);
+    expect(log.warn).toHaveBeenCalledWith('Could not archive a reported feedback conversation', {
+      conversationId: id,
+      error: 'db blip',
+    });
+  });
+
   it('refuses a turn on a conversation that made its report, even if its archive failed', async () => {
     const id = await started();
     expect((await confirm(id, { summary: 'Done.' })).status).toBe(201);
