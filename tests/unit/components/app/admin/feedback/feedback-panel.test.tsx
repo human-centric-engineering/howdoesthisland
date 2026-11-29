@@ -126,6 +126,28 @@ describe('the list', () => {
     expect(screen.getByText('No report matches these filters.')).toBeInTheDocument();
   });
 
+  it('takes the rows of a new read with the same filters', () => {
+    const { rerender } = render(<FeedbackPanel initial={LIST} filters={{}} />);
+    const fresh = { ...LIST, reports: [{ ...GONE, message: 'A report sent since.' }] };
+
+    rerender(<FeedbackPanel initial={fresh} filters={{}} />);
+
+    expect(screen.getByText('A report sent since.')).toBeInTheDocument();
+    expect(screen.queryByText(DISPUTE.message)).not.toBeInTheDocument();
+  });
+
+  it('shows a framework version the URL names that is not listed, rather than “Any version”', () => {
+    setup(LIST, { frameworkVersionId: 'cmgone0000000000000000001' });
+    const select = within(screen.getByRole('search', { name: 'Filter feedback' })).getByLabelText(
+      /Framework version/,
+      { selector: 'select' }
+    );
+    expect(select).toHaveValue('cmgone0000000000000000001');
+    expect(within(select).getByRole('option', { selected: true })).toHaveTextContent(
+      'Unknown version'
+    );
+  });
+
   it('says when more reports match than are listed', () => {
     setup({ ...LIST, truncated: true });
     expect(screen.getByText(/Showing the newest 200/)).toBeInTheDocument();

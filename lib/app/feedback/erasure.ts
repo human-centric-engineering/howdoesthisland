@@ -123,6 +123,12 @@ export async function scrubFeedbackOf(
   userId: string,
   email: string
 ): Promise<void> {
+  // Lock the rows before reading them (t-117). The inbox's status change
+  // locks a report and checks its version before writing the note
+  // (`lib/app/feedback/admin.ts`); locking here first orders the two, so the
+  // scrub never writes over a note saved after it read, and a page loaded
+  // before the scrub is refused (412).
+  await tx.$queryRaw`SELECT id FROM app_feedback_report WHERE "userId" = ${userId} FOR NO KEY UPDATE`;
   const reports = await tx.feedbackReport.findMany({
     where: { userId },
     select: { id: true, message: true, summary: true, statusNote: true, reviewAccess: true },

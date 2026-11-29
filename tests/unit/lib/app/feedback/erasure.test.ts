@@ -27,6 +27,7 @@ function fakeTx(reports: Row[], users: Row[]) {
   const matches = (row: Row, where: Row) =>
     Object.entries(where).every(([key, cond]) => row[key] === cond);
   return {
+    $queryRaw: vi.fn(async () => []),
     feedbackReport: {
       findMany: vi.fn(async ({ where }: { where: Row }) =>
         reports.filter((r) => matches(r, where))
@@ -173,6 +174,26 @@ describe('scrubFeedbackOf', () => {
       message: 'The score is wrong.',
       statusNote: `Replied to ${REMOVED} at ${REMOVED}; judges retuned.`,
     });
+  });
+
+  it('locks the writer’s reports before reading them, so the inbox’s versioned save is ordered against it', async () => {
+    const reports: Row[] = [
+      { id: 'a1', userId: ALICE.id, message: 'Hi.', summary: null, statusNote: null },
+    ];
+    const tx = fakeTx(reports, [ALICE]);
+
+    await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
+
+    const lock = vi.mocked(tx.$queryRaw);
+    expect(lock).toHaveBeenCalledTimes(1);
+    const [sql, userId] = lock.mock.calls[0] ?? [];
+    expect((sql as unknown as TemplateStringsArray).join('?')).toMatch(
+      /FROM app_feedback_report WHERE "userId" = \? FOR NO KEY UPDATE/
+    );
+    expect(userId).toBe(ALICE.id);
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(tx.feedbackReport.findMany).mock.invocationCallOrder[0] ?? 0
+    );
   });
 
   it('does nothing for a writer with no reports', async () => {

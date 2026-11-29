@@ -146,6 +146,12 @@ function Filters({
           onChange={(e) => set('frameworkVersionId')(e.target.value)}
         >
           <option value="">Any version</option>
+          {/* A version the URL names that is not listed (a typo, or since
+              deleted) is still the filter in force, so it is shown. */}
+          {draft.frameworkVersionId &&
+          !frameworkVersions.some((v) => v.id === draft.frameworkVersionId) ? (
+            <option value={draft.frameworkVersionId}>Unknown version</option>
+          ) : null}
           {frameworkVersions.map((v) => (
             <option key={v.id} value={v.id}>
               {v.label}
@@ -365,6 +371,13 @@ export interface FeedbackPanelProps {
 
 export function FeedbackPanel({ initial, filters }: FeedbackPanelProps) {
   const [reports, setReports] = useState(initial.reports);
+  // A new read of the same filters (Filter pressed again, a refresh) keeps the
+  // panel mounted, so take its rows when they arrive.
+  const [readFrom, setReadFrom] = useState(initial);
+  if (readFrom !== initial) {
+    setReadFrom(initial);
+    setReports(initial.reports);
+  }
   const filtered = FILTER_KEYS.some((key) => filters[key]);
 
   return (

@@ -201,10 +201,10 @@ export async function listInbox(query: AdminFeedbackQuery): Promise<AdminFeedbac
  *
  * **Refused once the report has moved on** (412, `lib/api/record-version.ts`):
  * `loadedAt` is the `If-Match` the save was sent with. The row is locked and
- * its version checked in the transaction that writes, so another admin's save
- * and erasure's scrub of the note (an update of this row, which waits on the
- * lock) are ordered against it, and a page loaded before either cannot write
- * over them.
+ * its version checked in the transaction that writes. Another admin's save
+ * takes the same lock, and so does erasure's scrub, before it reads the note
+ * (`scrubFeedbackOf`), so each is ordered against this one: a page loaded
+ * before either is refused, and neither writes over a save made after it read.
  */
 export async function setInboxStatus(
   reportId: string,
