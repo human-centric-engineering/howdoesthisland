@@ -104,9 +104,10 @@ import type { RemovedDocument } from '@/lib/app/projects/documents';
 
 /** The route directories this fork added under `app/api/v1/`. */
 const APP_ROUTE_DIRS = [
-  // The app's own directories inside core's `admin` (t-38, t-57, t-59).
+  // The app's own directories inside core's `admin` (t-38, t-57, t-59, t-117).
   'admin/codes',
   'admin/credits',
+  'admin/feedback',
   'admin/frameworks',
   'assessments',
   // Checking and redeeming free review codes (t-60).
