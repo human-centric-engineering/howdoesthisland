@@ -30,6 +30,7 @@ vi.mock('@/lib/db/client', () => ({
     rewrite: { findMany: vi.fn() },
     assessmentSet: { findMany: vi.fn() },
     coachingFact: { findMany: vi.fn() },
+    feedbackReport: { findMany: vi.fn() },
   },
 }));
 
@@ -53,6 +54,7 @@ describe('collectAppSubjectData', () => {
     vi.mocked(prisma.rewrite.findMany).mockResolvedValue([] as never);
     vi.mocked(prisma.assessmentSet.findMany).mockResolvedValue([] as never);
     vi.mocked(prisma.coachingFact.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.feedbackReport.findMany).mockResolvedValue([] as never);
   });
 
   it('reads invitations to the person by invitee, and the ones they sent without the invitee', async () => {
@@ -99,6 +101,7 @@ describe('collectAppSubjectData', () => {
       rewrites: [],
       comparisons: [],
       facts: [],
+      feedback: [],
     });
   });
 
@@ -139,6 +142,7 @@ describe('collectAppSubjectData', () => {
       rewrites: [],
       comparisons: [],
       facts: [],
+      feedback: [],
     });
   });
 
@@ -283,5 +287,18 @@ describe('collectAppSubjectData', () => {
       orderBy: { createdAt: 'asc' },
     });
     expect(data.facts).toEqual([{ id: 'fact-1' }]);
+  });
+
+  it('reads the feedback they sent, by who sent it', async () => {
+    vi.mocked(prisma.workspaceInvitation.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.feedbackReport.findMany).mockResolvedValue([{ id: 'fb-1' }] as never);
+
+    const data = await collectAppSubjectData(SUBJECT);
+
+    expect(vi.mocked(prisma.feedbackReport.findMany)).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(data.feedback).toEqual([{ id: 'fb-1' }]);
   });
 });

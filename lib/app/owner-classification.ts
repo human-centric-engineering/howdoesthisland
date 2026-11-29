@@ -135,6 +135,10 @@ export function initAppOwnerClassification(): void {
         because:
           'A fact the workspace keeps for its reviews, about its own work or customers; `createdByUserId` is who saved it.',
       },
+      // t-114: feedback is its writer's: every writer route scopes it by
+      // `userId` (lib/app/feedback/reports.ts), and a platform admin, who is
+      // not narrowed, reads them all.
+      FeedbackReport: { kind: 'personal', owner: { column: 'userId' }, enforced: true },
       // t-87: a comparison of drafts, read by every member, as its reviews are.
       AssessmentSet: {
         kind: 'not-personal',

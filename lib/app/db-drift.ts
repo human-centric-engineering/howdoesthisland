@@ -180,6 +180,20 @@ export function registerAppDriftProbes(): void {
     table: 'app_coaching_fact',
     probe: constraintExists('app_coaching_fact_reach_project', '"projectId" IS NOT NULL'),
   });
+  // t-114: a feedback report's hand-written FKs. SET NULL, all three: the
+  // report outlives its writer (scrubbed), its workspace and its conversation.
+  for (const [column, target] of [
+    ['userId', 'user'],
+    ['workspaceId', 'org'],
+    ['conversationId', 'ai_conversation'],
+  ] as const) {
+    registerAppDriftProbe({
+      name: `app_feedback_report_${column}_fkey (hand-written FK → ${target})`,
+      kind: 'FK constraint',
+      table: 'app_feedback_report',
+      probe: constraintExists(`app_feedback_report_${column}_fkey`, 'ON DELETE SET NULL'),
+    });
+  }
   // t-101: a content row has no text only while it is a page a batch has not
   // fetched yet. The definition is pinned on `sourceUrl`, the half that says so.
   registerAppDriftProbe({

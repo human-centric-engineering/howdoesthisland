@@ -66,5 +66,9 @@ export function initAppTenancyClassification(): void {
     // t-59: free review codes. Made by platform admins for the install, and
     // redeemed into whichever workspace redeems one (lib/app/credits/codes/).
     globalConfig: ['Framework', 'FrameworkVersion', 'FrameworkNode', 'FrameworkLink', 'ReviewCode'],
+    // t-114: feedback a writer sends the platform. Theirs, not the
+    // workspace's, so it outlives both (lib/app/feedback/); every writer route
+    // scopes it by `userId`, and platform admins read it all (t-117).
+    userOwned: ['FeedbackReport'],
   });
 }

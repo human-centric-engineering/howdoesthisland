@@ -271,6 +271,7 @@ model Assessment {
   rewrites           Rewrite[]
   setMembers         AssessmentSetMember[]
   coachingFacts      CoachingFact[]
+  feedbackReports    FeedbackReport[]
 
   /// The budget check's history and in-flight reads (t-54, lib/app/usage/budget.ts).
   @@index([orgId, status, createdAt])
@@ -711,23 +712,23 @@ model ProjectDocument {
 /// is a plain string with a hand-written FK to "user" in the migration, SET
 /// NULL: the rewrite is the workspace's and outlives its maker's erasure.
 model Rewrite {
-  id              String        @id @default(cuid())
+  id              String           @id @default(cuid())
   orgId           String?
-  org             Org?          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org             Org?             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   assessmentId    String
-  assessment      Assessment    @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  assessment      Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   /// `balanced`, or the appeal the rewrite raises (the engine's `rewriteFocuses()`).
   focus           String
-  status          RewriteStatus @default(RUNNING)
+  status          RewriteStatus    @default(RUNNING)
   /// The draft as written so far while `RUNNING` (saved as it streams), then whole.
-  draft           String        @default("")
+  draft           String           @default("")
   /// What the budget check holds back for it while `RUNNING`, in USD
   /// (lib/app/usage/budget.ts): its estimate when it was asked for.
-  heldUsd         Float         @default(0)
+  heldUsd         Float            @default(0)
   provider        String?
   modelName       String?
   /// What its call cost, from its cost rows (tagged `rewriteId`).
-  costUsd         Float         @default(0)
+  costUsd         Float            @default(0)
   /// Why it failed, for `FAILED`.
   error           String?
   errorCode       String?
@@ -741,8 +742,9 @@ model Rewrite {
   /// Who asked for it. FK → user, ON DELETE SET NULL (the workspace keeps it).
   createdByUserId String?
   completedAt     DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  feedbackReports FeedbackReport[]
 
   @@index([assessmentId, createdAt])
   /// The budget check's in-flight and history reads, and recovery's sweep.
@@ -926,4 +928,80 @@ enum FactReach {
 /// How a fact was saved. Coaching (t-110) is the only way so far.
 enum FactSource {
   COACHING
+}
+
+/// What a writer tells the platform (t-114, f-feedback,
+/// `.context/app/feedback.md`): that a review or a rewrite doesn't land with
+/// them, a request, a bug, praise. Read by the writer who sent it and by
+/// platform admins.
+///
+/// Sent to the platform, not kept by the workspace, so it carries no `orgId`
+/// and is `userOwned` (`lib/app/tenancy-classification.ts`): with no row
+/// isolation, every writer route scopes by `userId` itself. It outlives both
+/// the writer and the workspace (owner, 2026-11-29): `userId` and
+/// `workspaceId` are plain strings with hand-written FKs in the migration,
+/// SET NULL, and erasure scrubs the writer's name and email address from
+/// `message` and `summary` first (`lib/app/feedback/erasure.ts`).
+model FeedbackReport {
+  id                    String         @id @default(cuid())
+  /// Who sent it. FK → user, ON DELETE SET NULL (the report is kept, scrubbed).
+  userId                String?
+  /// The workspace they sent it from, for filtering. FK → org, ON DELETE SET NULL.
+  workspaceId           String?
+  kind                  FeedbackKind
+  /// The review it is about, or none (a request from the app's Feedback entry,
+  /// or a review since deleted or purged).
+  assessmentId          String?
+  assessment            Assessment?    @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  /// The rewrite it is about, when it is about one (always one of `assessmentId`'s).
+  rewriteId             String?
+  rewrite               Rewrite?       @relation(fields: [rewriteId], references: [id], onDelete: SetNull)
+  /// The report's section, by its id (`verdict`, `recommendations`…), when it is about one.
+  section               String?
+  /// The item within the section, by the report's own key (`rec-3`, `note-2`, `ethos`).
+  item                  String?
+  /// What the writer wrote, as they wrote it.
+  message               String
+  /// The summary the writer confirmed at the end of a feedback conversation (t-116).
+  summary               String?
+  /// That conversation. FK → ai_conversation, ON DELETE SET NULL (hand-written:
+  /// core's table): erasing the writer deletes it and keeps the report.
+  conversationId        String?
+  /// Whether the writer lets the HowDoesThisLand team look at the review behind
+  /// it. Off unless they say so; only with `assessmentId`.
+  reviewAccess          Boolean        @default(false)
+  /// When `reviewAccess` last changed, or none if it never did.
+  reviewAccessChangedAt DateTime?
+  status                FeedbackStatus @default(NEW)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  /// A writer's own, newest first.
+  @@index([userId, createdAt])
+  /// The inbox (t-117).
+  @@index([status, createdAt])
+  @@index([assessmentId])
+  @@index([rewriteId])
+  @@map("app_feedback_report")
+}
+
+/// What a feedback report says (t-114).
+enum FeedbackKind {
+  /// The review doesn't land with them: its score, a recommendation, a note.
+  REVIEW
+  /// A rewrite got it wrong.
+  REWRITE
+  /// Something they want the product to do.
+  REQUEST
+  BUG
+  PRAISE
+  OTHER
+}
+
+/// Where a feedback report is in the team's hands (t-114; the inbox moves it, t-117).
+enum FeedbackStatus {
+  NEW
+  TRIAGED
+  ACTIONED
+  WONT_DO
 }

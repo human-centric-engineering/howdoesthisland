@@ -123,6 +123,8 @@ const APP_ROUTE_DIRS = [
   'batches',
   // Files uploaded for a batch (t-102).
   'contents',
+  // A writer's feedback (t-114).
+  'feedback',
   'scan',
   'shared-reports',
   'shares',
