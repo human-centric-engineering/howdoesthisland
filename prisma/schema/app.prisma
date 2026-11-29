@@ -254,6 +254,10 @@ model Assessment {
   leaseToken         String?
   leaseExpiresAt     DateTime?
   requestedVia       AssessmentVia
+  /// The kind of set it was run for (t-120): a comparison's new draft, or a
+  /// batch's item. Null for a review on its own, and for a review that joined
+  /// a set as it was. Kept here so Insights still counts it after the set goes.
+  madeFor            AssessmentSetKind?
   /// The API key it came through. FK → ai_api_key, ON DELETE SET NULL.
   apiKeyId           String?
   /// Who asked for it. FK → user, ON DELETE SET NULL.

@@ -933,6 +933,11 @@ describe('POST /api/v1/comparisons — a draft that is a review the workspace ha
     ]);
     // One new review, of the rewrite; the original is not run again.
     expect(fake.assessments).toHaveLength(reviewsBefore + 1);
+    // The new one is marked as run for a comparison (t-120). The original keeps
+    // what it was made for (here, the comparison that made it): joining one
+    // as it is never writes it.
+    expect(fake.assessments.at(-1)?.madeFor).toBe('COMPARISON');
+    expect(fake.assessments.find((a) => a.id === original)?.madeFor).toBe('COMPARISON');
     expect(fake.contents.at(-1)).toMatchObject({ text: DRAFT_B, title: 'Rewrite' });
     expect(aiAssessmentLimiter.peek(`user:${ALICE}`).remaining).toBe(5);
     await settle();

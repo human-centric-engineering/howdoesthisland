@@ -250,6 +250,7 @@ export async function createBatch(
           context,
           overlay: prepared.overlay,
           requestedVia: requestedViaOf(caller),
+          madeFor: 'BATCH' as const,
           apiKeyId: caller.apiKeyId,
           userId: caller.userId,
         })),

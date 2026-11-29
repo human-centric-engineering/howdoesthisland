@@ -363,6 +363,7 @@ export async function createComparison(
           context,
           overlay: prepared.overlay,
           requestedVia: requestedViaOf(caller),
+          madeFor: 'COMPARISON' as const,
           apiKeyId: caller.apiKeyId,
           userId: caller.userId,
         })),

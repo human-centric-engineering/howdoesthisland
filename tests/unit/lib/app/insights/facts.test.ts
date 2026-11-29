@@ -35,6 +35,10 @@ interface Review {
   createdAt: Date;
   completedAt: Date | null;
   failedJudges: number;
+  /** Set while a cancelled run's judges may still land (t-58). */
+  leaseExpiresAt: Date | null;
+  /** The kind of set it was run for. */
+  madeFor: 'COMPARISON' | 'BATCH' | null;
 }
 interface RewriteRow {
   id: string;
@@ -85,6 +89,8 @@ const db = vi.hoisted(() => ({
   coachingFacts: [] as { orgId: string; sourceAssessmentId: string | null; createdAt: Date }[],
   facts: [] as FactRow[],
   failNextCreate: false,
+  /** The next insert finds another pass has just written the same rows. */
+  raceFirstCreate: false,
 }));
 
 const fake = vi.hoisted(() => {
@@ -122,49 +128,65 @@ const fake = vi.hoisted(() => {
   };
   type Args = { where: Record<string, unknown>; take?: number; orderBy?: unknown };
   const LIVE = ['QUEUED', 'RUNNING'];
-  /** The set filter the code sends: none of its members' reviews live. */
-  const ended = (set: SetRow, clause: unknown) => {
-    const expect = { none: { assessment: { status: { in: LIVE } } } };
-    if (JSON.stringify(clause) !== JSON.stringify(expect)) {
-      throw new Error('fake models only the "no live member" set filter');
-    }
-    return db.members
+  /** The set filter the code sends for "ended": none of its members' reviews live. */
+  const ENDED_SET = JSON.stringify({ none: { assessment: { status: { in: LIVE } } } });
+  const ended = (set: SetRow) =>
+    db.members
       .filter((m) => m.setId === set.id)
       .every((m) => {
         const r = db.reviews.find((x) => x.id === m.assessmentId);
         return !r || !LIVE.includes(r.status);
       });
+  const holds = (set: SetRow, ids: string[]) =>
+    db.members.some(
+      (m) => m.setId === set.id && m.assessmentId !== null && ids.includes(m.assessmentId)
+    );
+  /** The three set `where`s the code sends: ended; named ids; ended and holding a review. */
+  const setMatches = (set: SetRow, where: Record<string, unknown>) => {
+    if (where.id !== undefined) return inList(where.id, set.id);
+    if (where.members !== undefined) {
+      if (JSON.stringify(where.members) !== ENDED_SET) throw new Error('unmodelled members filter');
+      return ended(set);
+    }
+    const and = where.AND as [
+      Record<string, unknown>,
+      { members: { some: { assessmentId: { in: string[] } } } },
+    ];
+    if (!Array.isArray(and) || JSON.stringify(and[0].members) !== ENDED_SET) {
+      throw new Error('unmodelled set filter');
+    }
+    return ended(set) && holds(set, and[1].members.some.assessmentId.in);
   };
-  const setInScope = (set: SetRow, or: unknown) => {
-    if (or === undefined) return true;
-    return (or as Record<string, unknown>[]).some((c) => {
-      if ('id' in c) return inList(c.id, set.id);
-      const ids = (c as { members: { some: { assessmentId: { in: string[] } } } }).members.some
-        .assessmentId.in;
-      return db.members.some(
-        (m) => m.setId === set.id && m.assessmentId !== null && ids.includes(m.assessmentId)
-      );
-    });
+  /**
+   * A review's `where`: scoped (`id` and `status: { in }`), or the shared
+   * settled rule (`status: { notIn }` with its lease-or-old-cancel `OR`).
+   */
+  const reviewMatches = (r: Review, where: Record<string, unknown>) => {
+    if (where.id !== undefined) return inList(where.id, r.id) && statusIn(where.status, r.status);
+    const status = where.status as { notIn?: string[] };
+    const or = where.OR as [{ leaseExpiresAt: null }, { completedAt: { lt: Date } }];
+    if (!status?.notIn || !Array.isArray(or) || or[0].leaseExpiresAt !== null) {
+      throw new Error('fake models only the settled rule for a full pass');
+    }
+    return (
+      !status.notIn.includes(r.status) &&
+      (r.leaseExpiresAt === null ||
+        (r.completedAt !== null && r.completedAt < or[1].completedAt.lt))
+    );
   };
   return {
     assessment: {
       findMany: vi.fn(({ where, take, orderBy }: Args) => {
-        allowed(where, ['orgId', 'status', 'insightFact', 'id']);
+        allowed(where, ['orgId', 'status', 'insightFact', 'id', 'OR']);
         noFact(where);
         const rows = db.reviews.filter(
           (r) =>
-            r.orgId === where.orgId &&
-            statusIn(where.status, r.status) &&
-            !hasFact('assessmentId', r.id) &&
-            inList(where.id, r.id)
+            r.orgId === where.orgId && !hasFact('assessmentId', r.id) && reviewMatches(r, where)
         );
         return Promise.resolve(
           page(rows, take, orderBy).map((r) => ({
             ...r,
             judgeRuns: Array.from({ length: r.failedJudges }, (_, i) => ({ id: `${r.id}-j${i}` })),
-            setMembers: db.members
-              .filter((m) => m.assessmentId === r.id && !m.reused)
-              .map((m) => ({ set: { kind: db.sets.find((s) => s.id === m.setId)!.kind } })),
           }))
         );
       }),
@@ -198,14 +220,10 @@ const fake = vi.hoisted(() => {
     },
     assessmentSet: {
       findMany: vi.fn(({ where, take, orderBy }: Args) => {
-        allowed(where, ['orgId', 'insightFact', 'members', 'OR']);
+        allowed(where, ['orgId', 'insightFact', 'members', 'id', 'AND']);
         noFact(where);
         const rows = db.sets.filter(
-          (s) =>
-            s.orgId === where.orgId &&
-            !hasFact('setId', s.id) &&
-            ended(s, where.members) &&
-            setInScope(s, where.OR)
+          (s) => s.orgId === where.orgId && !hasFact('setId', s.id) && setMatches(s, where)
         );
         return Promise.resolve(
           page(rows, take, orderBy).map((s) => ({
@@ -250,6 +268,11 @@ const fake = vi.hoisted(() => {
             return Promise.reject(new Error('database is down'));
           }
           if (!skipDuplicates) throw new Error('fake expects skipDuplicates');
+          if (db.raceFirstCreate) {
+            db.raceFirstCreate = false;
+            db.facts.push(...data.map((row) => ({ ...row })));
+            return Promise.resolve({ count: 0 });
+          }
           let count = 0;
           for (const row of data) {
             const set = SOURCES.filter((c) => row[c] != null);
@@ -317,6 +340,8 @@ function review(id: string, over: Partial<Review> = {}): Review {
     createdAt: at(10),
     completedAt: at(10, 10),
     failedJudges: 0,
+    leaseExpiresAt: null,
+    madeFor: null,
     ...over,
   };
 }
@@ -337,6 +362,7 @@ beforeEach(() => {
   db.coachingFacts = [];
   db.facts = [];
   db.failNextCreate = false;
+  db.raceFirstCreate = false;
 });
 
 describe('recordInsightFacts: reviews', () => {
@@ -400,31 +426,15 @@ describe('recordInsightFacts: reviews', () => {
     });
   });
 
-  it('records the set a review was run for, but not one it joined as it was', async () => {
-    db.reviews = [review('original'), review('draft'), review('item')];
-    db.sets = [
-      {
-        id: 'cmp',
-        orgId: A,
-        kind: 'COMPARISON',
-        projectId: null,
-        frameworkVersionId: 'fv-1',
-        createdAt: at(10),
-      },
-      {
-        id: 'bat',
-        orgId: A,
-        kind: 'BATCH',
-        projectId: null,
-        frameworkVersionId: 'fv-1',
-        createdAt: at(10),
-      },
+  it('records the kind of set a review was run for, from the review, so it outlives the set', async () => {
+    db.reviews = [
+      review('original'),
+      review('draft', { madeFor: 'COMPARISON' }),
+      review('item', { madeFor: 'BATCH' }),
     ];
-    db.members = [
-      { setId: 'cmp', assessmentId: 'original', reused: true },
-      { setId: 'cmp', assessmentId: 'draft', reused: false },
-      { setId: 'bat', assessmentId: 'item', reused: false },
-    ];
+    // The sets were deleted before the pass: their members went with them.
+    db.sets = [];
+    db.members = [];
 
     await recordInsightFacts();
 
@@ -432,6 +442,37 @@ describe('recordInsightFacts: reviews', () => {
     expect(kind.get('original')).toBeNull();
     expect(kind.get('draft')).toBe('COMPARISON');
     expect(kind.get('item')).toBe('BATCH');
+  });
+
+  it('waits for a cancelled review to settle, as the purge does, but records one being deleted as it stands', async () => {
+    // Cancelled a minute ago with judges still out: its lease is held.
+    const now = Date.now();
+    db.reviews = [
+      review('cancelled', {
+        status: 'CANCELLED',
+        leaseExpiresAt: new Date(now + 60_000),
+        completedAt: new Date(now - 60_000),
+        failedJudges: 0,
+      }),
+    ];
+
+    await recordInsightFacts();
+    expect(db.facts).toHaveLength(0);
+
+    // A judge failed as it landed, and the run cleared the lease.
+    db.reviews[0].failedJudges = 1;
+    db.reviews[0].leaseExpiresAt = null;
+    await recordInsightFacts();
+    expect(factsOf('REVIEW')).toEqual([
+      expect.objectContaining({ status: 'CANCELLED', judgeFailures: 1 }),
+    ]);
+
+    // Deleting one that has not settled records it as it stands.
+    db.reviews.push(
+      review('going', { status: 'CANCELLED', leaseExpiresAt: new Date(now + 60_000) })
+    );
+    await recordFactsBeforeDelete({ assessmentIds: ['going'] });
+    expect(factsOf('REVIEW').map((f) => f.assessmentId)).toContain('going');
   });
 
   it('records a review once it ends, and never twice', async () => {
@@ -459,6 +500,18 @@ describe('recordInsightFacts: reviews', () => {
     const wrote = await recordInsightFacts();
 
     expect(wrote.reviews).toBe(FACTS_BATCH + 3);
+    expect(new Set(factsOf('REVIEW').map((f) => f.assessmentId)).size).toBe(FACTS_BATCH + 3);
+  });
+
+  it('carries on past a round another pass recorded first, rather than stopping short', async () => {
+    db.reviews = Array.from({ length: FACTS_BATCH + 3 }, (_, i) =>
+      review(`r-${i}`, { createdAt: new Date(at(1).getTime() + i * 1000) })
+    );
+    // Another pass (the tick beside the purge) inserts this pass's first round first.
+    db.raceFirstCreate = true;
+
+    await recordInsightFacts();
+
     expect(new Set(factsOf('REVIEW').map((f) => f.assessmentId)).size).toBe(FACTS_BATCH + 3);
   });
 
@@ -612,6 +665,31 @@ describe('recordInsightFacts: comparisons and batches', () => {
     expect(factsOf('COMPARISON')).toEqual([
       expect.objectContaining({ baseOverall: 17, overall: 69 }),
     ]);
+  });
+
+  it('records a comparison being deleted as it stands, even with a review still running', async () => {
+    comparison([
+      { id: 'orig', reused: true, overall: 17 },
+      { id: 'd-1', reused: false, overall: null, status: 'RUNNING' },
+    ]);
+
+    await recordFactsBeforeDelete({ setIds: ['cmp'] });
+
+    expect(factsOf('COMPARISON')).toEqual([
+      expect.objectContaining({ setId: 'cmp', members: 2, baseOverall: 17, overall: null }),
+    ]);
+  });
+
+  it('leaves a running comparison for later when only one of its reviews is being deleted', async () => {
+    comparison([
+      { id: 'd-1', reused: false, overall: 40 },
+      { id: 'd-2', reused: false, overall: null, status: 'RUNNING' },
+    ]);
+
+    await recordFactsBeforeDelete({ assessmentIds: ['d-1'] });
+
+    expect(factsOf('COMPARISON')).toHaveLength(0);
+    expect(factsOf('REVIEW').map((f) => f.assessmentId)).toEqual(['d-1']);
   });
 
   it('records a batch with its size and no lift', async () => {

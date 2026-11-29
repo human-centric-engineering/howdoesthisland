@@ -25,7 +25,7 @@
  * that ran out is no guide, because a renewal can fail while the run lives
  * (the run renews a cancelled one until its judges land, `run.ts`). One is taken once its judges have all landed
  * (`freePlace` clears the lease, as does the recovery job's charge of one
- * whose run died, t-58) or {@link CHARGE_SWEEP_MS} after the cancel, past any
+ * whose run died, t-58) or `CHARGE_SWEEP_MS` after the cancel, past any
  * judge's timeout and retries and the recovery job's charge. The recovery job
  * finishes or fails the live ones, and a later pass takes them. So is one
  * with a rewrite still `RUNNING` (t-81): the cascade would take the rewrite
@@ -55,7 +55,7 @@
  * Idempotent: a second pass finds nothing older than either window, and
  * changes nothing.
  */
-import { CHARGE_SWEEP_MS } from '@/lib/app/assessments/limits';
+import { settled } from '@/lib/app/assessments/settled';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId } from '@/lib/tenancy/context';
 import { logger } from '@/lib/logging';
@@ -65,24 +65,6 @@ import { deleteReportPdfs, reportPdfStore, sweepReportPdfs } from '@/lib/app/rep
 import { recordInsightFacts } from '@/lib/app/insights/facts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Statuses whose rows a run may still be reading or writing. */
-const LIVE = ['QUEUED', 'RUNNING'] as const;
-
-/**
- * An assessment no run can still write to: not live, and either holding no
- * lease (every final state but a cancel with judges out clears it) or ended
- * (`completedAt`, which a cancel sets) more than {@link CHARGE_SWEEP_MS} ago.
- */
-const settled = (now: Date) => ({
-  status: { notIn: [...LIVE] },
-  OR: [
-    { leaseExpiresAt: null },
-    // A cancel whose lease is still set is not charged yet: the recovery job
-    // charges it and clears the lease (t-58). A day on, it never will.
-    { completedAt: { lt: new Date(now.getTime() - CHARGE_SWEEP_MS) } },
-  ],
-});
 
 export interface PurgeResult {
   /** Assessments deleted past the content window (their judge runs went with them). */

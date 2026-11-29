@@ -28,13 +28,13 @@ need and nothing else: no copy, no judge reply, and no person.
 `InsightFact` (`prisma/schema/app.prisma`, `app_insight_fact`). It's one row
 per source row, and `kind` says which kind of source:
 
-| Kind         | Written when                                                   | What it holds beyond `occurredAt` (the source's `createdAt`)                                                                                |
-| ------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REVIEW`     | The review has ended: completed, partial, failed or cancelled. | `finishedAt`, `status`, `via`, `profile`, `setKind`, `frameworkVersionId`, `projectId`, `overall`, `appeals`, `judgeFailures`, `errorCode`. |
-| `REWRITE`    | The rewrite has completed or failed.                           | `finishedAt`, `status`, `focus`, `errorCode`, `coached`.                                                                                    |
-| `COMPARISON` | None of its reviews is still queued or running.                | `frameworkVersionId`, `projectId`, `members`, and the score lift: `overall`, `appeals`, `baseOverall`, `baseAppeals`.                       |
-| `BATCH`      | None of its reviews is still queued or running.                | `frameworkVersionId`, `projectId`, `members`.                                                                                               |
-| `SHARE`      | The link has been made.                                        | Nothing more.                                                                                                                               |
+| Kind         | Written when                                                                                                      | What it holds beyond `occurredAt` (the source's `createdAt`)                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REVIEW`     | The review has settled: ended (completed, partial, failed or cancelled), with no judge still landing on a cancel. | `finishedAt`, `status`, `via`, `profile`, `setKind`, `frameworkVersionId`, `projectId`, `overall`, `appeals`, `judgeFailures`, `errorCode`. |
+| `REWRITE`    | The rewrite has completed or failed.                                                                              | `finishedAt`, `status`, `focus`, `errorCode`, `coached`.                                                                                    |
+| `COMPARISON` | None of its reviews is still queued or running.                                                                   | `frameworkVersionId`, `projectId`, `members`, and the score lift: `overall`, `appeals`, `baseOverall`, `baseAppeals`.                       |
+| `BATCH`      | None of its reviews is still queued or running.                                                                   | `frameworkVersionId`, `projectId`, `members`.                                                                                               |
+| `SHARE`      | The link has been made.                                                                                           | Nothing more.                                                                                                                               |
 
 A fact is **written once and never updated**. Its source column
 (`assessmentId`, `rewriteId`, `setId` or `shareId`) is unique and SET NULL. That
@@ -62,8 +62,25 @@ in the workspace that has no fact yet. It is called from three places:
   that row and what goes with it. If this fails, it is logged and the delete
   goes ahead.
 
-A review deleted while it is still running has nothing final to record. The
-delete itself is counted where it happens (t-121).
+**Settled, as the purge means it.** A review is recorded once it is settled
+(`settled()`, `lib/app/assessments/settled.ts`), the same rule the purge
+deletes by. That means it has ended, and a cancelled one has no judges still
+landing on it. So a fact is never written from a review whose last judges
+are still arriving, and every row the purge deletes was already eligible.
+
+**What a writer deletes is recorded as it stands.**
+
+- A review that has ended is recorded as it goes, settled or not, since
+  nothing will settle it later.
+- A comparison or batch being deleted is recorded even with reviews still
+  running, with the scores it has, because its row is about to go.
+- A review deleted while it is still running has nothing final to record. The
+  delete itself is counted where it happens (t-121).
+
+The kind of set a review was run for is kept on the review itself
+(`Assessment.madeFor`), not read from the set. Deleting a set takes its
+members with it, so without this its reviews would later count as reviews on
+their own.
 
 ## What each figure means
 
@@ -72,12 +89,14 @@ rows that are never purged. A figure counts a fact on the day of its
 `occurredAt`.
 
 **Kinds of review.** `profile` gives `quick`, `full`, a catalogue group, or
-`custom`. `setKind` gives `BATCH` or `COMPARISON` for a review run for one, and
-none for a review on its own. A review that **joined** a comparison as it was
-(the original in Review this draft) doesn't count as a comparison review:
-`AssessmentSetMember.reused` marks it, and `createComparison` sets it.
-Members stored before t-120 were marked by the migration: those whose review
-was made more than a minute before the set.
+`custom`. `setKind` gives `BATCH` or `COMPARISON` for a review run for one
+(`Assessment.madeFor`, which the comparison and batch services write), and none
+for a review on its own. A review that **joined** a comparison as it was (the
+original in Review this draft) isn't run for it: `AssessmentSetMember.reused`
+marks it, `createComparison` sets it, and it leaves `madeFor` as it was. Rows
+stored before t-120 were backfilled by the migrations. A member counts as
+reused when its review was made more than a minute before the set, and
+`madeFor` comes from the sets the review was not reused in.
 
 **Ways in.** `via` is `APP` (the web app), `API` (an API key) or `MCP`. A free
 review code isn't a way in. It gives credits, and credits are pooled, so a
@@ -121,6 +140,14 @@ reviews kept nowhere (`store: false`, which leave no row) are counted actions
   are gone. This needs a retention window shorter than one review run.
 - **Rows deleted between two ticks while the pass fails** are lost. Each
   failure is logged at error level.
+- **An original compared within a minute of its own review, before t-120**, was
+  backfilled as a new draft rather than as reused. That comparison then has
+  no lift, and its original may stand as its best draft. Comparisons made
+  since t-120 record `reused` as they are made.
+- **A draft deleted from a comparison that is still running** leaves the
+  comparison. When the comparison is recorded later, it counts the draft in
+  `members` but its scores are gone from the lift. The draft's own `REVIEW`
+  fact keeps them.
 
 ## Tests
 

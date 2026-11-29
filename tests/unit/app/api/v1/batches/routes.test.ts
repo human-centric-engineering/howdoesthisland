@@ -1231,6 +1231,8 @@ describe('GET and DELETE', () => {
     expect(res.status).toBe(200);
     expect(fake.sets).toEqual([]);
     expect(fake.assessments).toHaveLength(2);
+    // Each still says it was run for a batch, with the batch gone (t-120).
+    expect(fake.assessments.map((a) => a.madeFor)).toEqual(['BATCH', 'BATCH']);
     expect((await getOne(id)).status).toBe(404);
   });
 

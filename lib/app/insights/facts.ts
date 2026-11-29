@@ -16,11 +16,19 @@
  * the second insert is skipped (`skipDuplicates`). A fact is never updated,
  * and a pass with nothing new writes nothing.
  *
- * **Only final rows.** A review is recorded once it has ended (completed,
- * partial, failed or cancelled), a rewrite once it has completed or failed,
- * and a comparison or batch once none of its reviews is still queued or
- * running. A share is recorded as it is made. A review a writer deletes while
- * it runs is not recorded here: deleting is counted where it happens (t-121).
+ * **Only final rows.** A review is recorded once it is settled (`settled`,
+ * the rule the purge deletes by: ended, and no judge still landing on a
+ * cancel), a rewrite once it has completed or failed, and a comparison or
+ * batch once none of its reviews is still queued or running. A share is
+ * recorded as it is made.
+ *
+ * **What a writer deletes is recorded as it stands.** A review that has ended
+ * is recorded as it goes, settled or not, since nothing will settle it later.
+ * A comparison or batch is recorded as it goes even with reviews still
+ * running, with the scores it has, since its row is about to be gone. A review
+ * deleted while it runs is not recorded here: deleting is counted where it
+ * happens (t-121). The kind of set a review was run for is on the review
+ * (`madeFor`), so it survives its set's delete.
  *
  * **Who calls it.**
  * - The tick, hourly per workspace (`lib/app/jobs.ts`): everything final not
@@ -33,25 +41,29 @@
  * Runs in the workspace's scope (`requireOrgId`).
  */
 import { z } from 'zod';
-import type { AssessmentSetKind, AssessmentStatus, Prisma } from '@prisma/client';
+import type { AssessmentStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId } from '@/lib/tenancy/context';
 import { logger } from '@/lib/logging';
 import { scoresOf } from '@/lib/app/assessments/scores';
+import { settled } from '@/lib/app/assessments/settled';
 
 /** Rows read per round in a full pass. */
 export const FACTS_BATCH = 500;
 
-/** A review that has ended: nothing more will change its scores. */
+/** A review that has ended (a delete records one as it stands). */
 const ENDED: AssessmentStatus[] = ['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED'];
 /** A review whose run can still change it. */
 const LIVE: AssessmentStatus[] = ['QUEUED', 'RUNNING'];
 
-/** Which rows a pass looks at: the whole workspace, or these and what hangs off them. */
+/**
+ * Which rows a pass looks at: the whole workspace, or rows about to be
+ * deleted and what goes with them. A scoped pass is a delete's.
+ */
 export interface FactsScope {
-  /** Reviews, with their rewrites, shares and the sets they are in. */
+  /** Reviews being deleted, with their rewrites and shares (which go with them) and the sets they are in. */
   assessmentIds?: string[];
-  /** Comparisons or batches. */
+  /** Comparisons or batches being deleted. */
   setIds?: string[];
 }
 
@@ -121,26 +133,33 @@ export async function recordFactsBeforeDelete(scope: FactsScope): Promise<void> 
   }
 }
 
-/** Run `round` until it reads less than a batch, or (scoped) once. */
+/**
+ * Run `round` until it reads less than a batch, or (scoped) once. Each round
+ * reads only rows with no fact, so it moves on whoever recorded the last
+ * round's rows: this pass, or another beside it whose insert this one's
+ * skipped. Stopping on a round that wrote nothing would end a backfill early
+ * whenever another pass got there first, and the purge after it would delete
+ * rows neither had reached.
+ */
 async function inRounds(scoped: boolean, round: () => Promise<[read: number, wrote: number]>) {
   let total = 0;
   for (;;) {
     const [read, wrote] = await round();
     total += wrote;
-    // A round that read rows and recorded none would read the same rows again.
-    if (scoped || read < FACTS_BATCH || wrote === 0) return total;
+    if (scoped || read < FACTS_BATCH) return total;
   }
 }
 
 async function recordReviews(orgId: string, scope?: FactsScope): Promise<number> {
   if (scope && !scope.assessmentIds?.length) return 0;
+  const now = new Date();
   return inRounds(scope !== undefined, async () => {
     const rows = await prisma.assessment.findMany({
       where: {
         orgId,
-        status: { in: ENDED },
         insightFact: null,
-        ...(scope ? { id: { in: scope.assessmentIds } } : {}),
+        // Being deleted: as it stands, once ended. Otherwise once settled.
+        ...(scope ? { id: { in: scope.assessmentIds }, status: { in: ENDED } } : settled(now)),
       },
       select: {
         id: true,
@@ -153,8 +172,8 @@ async function recordReviews(orgId: string, scope?: FactsScope): Promise<number>
         errorCode: true,
         createdAt: true,
         completedAt: true,
+        madeFor: true,
         judgeRuns: { where: { status: 'FAILED' }, select: { id: true } },
-        setMembers: { where: { reused: false }, select: { set: { select: { kind: true } } } },
       },
       orderBy: { createdAt: 'asc' },
       take: FACTS_BATCH,
@@ -170,7 +189,7 @@ async function recordReviews(orgId: string, scope?: FactsScope): Promise<number>
         status: row.status,
         via: row.requestedVia,
         profile: row.profile,
-        setKind: madeFor(row.setMembers),
+        setKind: row.madeFor,
         frameworkVersionId: row.frameworkVersionId,
         projectId: row.projectId,
         overall: scoresOf(row.result).overall,
@@ -182,11 +201,6 @@ async function recordReviews(orgId: string, scope?: FactsScope): Promise<number>
     });
     return [rows.length, count];
   });
-}
-
-/** The kind of set a review was run for: a set it joined as it was does not count. */
-function madeFor(members: { set: { kind: AssessmentSetKind } }[]): AssessmentSetKind | null {
-  return members[0]?.set.kind ?? null;
 }
 
 async function recordRewrites(orgId: string, scope?: FactsScope): Promise<number> {
@@ -283,21 +297,25 @@ async function recordShares(orgId: string, scope?: FactsScope): Promise<number> 
 }
 
 async function recordSets(orgId: string, scope?: FactsScope): Promise<number> {
-  const inScope: Prisma.AssessmentSetWhereInput[] = [];
-  if (scope?.setIds?.length) inScope.push({ id: { in: scope.setIds } });
-  if (scope?.assessmentIds?.length) {
-    inScope.push({ members: { some: { assessmentId: { in: scope.assessmentIds } } } });
+  // Ended: none of its reviews can still change.
+  const ended: Prisma.AssessmentSetWhereInput = {
+    members: { none: { assessment: { status: { in: LIVE } } } },
+  };
+  let which: Prisma.AssessmentSetWhereInput;
+  if (scope?.setIds?.length) {
+    // Being deleted: as it stands, running or not, since the row is about to go.
+    which = { id: { in: scope.setIds } };
+  } else if (scope?.assessmentIds?.length) {
+    // A review in it is being deleted: the set stays, so only once it has ended.
+    which = { AND: [ended, { members: { some: { assessmentId: { in: scope.assessmentIds } } } }] };
+  } else if (scope) {
+    return 0;
+  } else {
+    which = ended;
   }
-  if (scope && inScope.length === 0) return 0;
   return inRounds(scope !== undefined, async () => {
     const rows = await prisma.assessmentSet.findMany({
-      where: {
-        orgId,
-        insightFact: null,
-        // Ended: none of its reviews can still change.
-        members: { none: { assessment: { status: { in: LIVE } } } },
-        ...(scope ? { OR: inScope } : {}),
-      },
+      where: { orgId, insightFact: null, ...which },
       select: {
         id: true,
         kind: true,
