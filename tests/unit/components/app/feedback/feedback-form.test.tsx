@@ -13,7 +13,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const getServerSession = vi.fn();
 vi.mock('@/lib/auth/utils', () => ({ getServerSession: () => getServerSession() }));
-vi.mock('@/lib/auth/clear-session', () => ({ clearInvalidSession: vi.fn() }));
+const clearInvalidSession = vi.fn();
+vi.mock('@/lib/auth/clear-session', () => ({
+  clearInvalidSession: (to: string) => clearInvalidSession(to),
+}));
 
 import { FeedbackForm } from '@/components/app/feedback/feedback-form';
 import { kindsFor } from '@/components/app/feedback/schemas';
@@ -149,6 +152,15 @@ describe('the Feedback page (the nav entry)', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toEqual({ kind: 'bug', message: 'The PDF button does nothing.' });
     expect(await screen.findByRole('status')).toHaveTextContent('Your feedback');
+  });
+
+  it('clears an expired session, coming back here after signing in', async () => {
+    getServerSession.mockResolvedValue(null);
+    clearInvalidSession.mockImplementation(() => {
+      throw new Error('redirected');
+    });
+    await expect(FeedbackPage()).rejects.toThrow('redirected');
+    expect(clearInvalidSession).toHaveBeenCalledWith('/feedback');
   });
 
   it('answers a stored report without treating it as a failure', async () => {
