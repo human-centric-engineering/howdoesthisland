@@ -5,7 +5,7 @@
  * `userId` sets null with the user row (the migration's hand-written FK),
  * which drops the link but not what they wrote. So before the row goes, this
  * scrubs the writer's own identifying details from each report's `message`
- * and `summary`: their name (and the parts of it the known-values detector
+ * and `summary`, and the team's `statusNote` (t-117): their name (and the parts of it the known-values detector
  * finds after it, a surname alone), their email address, and any email
  * address or phone number at all. Each becomes {@link REMOVED}. The kind,
  * section, item, status and dates stay, so the inbox and its counts stay
@@ -125,7 +125,7 @@ export async function scrubFeedbackOf(
 ): Promise<void> {
   const reports = await tx.feedbackReport.findMany({
     where: { userId },
-    select: { id: true, message: true, summary: true, reviewAccess: true },
+    select: { id: true, message: true, summary: true, statusNote: true, reviewAccess: true },
   });
   if (reports.length === 0) return;
   const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
@@ -134,13 +134,18 @@ export async function scrubFeedbackOf(
     const message = await scrubIdentifyingDetails(report.message, subject);
     const summary =
       report.summary === null ? null : await scrubIdentifyingDetails(report.summary, subject);
-    const scrubbed = message !== report.message || summary !== report.summary;
+    // The team's note on it (t-117) may name the writer too.
+    const statusNote =
+      report.statusNote === null ? null : await scrubIdentifyingDetails(report.statusNote, subject);
+    const scrubbed =
+      message !== report.message || summary !== report.summary || statusNote !== report.statusNote;
     if (!scrubbed && !report.reviewAccess) continue;
     await tx.feedbackReport.update({
       where: { id: report.id },
       data: {
         message,
         summary,
+        statusNote,
         ...(report.reviewAccess ? { reviewAccess: false, reviewAccessChangedAt: new Date() } : {}),
       },
     });

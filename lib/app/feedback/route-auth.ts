@@ -24,3 +24,13 @@ export function refuseApiKey(session: AuthSession): void {
     throw new ForbiddenError('Sending feedback requires a browser session');
   }
 }
+
+/** The feedback inbox's guard options (t-117): platform admins, every writer's reports. */
+export const FEEDBACK_INBOX_OWNERSHIP = {
+  // Ownership: no ownership decision — a vendor surface, platform admin only. See RouteOwnership in lib/auth/guards.ts.
+  ownership: {
+    decidedBy: 'nothing',
+    because:
+      'The inbox is the HowDoesThisLand team’s read of every report sent to the platform; the guard limits it to platform admins, and an org admin is refused.',
+  },
+} as const;

@@ -106,13 +106,21 @@ describe('scrubFeedbackOf', () => {
         userId: ALICE.id,
         message: 'Alice Mercer here: the score is wrong.',
         summary: 'Alice Mercer thinks the score is too low.',
+        statusNote: null,
       },
-      { id: 'a2', userId: ALICE.id, message: 'Please add slide decks.', summary: null },
+      {
+        id: 'a2',
+        userId: ALICE.id,
+        message: 'Please add slide decks.',
+        summary: null,
+        statusNote: null,
+      },
       {
         id: 'b1',
         userId: BOB.id,
         message: 'Bob Hale here, also Alice Mercer’s colleague.',
         summary: null,
+        statusNote: null,
       },
     ];
     const tx = fakeTx(reports, [ALICE, BOB]);
@@ -135,6 +143,7 @@ describe('scrubFeedbackOf', () => {
         userId: ALICE.id,
         message: 'The score is wrong.',
         summary: null,
+        statusNote: null,
         reviewAccess: true,
       },
     ];
@@ -144,6 +153,26 @@ describe('scrubFeedbackOf', () => {
 
     expect(reports[0]).toMatchObject({ message: 'The score is wrong.', reviewAccess: false });
     expect(reports[0].reviewAccessChangedAt).toBeInstanceOf(Date);
+  });
+
+  it('scrubs the team’s note on a report, which may name the writer too (t-117)', async () => {
+    const reports: Row[] = [
+      {
+        id: 'a1',
+        userId: ALICE.id,
+        message: 'The score is wrong.',
+        summary: null,
+        statusNote: 'Replied to Alice Mercer at alice.mercer@example.com; judges retuned.',
+      },
+    ];
+    const tx = fakeTx(reports, [ALICE]);
+
+    await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
+
+    expect(reports[0]).toMatchObject({
+      message: 'The score is wrong.',
+      statusNote: `Replied to ${REMOVED} at ${REMOVED}; judges retuned.`,
+    });
   });
 
   it('does nothing for a writer with no reports', async () => {
