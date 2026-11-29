@@ -140,7 +140,7 @@ describe('FeedbackList', () => {
       '/assessments/asm_here'
     );
     expect(within(there).queryByRole('link', { name: 'The review it is about' })).toBeNull();
-    expect(there).toHaveTextContent('The review is in Bravo: switch to it to open the review.');
+    expect(there).toHaveTextContent('The review is in Bravo. Switch to that workspace to open it.');
     expect(within(gone).queryByRole('link', { name: 'The review it is about' })).toBeNull();
     expect(gone).toHaveTextContent('The review is in a workspace you have left.');
     // Withdrawing works from anywhere, so each keeps its switch.

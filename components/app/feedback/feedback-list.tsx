@@ -170,7 +170,7 @@ function ReviewLink({ assessmentId, place }: { assessmentId: string; place: Revi
   return (
     <span className="text-muted-foreground">
       {place.kind === 'elsewhere'
-        ? `The review is in ${place.name}: switch to it to open the review.`
+        ? `The review is in ${place.name}. Switch to that workspace to open it.`
         : 'The review is in a workspace you have left.'}
     </span>
   );
