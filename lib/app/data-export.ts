@@ -195,7 +195,7 @@ export function initAppSubjectSources(): void {
         section: 'feedback',
         disposition: 'export',
         description:
-          'Feedback you sent the HowDoesThisLand team: what it was about, what you wrote, whether you let them see what it was about (the review, your copy and the conversation), and where the team has it, with any note they made.',
+          'Feedback you sent the HowDoesThisLand team: what it was about, what you wrote, whether you let them see what it was about (the review, your copy and the conversation), and where the team has it, with any note they made, including whether they marked it as a calibration candidate and their note on what the judges should have said.',
       },
       {
         model: 'AssessmentSet',

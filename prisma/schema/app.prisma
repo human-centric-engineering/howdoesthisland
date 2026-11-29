@@ -985,6 +985,16 @@ model FeedbackReport {
   statusNote             String?
   /// When `status` last changed, or none if it never has.
   statusChangedAt        DateTime?
+  /// Whether the team marked it as a calibration candidate (t-119, owner
+  /// 2026-11-29): a disputed review worth a case in the calibration set. Only
+  /// while the team can see the review; it stays marked if the writer later
+  /// withdraws, and the inbox says so. Holds none of the review.
+  calibrationCandidate   Boolean        @default(false)
+  /// The team's note on what the judges should have said. Part of the
+  /// writer's subject export, and scrubbed on erasure, like `statusNote`.
+  calibrationNote        String?
+  /// When it was marked, or none while it is not a candidate.
+  calibrationMarkedAt    DateTime?
   createdAt              DateTime       @default(now())
   updatedAt              DateTime       @updatedAt
 

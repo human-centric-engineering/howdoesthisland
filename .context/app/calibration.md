@@ -68,6 +68,31 @@ Some cases come in pairs that only make sense together, so keep both halves when
 one. ev19 and ev20 give the same pension facts, pitched for an adviser and for a novice.
 ev22 and ev24 are the same email, read in Japan and in the US.
 
+## From a writer's dispute
+
+A writer who disagrees with a review, and lets the team see it, can be the
+source of a case. The team marks the report as a **calibration candidate**
+in the feedback inbox, with a note on what the judges should have said
+(t-119, [`feedback.md`](./feedback.md#calibration-candidates-t-119)). A
+candidate is a mark and a note in the database, never a case: it holds none
+of the review or the writer's copy.
+
+To turn one into a case:
+
+1. **Check it is still shared.** The inbox says when the writer has withdrawn,
+   left the workspace or been erased. Don't make a case from one that is no
+   longer shared.
+2. **Write the case in our own words.** Write a new text that shows the same
+   problem, to the set's shape (`content_type`, `audience`, `culture`,
+   `expect`). Never paste or paraphrase the writer's copy closely enough to
+   recognise it. The set is committed to the repo and travels with every fork.
+3. **Set the expectation from the team's note**, and check it against what a
+   careful reader expects, not only what the writer said.
+4. **Open a PR** that changes `eval-<version>.json`, as any change to the set
+   is (D9 above), and run the checks there.
+5. **Take the mark off** once the PR merges, so the filter lists only what is
+   still to do.
+
 ## Running it
 
 ```bash

@@ -48,3 +48,17 @@ export const FEEDBACK_CONTEXT_OWNERSHIP = {
       'A platform admin reads what a writer’s report is about only while that writer’s agreement on the report stands; the guard limits it to platform admins, and an org admin is refused.',
   },
 } as const;
+
+/**
+ * The guard options of marking a report as a calibration candidate (t-119):
+ * platform admins, and only while the writer lets the team see its review,
+ * which the service checks (`markCandidate`).
+ */
+export const FEEDBACK_CANDIDATE_OWNERSHIP = {
+  // Ownership: no ownership decision — a vendor surface, platform admin only. See RouteOwnership in lib/auth/guards.ts.
+  ownership: {
+    decidedBy: 'nothing',
+    because:
+      'A platform admin marks a writer’s report as a calibration candidate only while that writer lets the team see its review; the guard limits it to platform admins, and an org admin is refused.',
+  },
+} as const;

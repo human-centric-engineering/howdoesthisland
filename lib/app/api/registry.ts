@@ -83,6 +83,7 @@ import {
   adminFeedbackListSchema,
   adminFeedbackQuerySchema,
   adminFeedbackReportSchema,
+  markCandidateSchema,
   updateFeedbackStatusSchema,
 } from '@/lib/app/feedback/wire';
 import {
@@ -1844,10 +1845,20 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'GET',
     path: '/api/v1/admin/feedback',
     summary:
-      'List every writer’s feedback reports, newest first: what each says, its confirmed summary, what it is about (the review’s framework version, section and item, the workspace by name, or a review since deleted as `unavailable`), whether the writer lets the team look at the review, whether it came from a feedback conversation (its id, never its messages) and its status. Never the review’s content. Filter by `kind`, `status`, `frameworkVersionId`, `section`, `from` and `to` (UTC days, both included) and `q` (the words or the summary). At most 200, with `truncated` when more match. Answers every framework version too, for the filter.',
+      'List every writer’s feedback reports, newest first: what each says, its confirmed summary, what it is about (the review’s framework version, section and item, the workspace by name, or a review since deleted as `unavailable`), whether the writer lets the team look at the review, whether it came from a feedback conversation (its id, never its messages) and its status. Never the review’s content. Filter by `kind`, `status`, `frameworkVersionId`, `section`, `from` and `to` (UTC days, both included) `q` (the words or the summary), and `candidate=yes` (only calibration candidates, t-119). Each report says whether it may be marked as a calibration candidate now, and its mark with the team’s note and whether the review is still shared. At most 200, with `truncated` when more match. Answers every framework version too, for the filter.',
     auth: { who: 'platform-admin' },
     request: { query: adminFeedbackQuerySchema },
     response: { status: 200, data: adminFeedbackListSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/feedback/{id}',
+    summary:
+      'One feedback report as the inbox lists it (t-119), with its `version` for `If-Match`. Never the review’s content.',
+    auth: { who: 'platform-admin' },
+    request: { params: feedbackParamSchema, invalidParamsStatus: 404 },
+    errors: [{ status: 404, code: 'NOT_FOUND', description: 'No report has this id.' }],
+    response: { status: 200, data: adminFeedbackReportSchema },
   },
   {
     method: 'PATCH',
@@ -1885,6 +1896,62 @@ export const APP_ROUTES: readonly RouteContract[] = [
     request: { params: feedbackParamSchema, invalidParamsStatus: 404 },
     errors: [{ status: 404, code: 'NOT_FOUND', description: 'No report has this id.' }],
     response: { status: 200, data: adminFeedbackContextSchema },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/admin/feedback/{id}/calibration',
+    summary:
+      'Mark a feedback report as a calibration candidate (t-119), or change the note on one: `note` says what the judges should have said, in the team’s own words. Only while the team can see the review it names (the writer’s agreement stands, they are still in its workspace, and the review is there with its report). The review is read to check it, never stored. The writer gets the note in their data export, and erasure scrubs it. A candidate becomes a case only through a reviewed PR. Send `If-Match` with the report’s `version`.',
+    auth: { who: 'platform-admin' },
+    request: {
+      params: feedbackParamSchema,
+      body: markCandidateSchema,
+      invalidParamsStatus: 404,
+    },
+    errors: [
+      { status: 404, code: 'NOT_FOUND', description: 'No report has this id.' },
+      {
+        status: 409,
+        code: 'REVIEW_NOT_SHARED',
+        description:
+          'The team cannot see the review: never granted or withdrawn, the writer left the workspace or was erased, or the review is gone or has no report yet. Nothing was written.',
+      },
+      {
+        status: 412,
+        code: 'STALE_RECORD',
+        description:
+          'The report changed since it was read. Nothing was written; read it again and resend with its new `version`.',
+      },
+      {
+        status: 428,
+        code: 'PRECONDITION_REQUIRED',
+        description: 'No `If-Match`, or `*`. Send the report’s `version` as it was read.',
+      },
+    ],
+    response: { status: 200, data: adminFeedbackReportSchema },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/admin/feedback/{id}/calibration',
+    summary:
+      'Take a feedback report off the calibration candidates, with its note (t-119). Always allowed, so a mark on a review the writer has since withdrawn can be cleared. Send `If-Match` with the report’s `version`.',
+    auth: { who: 'platform-admin' },
+    request: { params: feedbackParamSchema, invalidParamsStatus: 404 },
+    errors: [
+      { status: 404, code: 'NOT_FOUND', description: 'No report has this id.' },
+      {
+        status: 412,
+        code: 'STALE_RECORD',
+        description:
+          'The report changed since it was read. Nothing was written; read it again and resend with its new `version`.',
+      },
+      {
+        status: 428,
+        code: 'PRECONDITION_REQUIRED',
+        description: 'No `If-Match`, or `*`. Send the report’s `version` as it was read.',
+      },
+    ],
+    response: { status: 200, data: adminFeedbackReportSchema },
   },
   {
     method: 'POST',

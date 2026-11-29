@@ -43,6 +43,8 @@ const REPORT = {
   status: 'new',
   statusNote: null,
   statusChangedAt: null,
+  canMarkCandidate: false,
+  calibration: null,
   createdAt: '2026-11-28T10:00:00.000Z',
   version: '"v1"',
 };

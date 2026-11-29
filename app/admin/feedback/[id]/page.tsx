@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { CandidateForm } from '@/components/app/admin/feedback/candidate-form';
 import { FeedbackContextView } from '@/components/app/feedback/feedback-context-view';
 import { FieldHelp } from '@/components/ui/field-help';
 import { requireServerData } from '@/lib/api/server-load';
@@ -9,6 +10,7 @@ import {
   ADMIN_FEEDBACK_ENDPOINT,
   ADMIN_FEEDBACK_PATH,
   adminFeedbackContextSchema,
+  adminFeedbackReportSchema,
 } from '@/lib/app/feedback/wire';
 
 export const metadata: Metadata = {
@@ -24,14 +26,20 @@ export const metadata: Metadata = {
  * checks the agreement on every read and logs it. Platform admins only, as
  * the route is. A report that does not exist is the not-found page; one the
  * team may not see says why.
+ *
+ * After it, marking the report as a calibration candidate (t-119), read from
+ * `GET /api/v1/admin/feedback/{id}`: offered while the team can see the
+ * review, and taking a mark off always.
  */
 export default async function FeedbackContextPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { data } = await requireServerData<unknown>(
-    `${ADMIN_FEEDBACK_ENDPOINT}/${encodeURIComponent(id)}/context`,
-    { notFound: true }
-  );
+  const base = `${ADMIN_FEEDBACK_ENDPOINT}/${encodeURIComponent(id)}`;
+  const [{ data }, { data: reportData }] = await Promise.all([
+    requireServerData<unknown>(`${base}/context`, { notFound: true }),
+    requireServerData<unknown>(base, { notFound: true }),
+  ]);
   const answer = adminFeedbackContextSchema.parse(data);
+  const report = adminFeedbackReportSchema.parse(reportData);
 
   return (
     <div className="space-y-6">
@@ -58,6 +66,8 @@ export default async function FeedbackContextPage({ params }: { params: Promise<
         </h1>
       </header>
       <FeedbackContextView answer={answer} viewer="team" />
+      {/* After the review: the note is written once it has been read. */}
+      <CandidateForm report={report} />
     </div>
   );
 }
