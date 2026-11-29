@@ -371,4 +371,13 @@ export interface AppOwnerlessSurfaceException {
  * ];
  * ```
  */
-export const appOwnerlessSurfaceExceptions: AppOwnerlessSurfaceException[] = [];
+export const appOwnerlessSurfaceExceptions: AppOwnerlessSurfaceException[] = [
+  {
+    path: 'lib/app/feedback/conversation.ts',
+    disposition: 'by-design',
+    reason:
+      'a writer reading their own conversation with the feedback listener (t-116): every ' +
+      'read names the caller as `userId` (and the listener as `agentId`), so a thread nobody ' +
+      'owns can never match, and there is no admin whose view the helper would decide.',
+  },
+];
