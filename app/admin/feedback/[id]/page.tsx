@@ -27,7 +27,7 @@ export const metadata: Metadata = {
  * the route is. A report that does not exist is the not-found page; one the
  * team may not see says why.
  *
- * Below it, marking the report as a calibration candidate (t-119), read from
+ * After it, marking the report as a calibration candidate (t-119), read from
  * `GET /api/v1/admin/feedback/{id}`: offered while the team can see the
  * review, and taking a mark off always.
  */
@@ -65,8 +65,9 @@ export default async function FeedbackContextPage({ params }: { params: Promise<
           </FieldHelp>
         </h1>
       </header>
-      <CandidateForm report={report} />
       <FeedbackContextView answer={answer} viewer="team" />
+      {/* After the review: the note is written once it has been read. */}
+      <CandidateForm report={report} />
     </div>
   );
 }
