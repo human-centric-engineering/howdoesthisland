@@ -37,6 +37,8 @@ const db = vi.hoisted(() => ({
   rewrites: [] as Row[],
   /** Writers whose erasure has been asked for. */
   erasing: new Set<string>(),
+  /** A review deleted between the service's check and its insert. */
+  deletedMidWrite: null as string | null,
   /** The erasure lock each write took, in order. */
   locks: [] as string[],
   nextId: 1,
@@ -44,7 +46,11 @@ const db = vi.hoisted(() => ({
 
 vi.mock('@/lib/db/client', () => {
   const matches = (row: Row, where: Row = {}) =>
-    Object.entries(where).every(([key, cond]) => row[key] === cond);
+    Object.entries(where).every(([key, cond]) =>
+      cond !== null && typeof cond === 'object' && 'not' in cond
+        ? row[key] !== cond.not
+        : row[key] === cond
+    );
   const table = (rows: () => Row[]) => ({
     findFirst: vi.fn(
       async ({ where }: { where: Row }) => rows().find((r) => matches(r, where)) ?? null
@@ -62,6 +68,14 @@ vi.mock('@/lib/db/client', () => {
     feedbackReport: {
       ...table(() => db.reports),
       create: vi.fn(async ({ data }: { data: Row }) => {
+        // As Postgres would: the review was deleted after the service read it.
+        if (db.deletedMidWrite !== null && data.assessmentId === db.deletedMidWrite) {
+          const { Prisma } = await import('@prisma/client');
+          throw new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', {
+            code: 'P2003',
+            clientVersion: 'test',
+          });
+        }
         const now = new Date(Date.UTC(2026, 10, 29, 12, 0, db.nextId));
         const row = {
           id: `fb-${db.nextId++}`,
@@ -201,6 +215,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.nextId = 1;
   db.erasing.clear();
+  db.deletedMidWrite = null;
   db.locks.length = 0;
   db.assessments = [
     { id: 'as-a', orgId: WS_A },
@@ -314,6 +329,14 @@ describe('POST /api/v1/feedback', () => {
     expect(res.status).toBe(201);
   });
 
+  it('is 404, not 500, when the review is deleted while the report is written', async () => {
+    db.deletedMidWrite = 'as-a';
+
+    const res = await post({ kind: 'review', message: 'x', assessmentId: 'as-a' });
+
+    expect(res.status).toBe(404);
+  });
+
   it('is 404 for another workspace’s review, or a rewrite of a different review', async () => {
     const theirs = await post({ kind: 'review', message: 'x', assessmentId: 'as-b' });
     expect(theirs.status).toBe(404);
@@ -420,6 +443,16 @@ describe('PATCH /api/v1/feedback/{id}', () => {
     expect(regrant.status).toBe(409);
     expect((await json(regrant)).error?.code).toBe('NOT_IN_REVIEW_WORKSPACE');
     expect(db.reports[0]).toMatchObject({ reviewAccess: false });
+  });
+
+  it('changes nothing re-granting a standing grant, from another workspace too', async () => {
+    db.reports[0].reviewAccess = true;
+    signedIn(ALICE, WS_B);
+
+    const res = await send('alice-old', { reviewAccess: true });
+
+    expect(res.status).toBe(200);
+    expect(feedbackReportSchema.parse((await json(res)).data).reviewAccess).toBe(true);
   });
 
   it('is 409 granting access once the review is gone, and shows the access as off', async () => {

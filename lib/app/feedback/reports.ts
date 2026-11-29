@@ -15,6 +15,7 @@ import type { FeedbackKind, FeedbackReport, FeedbackStatus } from '@prisma/clien
 import { APIError, NotFoundError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { lockSubjects } from '@/lib/privacy/erased-subjects';
+import { isForeignKeyFailure } from '@/lib/app/assessments/prisma-errors';
 import { requireOrgId } from '@/lib/tenancy/context';
 import {
   reportSectionSchema,
@@ -113,28 +114,37 @@ export async function createFeedback(
     await assertTargetInWorkspace(workspaceId, body.assessmentId, body.rewriteId);
   }
   const reviewAccess = body.reviewAccess === true;
-  const row = await prisma.$transaction(async (tx) => {
-    await lockSubjects(tx, { userIds: [userId] }, { shared: true });
-    const writer = await tx.user.findUnique({
-      where: { id: userId },
-      select: { erasureRequestedAt: true },
+  const row = await prisma
+    .$transaction(async (tx) => {
+      await lockSubjects(tx, { userIds: [userId] }, { shared: true });
+      const writer = await tx.user.findUnique({
+        where: { id: userId },
+        select: { erasureRequestedAt: true },
+      });
+      if (!writer || writer.erasureRequestedAt) throw new AccountBeingDeletedError();
+      return tx.feedbackReport.create({
+        data: {
+          userId,
+          workspaceId,
+          kind: KIND_TO_DB[body.kind],
+          message: body.message,
+          assessmentId: body.assessmentId ?? null,
+          rewriteId: body.rewriteId ?? null,
+          section: body.section ?? null,
+          item: body.item ?? null,
+          reviewAccess,
+          reviewAccessChangedAt: reviewAccess ? new Date() : null,
+        },
+      });
+    })
+    // The review, its rewrite or the workspace deleted since the check above:
+    // the insert's foreign key refuses it, and it reads as not found.
+    .catch((err: unknown) => {
+      if (isForeignKeyFailure(err)) {
+        throw new NotFoundError('Assessment not found');
+      }
+      throw err;
     });
-    if (!writer || writer.erasureRequestedAt) throw new AccountBeingDeletedError();
-    return tx.feedbackReport.create({
-      data: {
-        userId,
-        workspaceId,
-        kind: KIND_TO_DB[body.kind],
-        message: body.message,
-        assessmentId: body.assessmentId ?? null,
-        rewriteId: body.rewriteId ?? null,
-        section: body.section ?? null,
-        item: body.item ?? null,
-        reviewAccess,
-        reviewAccessChangedAt: reviewAccess ? new Date() : null,
-      },
-    });
-  });
   return toFeedbackWire(row);
 }
 
@@ -165,14 +175,25 @@ export async function setReviewAccess(
 ): Promise<FeedbackReportWire> {
   const row = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
   if (!row) throw new NotFoundError('Feedback not found');
+  // Already so, and a grant whose review is still there: nothing to change,
+  // from whichever workspace it is asked.
+  const unchanged =
+    row.reviewAccess === reviewAccess && (!reviewAccess || row.assessmentId !== null);
+  if (unchanged) return toFeedbackWire(row);
   if (reviewAccess) await assertCanGrant(row);
-  if (row.reviewAccess === reviewAccess) return toFeedbackWire(row);
   // `userId` in the where as well as the read: the write is the caller's alone.
+  // A grant only while the report still names its review: one deleted since
+  // the check above leaves the flag as it was.
   const { count } = await prisma.feedbackReport.updateMany({
-    where: { id: reportId, userId },
+    where: reviewAccess
+      ? { id: reportId, userId, assessmentId: { not: null } }
+      : { id: reportId, userId },
     data: { reviewAccess, reviewAccessChangedAt: new Date() },
   });
-  if (count === 0) throw new NotFoundError('Feedback not found');
+  if (count === 0) {
+    if (reviewAccess) throw new NoReviewToShareError();
+    throw new NotFoundError('Feedback not found');
+  }
   const updated = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
   if (!updated) throw new NotFoundError('Feedback not found');
   return toFeedbackWire(updated);

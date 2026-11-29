@@ -29,6 +29,7 @@
  */
 import type { Prisma } from '@prisma/client';
 import { CORE_RULES_DETECTOR_ID } from '@/lib/privacy/adapters/core-defaults';
+import { getPrivacyAdapters } from '@/lib/privacy/adapters/registry';
 import { runPrivacyDetectors } from '@/lib/privacy/adapters/run';
 import { CORE_ENTITY_TYPES, type KnownValue } from '@/lib/privacy/adapters/types';
 import type { ErasureCleanupHook } from '@/lib/privacy/erasure-hooks';
@@ -46,12 +47,37 @@ export const KNOWN_VALUES_DETECTOR = 'core.known-values';
 /** The span types replaced. A type the detectors find outside these is left. */
 const SCRUBBED_TYPES: ReadonlySet<string> = new Set(['PERSON', 'EMAIL', 'PHONE']);
 
+/** The detectors the scrub runs, by id (or the app detector that replaced one). */
+const SCRUB_DETECTORS = [CORE_RULES_DETECTOR_ID, KNOWN_VALUES_DETECTOR] as const;
+
 /**
- * Every other type, dropped by the runner BEFORE overlaps merge. A merged span
- * takes its most specific member's type, so a phone number overlapping a UTR
- * match would otherwise come back as a `UK_UTR` span and be left in.
+ * What the scrub asks the runner for, read from the registry each time.
+ *
+ * - **Every type it does not replace is ignored**, so the runner drops those
+ *   spans BEFORE overlaps merge. A merged span takes its most specific
+ *   member's type, so a phone number overlapping a UTR match, or a name
+ *   inside an app detector's own type, would otherwise come back as that type
+ *   and be left in. Read from what the registered detectors declare, not
+ *   core's list alone: an app's replacement may report types of its own.
+ * - **Each detector must be there.** The runner runs only what is registered,
+ *   so a missing one would find nothing and report no failure, and the scrub
+ *   would keep the name. Throws instead, which rolls the erasure back.
  */
-const IGNORED_TYPES = CORE_ENTITY_TYPES.filter((type) => !SCRUBBED_TYPES.has(type));
+function scrubRun(): { ignoredEntityTypes: string[] } {
+  const { detectors } = getPrivacyAdapters();
+  for (const id of SCRUB_DETECTORS) {
+    if (!detectors.some((d) => d.id === id || d.replacesCore === id)) {
+      throw new Error(
+        `Feedback scrub has no ${id} detector registered; erasure is rolled back rather than keep the writer's name`
+      );
+    }
+  }
+  const declared = new Set<string>([
+    ...CORE_ENTITY_TYPES,
+    ...detectors.flatMap((d) => d.entityTypes),
+  ]);
+  return { ignoredEntityTypes: [...declared].filter((type) => !SCRUBBED_TYPES.has(type)) };
+}
 
 /**
  * `text` with the subject's name and email address, and every email address
@@ -63,11 +89,12 @@ export async function scrubIdentifyingDetails(
 ): Promise<string> {
   const knownValues: KnownValue[] = [{ type: 'EMAIL', value: subject.email }];
   if (subject.name?.trim()) knownValues.push({ type: 'PERSON', value: subject.name.trim() });
+  const { ignoredEntityTypes } = scrubRun();
   const { spans, failures } = await runPrivacyDetectors(text, {
     scopeId: 'feedback-erasure',
     knownValues,
-    detectorIds: [CORE_RULES_DETECTOR_ID, KNOWN_VALUES_DETECTOR],
-    ignoredEntityTypes: IGNORED_TYPES,
+    detectorIds: [...SCRUB_DETECTORS],
+    ignoredEntityTypes,
   });
   if (failures.length > 0) {
     throw new Error(

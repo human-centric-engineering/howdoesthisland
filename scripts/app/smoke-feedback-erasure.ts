@@ -56,6 +56,7 @@ async function main(): Promise<number> {
   );
   const reportIds: string[] = [];
   let orgErased = false;
+  let erasedDone = false;
   let otherErased = false;
   try {
     const asOrg = <T>(fn: () => Promise<T>) => runAsOrg(org.id, fn);
@@ -74,6 +75,7 @@ async function main(): Promise<number> {
     reportIds.push(mine.id, theirs.id);
 
     await requestUserErasure({ userId: erased.id, actorUserId: erased.id, reason: 'self_service' });
+    erasedDone = true;
 
     await system(async () => {
       const kept = await prisma.feedbackReport.findUnique({ where: { id: mine.id } });
@@ -115,6 +117,17 @@ async function main(): Promise<number> {
       console.error('  ✗ could not clean up the smoke reports or workspace:', err);
       failures++;
     });
+    // Each writer erased whatever happened, so a failed run leaves no one behind.
+    if (!erasedDone) {
+      await requestUserErasure({
+        userId: erased.id,
+        actorUserId: erased.id,
+        reason: 'self_service',
+      }).catch((err: unknown) => {
+        console.error(`  ✗ could not erase the smoke user ${erased.id}:`, err);
+        failures++;
+      });
+    }
     if (!otherErased) {
       await requestUserErasure({ userId: other.id, actorUserId: other.id, reason: 'self_service' })
         .then(() => {

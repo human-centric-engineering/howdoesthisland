@@ -65,7 +65,7 @@ is a workspace's integration. Sending is free: no CopyCredits.
 reviewAccess? }`. A rewrite, a section, an item or review access needs an
 `assessmentId` (400 otherwise). Errors: 404 for a review not in this
 workspace, or a rewrite not of it; 429 past `FEEDBACK_REPORTS_PER_HOUR` (30)
-from one writer (`lib/app/feedback/limiter.ts`, in memory like the app's
+attempts from one writer (a refused one counts too) (`lib/app/feedback/limiter.ts`, in memory like the app's
 other per-user caps). The route logs that a report arrived, never what it
 says.
 
@@ -92,17 +92,19 @@ erasure hook (`lib/app/erasure.ts`), scrubs each report's `message` and
 - their email address;
 - any email address or phone number at all.
 
-Every other type is dropped before the runner merges overlapping spans
-(`ignoredEntityTypes`): a merged span takes its most specific member's type,
-so a phone number overlapping a UTR match would otherwise come back as a
-`UK_UTR` span and be left in.
+Every other type a registered detector declares, an app's own included, is
+dropped before the runner merges overlapping spans (`ignoredEntityTypes`): a
+merged span takes its most specific member's type, so a phone number
+overlapping a UTR match would otherwise come back as a `UK_UTR` span and be
+left in.
 
 It finds them through the privacy registry (`runPrivacyDetectors`, the
 `core.rules` and `core.known-values` tiers), so an app's replacement of
 either applies. It does not guess at other names (`core.lists`): a customer
 the writer named is not the person being erased, and guessing would cut
-ordinary words out of what the team reads. A detector that fails throws,
-which rolls the erasure back for the maintenance tick to try again.
+ordinary words out of what the team reads. A detector that fails, or is not registered at all (the runner would
+then find nothing and report nothing), throws, which rolls the erasure back
+for the maintenance tick to try again.
 
 **No report slips in behind it.** `createFeedback` takes the writer's
 erasure lock (shared, `lib/privacy/erased-subjects.ts`), which erasure takes

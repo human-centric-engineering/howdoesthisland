@@ -23,7 +23,8 @@
  * - 404 `NOT_FOUND` — no such review in this workspace, or the rewrite is
  *   not one of its.
  * - 429 `RATE_LIMIT_EXCEEDED` — POST: over `FEEDBACK_REPORTS_PER_HOUR`
- *   reports from this writer.
+ *   attempts from this writer. Attempts, not stored reports: one refused for
+ *   its review counts too, so the cap bounds what a client can send.
  */
 import type { NextRequest } from 'next/server';
 import { withAuth } from '@/lib/auth/guards';
