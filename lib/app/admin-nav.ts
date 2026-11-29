@@ -13,9 +13,10 @@
  *
  * Full guide + example: CUSTOMIZATION.md §4 · lib/admin-nav/registry.ts
  */
-import { Coins, QrCode, Scale } from 'lucide-react';
+import { Coins, Inbox, QrCode, Scale } from 'lucide-react';
 import { ADMIN_CODES_PATH } from '@/lib/app/credits/codes/wire';
 import { ADMIN_CREDITS_PATH } from '@/lib/app/credits/wire';
+import { ADMIN_FEEDBACK_PATH } from '@/lib/app/feedback/wire';
 import { registerNavSection } from '@/lib/admin-nav/registry';
 
 export function initAppNav(): void {
@@ -42,6 +43,13 @@ export function initAppNav(): void {
         label: 'Review codes',
         icon: QrCode,
         description: 'Free review codes and their QR cards: make, list and revoke them',
+      },
+      {
+        // t-117: platform admins only (no `tier`), as the page and its routes are.
+        href: ADMIN_FEEDBACK_PATH,
+        label: 'Feedback',
+        icon: Inbox,
+        description: 'What writers told the team: filter reports and move their status',
       },
     ],
   });

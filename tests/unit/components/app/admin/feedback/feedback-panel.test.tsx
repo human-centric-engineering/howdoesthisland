@@ -1,0 +1,232 @@
+// @vitest-environment happy-dom
+
+/**
+ * Tests: the feedback inbox panel (t-117) — the filters written to the URL,
+ * each report with what it is about (a review since deleted as no longer
+ * available), its conversation and review access, and moving its status with
+ * a note: what is sent, the row showing the answer, and a failure shown
+ * beside Save.
+ *
+ * @see components/app/admin/feedback/feedback-panel.tsx
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const nav = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => nav,
+  usePathname: () => '/admin/feedback',
+}));
+vi.mock('@/lib/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/client')>()),
+  apiClient: { patch: vi.fn() },
+}));
+
+import { FeedbackPanel, conversationHref } from '@/components/app/admin/feedback/feedback-panel';
+import { apiClient, APIClientError } from '@/lib/api/client';
+import type { AdminFeedbackList, AdminFeedbackReport } from '@/lib/app/feedback/wire';
+
+const VERSION = { id: 'cmversion00000000000000001', label: 'Persuasion 0.6.0' };
+
+const DISPUTE: AdminFeedbackReport = {
+  id: 'cmreport000000000000000001',
+  kind: 'review',
+  message: 'The verdict missed that my reader is a regulator.',
+  summary: 'They want it judged for a regulator.',
+  target: {
+    review: { state: 'present', frameworkVersion: VERSION },
+    section: 'recommendations',
+    item: 'rec-3',
+    rewrite: null,
+    workspace: { id: 'cmorg000000000000000000001', name: 'Acme copy' },
+  },
+  reviewAccess: true,
+  conversationId: 'cmconv0000000000000000001',
+  status: 'new',
+  statusNote: null,
+  statusChangedAt: null,
+  createdAt: '2026-11-28T10:00:00.000Z',
+};
+
+const GONE: AdminFeedbackReport = {
+  ...DISPUTE,
+  id: 'cmreport000000000000000002',
+  kind: 'rewrite',
+  message: 'The rewrite lost my voice.',
+  summary: null,
+  target: {
+    review: { state: 'unavailable' },
+    section: null,
+    item: null,
+    rewrite: 'unavailable',
+    workspace: null,
+  },
+  reviewAccess: false,
+  conversationId: null,
+  status: 'triaged',
+  statusNote: 'Asked the editor',
+  statusChangedAt: '2026-11-28T12:00:00.000Z',
+};
+
+const LIST: AdminFeedbackList = {
+  reports: [DISPUTE, GONE],
+  truncated: false,
+  frameworkVersions: [VERSION],
+};
+
+function setup(list: AdminFeedbackList = LIST, filters = {}) {
+  const user = userEvent.setup();
+  render(<FeedbackPanel initial={list} filters={filters} />);
+  return { user };
+}
+
+/** A report's row, found by its words. */
+const rowOf = (words: string) => {
+  const row = screen.getByText(words).closest('tr');
+  if (!row) throw new Error(`no row for ${words}`);
+  return within(row);
+};
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('the list', () => {
+  it('shows each report’s words, summary, target, review access and conversation', () => {
+    setup();
+    const dispute = rowOf(DISPUTE.message);
+    expect(dispute.getByText(/They want it judged for a regulator\./)).toBeInTheDocument();
+    expect(dispute.getByText('Review · Persuasion 0.6.0')).toBeInTheDocument();
+    expect(dispute.getByText('recommendations · rec-3')).toBeInTheDocument();
+    expect(dispute.getByText('Acme copy')).toBeInTheDocument();
+    expect(dispute.getByText('Granted')).toBeInTheDocument();
+    expect(dispute.getByRole('link', { name: 'The conversation' })).toHaveAttribute(
+      'href',
+      conversationHref('cmconv0000000000000000001')
+    );
+  });
+
+  it('says a review, rewrite or workspace since deleted is gone, and offers no conversation it lacks', () => {
+    setup();
+    const gone = rowOf(GONE.message);
+    expect(gone.getByText('Review no longer available')).toBeInTheDocument();
+    expect(gone.getByText('Rewrite no longer available')).toBeInTheDocument();
+    expect(gone.getByText('Workspace since deleted')).toBeInTheDocument();
+    expect(gone.getByText('Not granted')).toBeInTheDocument();
+    expect(gone.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('says when the list is empty, and whether filters emptied it', () => {
+    const empty = { ...LIST, reports: [] };
+    const { unmount } = render(<FeedbackPanel initial={empty} filters={{}} />);
+    expect(screen.getByText('No feedback yet.')).toBeInTheDocument();
+    unmount();
+    render(<FeedbackPanel initial={empty} filters={{ status: 'new' }} />);
+    expect(screen.getByText('No report matches these filters.')).toBeInTheDocument();
+  });
+
+  it('says when more reports match than are listed', () => {
+    setup({ ...LIST, truncated: true });
+    expect(screen.getByText(/Showing the newest 200/)).toBeInTheDocument();
+  });
+});
+
+describe('the filters', () => {
+  it('writes what is chosen to the URL, and nothing that is not', async () => {
+    const { user } = setup();
+    const form = within(screen.getByRole('search', { name: 'Filter feedback' }));
+    await user.selectOptions(form.getByLabelText('Kind'), 'rewrite');
+    await user.selectOptions(
+      form.getByLabelText(/Framework version/, { selector: 'select' }),
+      VERSION.id
+    );
+    await user.selectOptions(form.getByLabelText(/Section/, { selector: 'select' }), 'verdict');
+    await user.type(form.getByLabelText('Words'), '  lost my voice ');
+    await user.click(form.getByRole('button', { name: 'Filter' }));
+
+    expect(nav.push).toHaveBeenCalledWith(
+      `/admin/feedback?kind=rewrite&frameworkVersionId=${VERSION.id}&section=verdict&q=lost+my+voice`
+    );
+  });
+
+  it('starts from the filters the page was read with, and clears them all', async () => {
+    const { user } = setup(LIST, { status: 'triaged', from: '2026-11-01' });
+    const form = within(screen.getByRole('search', { name: 'Filter feedback' }));
+    expect(form.getByLabelText('Status')).toHaveValue('triaged');
+    expect(form.getByLabelText(/Sent from/, { selector: 'input' })).toHaveValue('2026-11-01');
+
+    await user.selectOptions(form.getByLabelText('Status'), '');
+    await user.click(form.getByRole('button', { name: 'Filter' }));
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/feedback?from=2026-11-01');
+
+    await user.click(form.getByRole('button', { name: 'Clear' }));
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/feedback');
+  });
+});
+
+describe('changing a status', () => {
+  it('sends the status and the note, then shows what the route answered', async () => {
+    vi.mocked(apiClient.patch).mockResolvedValue({
+      ...DISPUTE,
+      status: 'actioned',
+      statusNote: 'Judges retuned',
+      statusChangedAt: '2026-11-29T09:00:00.000Z',
+    });
+    const { user } = setup();
+    const row = rowOf(DISPUTE.message);
+    const save = row.getByRole('button', { name: 'Save' });
+    // Nothing changed yet.
+    expect(save).toBeDisabled();
+
+    await user.selectOptions(row.getByLabelText('Status'), 'actioned');
+    await user.type(row.getByLabelText(/Note/, { selector: 'textarea' }), '  Judges retuned ');
+    await user.click(save);
+
+    expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${DISPUTE.id}`, {
+      body: { status: 'actioned', note: 'Judges retuned' },
+    });
+    await waitFor(() => expect(row.getByText(/Actioned since/)).toBeInTheDocument());
+    expect(row.getByLabelText(/Note/, { selector: 'textarea' })).toHaveValue('Judges retuned');
+    expect(row.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('clears the note by sending null when it is emptied', async () => {
+    vi.mocked(apiClient.patch).mockResolvedValue({ ...GONE, statusNote: null });
+    const { user } = setup();
+    const row = rowOf(GONE.message);
+    expect(row.getByText(/Triaged since/)).toBeInTheDocument();
+
+    await user.clear(row.getByLabelText(/Note/, { selector: 'textarea' }));
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    expect(apiClient.patch).toHaveBeenCalledWith(`/api/v1/admin/feedback/${GONE.id}`, {
+      body: { status: 'triaged', note: null },
+    });
+  });
+
+  it('shows a refused save beside Save, and keeps what was typed', async () => {
+    vi.mocked(apiClient.patch).mockRejectedValue(
+      new APIClientError('Feedback not found', 'NOT_FOUND', 404)
+    );
+    const { user } = setup();
+    const row = rowOf(DISPUTE.message);
+
+    await user.selectOptions(row.getByLabelText('Status'), 'wont_do');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    expect(await row.findByText('Feedback not found')).toBeInTheDocument();
+    expect(row.getByLabelText('Status')).toHaveValue('wont_do');
+    expect(row.queryByText(/since/)).not.toBeInTheDocument();
+  });
+
+  it('does not take an answer that is not a report', async () => {
+    vi.mocked(apiClient.patch).mockResolvedValue({ id: DISPUTE.id });
+    const { user } = setup();
+    const row = rowOf(DISPUTE.message);
+
+    await user.selectOptions(row.getByLabelText('Status'), 'triaged');
+    await user.click(row.getByRole('button', { name: 'Save' }));
+
+    expect(await row.findByRole('alert')).toBeInTheDocument();
+    expect(row.queryByText(/Triaged since/)).not.toBeInTheDocument();
+  });
+});
