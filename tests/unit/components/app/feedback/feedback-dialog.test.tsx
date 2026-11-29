@@ -37,4 +37,14 @@ describe('FeedbackDialog', () => {
     expect(await screen.findByLabelText('Your note')).toHaveValue('');
     expect(screen.getByRole('dialog', { name: 'Feedback on the verdict' })).toBeInTheDocument();
   });
+
+  it('closes on Escape, as any dialog does', async () => {
+    render(
+      <FeedbackDialog about={null} title="Feedback" trigger={<button type="button">Open</button>} />
+    );
+    open();
+    const dialog = await screen.findByRole('dialog', { name: 'Feedback' });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });
