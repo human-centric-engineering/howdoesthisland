@@ -1129,6 +1129,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'scripts/app/smoke-rewrite-charge.ts',
         // FORK (HowDoesThisLand): and the batch smoke (t-101).
         'scripts/app/smoke-batch.ts',
+        // FORK (HowDoesThisLand): and the feedback erasure smoke (t-114).
+        'scripts/app/smoke-feedback-erasure.ts',
         // FORK (HowDoesThisLand): and the MCP tools smoke (t-92).
         'scripts/app/smoke-mcp-tools.ts',
         // FORK (HowDoesThisLand): and the judge smoke (t-19).
