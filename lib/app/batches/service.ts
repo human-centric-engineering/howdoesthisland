@@ -330,7 +330,7 @@ export async function removeBatch(id: string): Promise<{ deleted: true }> {
     select: { assessmentId: true },
   });
   // Its Insights fact first (t-120): the set goes, its reviews stay.
-  await recordFactsBeforeDelete({ setIds: [id] });
+  await recordFactsBeforeDelete({ setIds: [id], setKind: 'BATCH' });
   const { count } = await prisma.assessmentSet.deleteMany({
     where: { id, orgId, kind: 'BATCH' },
   });

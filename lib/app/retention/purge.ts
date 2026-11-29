@@ -88,14 +88,19 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
   let contents = 0;
   let comparisons = 0;
   if (windows.retention) {
-    await recordFactsFirst(orgId);
+    const recorded = await recordFactsFirst(orgId, now);
     const cutoff = before(windows.retention.days);
     const expired = {
       orgId,
       createdAt: { lt: cutoff },
       ...settled(now),
-      // Its rewrites go with it (FK cascade): not while one runs (t-81).
-      rewrites: { none: { status: 'RUNNING' as const } },
+      // Its rewrites go with it (FK cascade): not while one runs (t-81),
+      // and (below) not one whose fact is not written yet.
+      rewrites: recorded ? REWRITES_RECORDED : { none: { status: 'RUNNING' as const } },
+      // Once the facts pass has run, only what it recorded (t-120): a review,
+      // rewrite or share that settled or was made after it is kept for the
+      // next pass, rather than deleted with no fact.
+      ...(recorded ? FACT_RECORDED : {}),
     };
     assessments = reportPdfStore(orgId)
       ? await purgeWithReportPdfs(orgId, expired)
@@ -139,16 +144,32 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
  * fails is logged and the purge goes ahead: the workspace's retention is a
  * promise to it, and the figures are ours.
  */
-async function recordFactsFirst(orgId: string): Promise<void> {
+async function recordFactsFirst(orgId: string, now: Date): Promise<boolean> {
   try {
-    await recordInsightFacts();
+    await recordInsightFacts(undefined, now);
+    return true;
   } catch (err) {
     logger.error('Retention purge: could not record insight facts first; purging anyway', {
       orgId,
       err,
     });
+    return false;
   }
 }
+
+/**
+ * An assessment whose Insights facts are all written: its own, and those of
+ * the rewrites and shares that go with it. Checked in the delete itself, so
+ * nothing recorded-or-not can change between the check and the delete.
+ */
+const REWRITES_RECORDED = {
+  none: { OR: [{ status: 'RUNNING' as const }, { insightFact: null }] },
+} satisfies Prisma.RewriteListRelationFilter;
+
+const FACT_RECORDED = {
+  insightFact: { isNot: null },
+  shares: { none: { insightFact: null } },
+} satisfies Prisma.AssessmentWhereInput;
 
 /** Expired assessments taken per round when their PDFs go first. */
 export const PURGE_BATCH = 500;

@@ -143,7 +143,9 @@ const fake = vi.hoisted(() => {
     );
   /** The three set `where`s the code sends: ended; named ids; ended and holding a review. */
   const setMatches = (set: SetRow, where: Record<string, unknown>) => {
-    if (where.id !== undefined) return inList(where.id, set.id);
+    if (where.id !== undefined) {
+      return inList(where.id, set.id) && (where.kind === undefined || where.kind === set.kind);
+    }
     if (where.members !== undefined) {
       if (JSON.stringify(where.members) !== ENDED_SET) throw new Error('unmodelled members filter');
       return ended(set);
@@ -198,7 +200,10 @@ const fake = vi.hoisted(() => {
         const rows = db.rewrites.filter(
           (r) =>
             r.orgId === where.orgId &&
-            statusIn(where.status, r.status) &&
+            // A delete's pass takes every rewrite of the review; a full pass only ended ones.
+            (where.status === undefined && where.assessmentId !== undefined
+              ? true
+              : statusIn(where.status, r.status)) &&
             !hasFact('rewriteId', r.id) &&
             inList(where.assessmentId, r.assessmentId)
         );
@@ -220,7 +225,7 @@ const fake = vi.hoisted(() => {
     },
     assessmentSet: {
       findMany: vi.fn(({ where, take, orderBy }: Args) => {
-        allowed(where, ['orgId', 'insightFact', 'members', 'id', 'AND']);
+        allowed(where, ['orgId', 'insightFact', 'members', 'id', 'kind', 'AND']);
         noFact(where);
         const rows = db.sets.filter(
           (s) => s.orgId === where.orgId && !hasFact('setId', s.id) && setMatches(s, where)
@@ -587,6 +592,30 @@ describe('recordInsightFacts: rewrites and shares', () => {
     expect(byId.get('w-plain')).toMatchObject({ coached: false });
   });
 
+  it('records a rewrite still running as it stands when its review is deleted, and not otherwise', async () => {
+    db.reviews = [review('r-1')];
+    db.rewrites = [
+      {
+        id: 'w-running',
+        orgId: A,
+        assessmentId: 'r-1',
+        status: 'RUNNING',
+        focus: 'balanced',
+        errorCode: null,
+        createdAt: at(10, 11),
+        completedAt: null,
+      },
+    ];
+
+    await recordInsightFacts();
+    expect(factsOf('REWRITE')).toHaveLength(0);
+
+    await recordFactsBeforeDelete({ assessmentIds: ['r-1'] });
+    expect(factsOf('REWRITE')).toEqual([
+      expect.objectContaining({ rewriteId: 'w-running', status: 'RUNNING', finishedAt: null }),
+    ]);
+  });
+
   it('records each share link as it is made', async () => {
     db.reviews = [review('r-1')];
     db.shares = [
@@ -678,6 +707,20 @@ describe('recordInsightFacts: comparisons and batches', () => {
     expect(factsOf('COMPARISON')).toEqual([
       expect.objectContaining({ setId: 'cmp', members: 2, baseOverall: 17, overall: null }),
     ]);
+  });
+
+  it('records nothing early for a set of another kind than the delete is for', async () => {
+    comparison([
+      { id: 'orig', reused: true, overall: 17 },
+      { id: 'd-1', reused: false, overall: null, status: 'RUNNING' },
+    ]);
+
+    // DELETE /batches/<a comparison's id>: refused as 404, so nothing is recorded.
+    await recordFactsBeforeDelete({ setIds: ['cmp'], setKind: 'BATCH' });
+    expect(factsOf('COMPARISON')).toHaveLength(0);
+
+    await recordFactsBeforeDelete({ setIds: ['cmp'], setKind: 'COMPARISON' });
+    expect(factsOf('COMPARISON')).toHaveLength(1);
   });
 
   it('leaves a running comparison for later when only one of its reviews is being deleted', async () => {

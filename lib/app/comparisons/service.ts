@@ -446,7 +446,7 @@ export async function getComparison(id: string): Promise<ComparisonDetail> {
  */
 export async function removeComparison(id: string): Promise<{ deleted: true }> {
   // Its Insights fact first (t-120): the set goes, its reviews stay.
-  await recordFactsBeforeDelete({ setIds: [id] });
+  await recordFactsBeforeDelete({ setIds: [id], setKind: 'COMPARISON' });
   const { count } = await prisma.assessmentSet.deleteMany({
     where: { id, orgId: requireOrgId(), kind: 'COMPARISON' },
   });

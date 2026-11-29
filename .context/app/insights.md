@@ -54,10 +54,15 @@ in the workspace that has no fact yet. It is called from three places:
 - **The tick**, hourly per workspace (`app:insight-facts`, `lib/app/jobs.ts`).
   The first pass over a workspace is its backfill, because nothing has a fact
   yet.
-- **The retention purge**, before it deletes anything. Without this, a review
-  in a one-day window could age out between two ticks and its day would be lost.
-  If the pass fails, it is logged at error level and **the purge goes ahead**:
-  retention is a promise to the workspace, and the figures are ours.
+- **The retention purge**, before it deletes anything, at the purge's own
+  time. Without this, a review in a one-day window could age out between two
+  ticks and its day would be lost. Once the pass has run, the purge deletes
+  only reviews whose facts are written: the review's own, and those of its
+  rewrites and shares, which go with it. That condition is in the delete
+  itself. A review that settles, or a rewrite that ends, after the pass is
+  kept for the next day's. If the pass fails, it is logged at error level and
+  **the purge goes ahead without the condition**: retention is a promise to
+  the workspace, and the figures are ours.
 - **Deleting** a review, comparison or batch (`recordFactsBeforeDelete`), for
   that row and what goes with it. If this fails, it is logged and the delete
   goes ahead.
@@ -71,9 +76,12 @@ are still arriving, and every row the purge deletes was already eligible.
 **What a writer deletes is recorded as it stands.**
 
 - A review that has ended is recorded as it goes, settled or not, since
-  nothing will settle it later.
+  nothing will settle it later. So are its rewrites, a running one included,
+  since they go with it.
 - A comparison or batch being deleted is recorded even with reviews still
-  running, with the scores it has, because its row is about to go.
+  running, with the scores it has, because its row is about to go. Only a set
+  of the kind the delete is for is recorded: `DELETE /api/v1/batches/{id}`
+  with a comparison's id answers 404 and records nothing.
 - A review deleted while it is still running has nothing final to record. The
   delete itself is counted where it happens (t-121).
 
@@ -148,6 +156,10 @@ reviews kept nowhere (`store: false`, which leave no row) are counted actions
   comparison. When the comparison is recorded later, it counts the draft in
   `members` but its scores are gone from the lift. The draft's own `REVIEW`
   fact keeps them.
+- **An original deleted from a comparison that is still running** takes the
+  lift with it: when the comparison is recorded, it has no original to
+  measure against. Recording the comparison early instead would freeze it
+  before its drafts finish, which loses more.
 
 ## Tests
 

@@ -1211,7 +1211,7 @@ describe('GET and DELETE', () => {
 
     expect((await del(id)).status).toBe(200);
 
-    expect(recordFactsBeforeDelete).toHaveBeenCalledWith({ setIds: [id] });
+    expect(recordFactsBeforeDelete).toHaveBeenCalledWith({ setIds: [id], setKind: 'COMPARISON' });
     expect(present).toEqual([id]);
     expect(fake.sets).toEqual([]);
   });
