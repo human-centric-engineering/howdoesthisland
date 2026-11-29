@@ -6,26 +6,16 @@
  * `feedbackReport` and `user` that honours `where`, holding two writers'
  * reports so a scrub that reached past its writer would show.
  *
+ * The seam's registration is tested in tests/unit/lib/app/erasure.test.ts.
+ *
  * @see lib/app/feedback/erasure.ts
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 
-// The suite pins this seam to Sunrise's empty default (tests/setup.ts); this
-// file is about the fork's own registration.
-vi.unmock('@/lib/app/erasure');
 vi.mock('@/lib/app/privacy-adapters', () => ({ initAppPrivacyAdapters: () => undefined }));
 
-import {
-  REMOVED,
-  feedbackErasureHook,
-  scrubFeedbackOf,
-  scrubIdentifyingDetails,
-} from '@/lib/app/feedback/erasure';
-import {
-  __resetErasureCleanupHooksForTests,
-  getErasureCleanupHooks,
-} from '@/lib/privacy/erasure-hooks';
+import { REMOVED, scrubFeedbackOf, scrubIdentifyingDetails } from '@/lib/app/feedback/erasure';
 import { __resetPrivacyAdaptersForTests } from '@/lib/privacy/adapters/registry';
 
 type Row = Record<string, unknown>;
@@ -138,16 +128,5 @@ describe('scrubFeedbackOf', () => {
     await scrubFeedbackOf(tx, ALICE.id, ALICE.email);
 
     expect(tx.feedbackReport.update).not.toHaveBeenCalled();
-  });
-});
-
-describe('the erasure seam', () => {
-  it('registers the feedback scrub, to run inside the erasure transaction', () => {
-    __resetErasureCleanupHooksForTests();
-
-    const hooks = getErasureCleanupHooks();
-
-    expect(hooks.map((h) => h.name)).toEqual([feedbackErasureHook.name]);
-    expect(hooks[0].scrubInTransaction).toBeTypeOf('function');
   });
 });

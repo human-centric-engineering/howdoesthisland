@@ -99,4 +99,6 @@ export const appOwnModules: readonly string[] = [
   'lib/app/batches/',
   // Coaching: a review's gaps as questions for the writer (t-108).
   'lib/app/coaching/',
+  // Feedback a writer sends the team, and its erasure scrub (t-114).
+  'lib/app/feedback/',
 ];
