@@ -6,10 +6,11 @@ gives them a way to tell the HowDoesThisLand team that a review or rewrite
 doesn't land, what they want next, or what broke, right where it happens
 (f-feedback).
 
-This page covers **the report and the writer's routes** (t-114), and the
+This page covers **the report and the writer's routes** (t-114), the
 "Doesn't land with me" control, the Feedback entry and Your feedback
-(t-115). The feedback conversation (t-116), the admin inbox (t-117), the review behind a report
-(t-118) and calibration candidates (t-119) add their sections as they land.
+(t-115), and the feedback conversation (t-116). The admin inbox (t-117), the
+review behind a report (t-118) and calibration candidates (t-119) add their
+sections as they land.
 
 ## The report
 
@@ -123,6 +124,93 @@ work, and turns off anywhere. The list shows the most recent
 
 The dialog will not close while a note is sending: closed then, the writer
 would not see it was stored, and would send it again.
+
+## The feedback conversation (t-116)
+
+A one-line note rarely says what to fix. So the form also offers **"Talk it
+through first"**: a short conversation with the **feedback listener**, which
+asks two or three follow-ups (what they expected, which part, how much it
+matters, whether the team may look at the review) and then proposes a
+summary. The writer confirms it as it is or edits it, and only then is the
+report stored, with `summary` and `conversationId` set. "Send my note as
+written" stays on screen throughout.
+
+**The listener** (`lib/app/feedback/listener.ts`) is a platform agent,
+`hdtl-feedback-listener`, **`install-only`**: one instance, in the install
+org. So the conversation, its messages and its cost rows are the platform's,
+never counted against the writer's workspace cap or CopyCredits, and
+`/admin/orchestration/conversations` shows them. `visibility` is the
+baseline's `internal`, so no agent list a writer can reach shows it. It
+starts on Claude Haiku 5.5 (`defaultBinding`), with `monthlyBudgetUsd` $10
+and `maxCostPerTurnUsd` $0.05 until the owner sets others; those are the
+org's to change, the instructions are code's.
+
+**The model is IP.** The listener is given the writer's words and what the
+note is about, never a rubric, weight, judge instruction or score, and its
+instructions forbid explaining, guessing at or redoing any of them
+(`LISTENER_NO_IP_RULE`, pinned word for word by test). Asked why a review
+scored as it did, it asks what the writer expected instead.
+
+**Running a writer's request as the install org** is the security-relevant
+part, so nothing the request carries picks the org, the agent or what the
+note is about:
+
+| Route                                            | What it does                                                                                                                                                                                  |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/feedback/conversation`             | `{ draft }` starts one: the draft is what `POST /api/v1/feedback` takes, checked in the writer's workspace first. `{ conversationId, message }` takes the next turn. Answers SSE chat events. |
+| `POST /api/v1/feedback/conversation/{id}/report` | `{ summary, reviewAccess? }`: stores the report from what the conversation holds, with the confirmed summary. 201.                                                                            |
+
+- The agent is pinned by slug; the org is the install org (`asPlatform`,
+  `lib/app/feedback/conversation.ts`); the bodies are strict, so an
+  `agentSlug`, `orgId` or `contextId` is a 400.
+- What the note is about is the conversation's `contextId`
+  (`hdtl-feedback-draft`): the report's fields bar the note, as JSON, set when
+  it starts. A later turn passes the stored one on, and the listener's context
+  block (`lib/app/context-contributors.ts`) says only the kind and the part of
+  the review, never an id. The note is the writer's first message.
+- Confirming takes only the summary and review access. The kind, the review,
+  the part and the note come from the conversation, and the report is stored
+  by `createFeedback` in the writer's workspace, which checks the review there
+  again. **One report per conversation**: `conversationId` is unique, so a
+  second confirm is 409 `FEEDBACK_ALREADY_SENT`.
+- Only the writer's own conversation with the listener is found: another
+  writer's, another agent's or an archived one is 404.
+
+**Proposing costs no second call.** The listener's one tool,
+`propose_feedback_summary` (`lib/app/feedback/summary-capability.ts`), stores
+nothing: it answers the summary with `skipFollowup`, so the turn ends on it
+and the dialog reads it from the `capability_result` event. A summary the
+writer never confirms makes no report.
+
+**When it cannot go on, the note is sent as written.** The dialog says so,
+and makes "Send my note as written" the main button, when:
+
+- the writer has taken `FEEDBACK_TURN_CAP` (8) turns, the note included (409
+  `FEEDBACK_TURN_CAP`; the dialog stops offering a reply at the cap too);
+- a budget cap refuses the turn (`budget_exceeded`, `org_budget_exceeded`,
+  `global_budget_exceeded` or `budget_exceeded_per_turn` in the stream);
+- the listener is missing or switched off (503
+  `FEEDBACK_LISTENER_UNAVAILABLE`), the stream breaks, or it ends with
+  nothing said.
+
+Limits: the consumer chat route's per-user limit (`consumerChatLimiter`,
+the same bucket), the listener's own `rateLimitRpm`, and on confirming
+`FEEDBACK_REPORTS_PER_HOUR`, shared with `POST /api/v1/feedback`.
+
+The first turn starts once, on mount, behind a ref (React's development
+double mount would start two conversations). Closing the dialog does not
+abort a turn: the listener finishes the reply, at most one turn's spend, and
+nothing is stored. The dialog scrolls on a short screen.
+
+The tool's `AiCapability` row is seeded by
+`prisma/seeds/app-howdoesthisland/004-feedback-listener.ts`. On a fresh
+database the platform-agents seed runs first and skips the binding with a
+warning; the next reconcile (the maintenance tick, or the next seed) makes
+it.
+
+**Paid AI**: the routes and the dialog are tested against a stubbed provider.
+A real check of the listener's questions is parked in the end-of-project AI
+checks.
 
 ## Erasure: the report stays, the person goes
 
