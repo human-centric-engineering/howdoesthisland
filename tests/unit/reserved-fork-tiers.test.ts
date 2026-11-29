@@ -270,6 +270,10 @@ describe('reserved fork tiers', () => {
       'model CoachingFact {',
       'enum FactReach {',
       'enum FactSource {',
+      // FORK (HowDoesThisLand): feedback a writer sends the team (t-114).
+      'model FeedbackReport {',
+      'enum FeedbackKind {',
+      'enum FeedbackStatus {',
     ]);
   });
 

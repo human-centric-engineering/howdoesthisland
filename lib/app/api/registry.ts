@@ -70,6 +70,12 @@ import {
   updateFactSchema,
 } from '@/lib/app/coaching/wire';
 import {
+  createFeedbackSchema,
+  feedbackParamSchema,
+  feedbackReportSchema,
+  updateFeedbackSchema,
+} from '@/lib/app/feedback/wire';
+import {
   addDocumentSchema,
   documentUploadOptionsSchema,
   createProjectSchema,
@@ -1176,6 +1182,33 @@ export const APP_ROUTES: readonly RouteContract[] = [
     auth: PROJECTS,
     request: { params: factParamSchema },
     response: { status: 200, data: deletedFactSchema },
+  },
+  // Feedback (t-114): what a writer tells the HowDoesThisLand team.
+  {
+    method: 'POST',
+    path: '/api/v1/feedback',
+    summary:
+      "Send the HowDoesThisLand team feedback: that a review or a rewrite doesn't land, a request, a bug, praise. One about a review names it and may say which section and item; the team looks at that review only if `reviewAccess` is true. Free.",
+    auth: SIGNED_IN,
+    request: { body: createFeedbackSchema },
+    response: { status: 201, data: feedbackReportSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/feedback',
+    summary: 'List the feedback you have sent, from every workspace, newest first.',
+    auth: SIGNED_IN,
+    request: {},
+    response: { status: 200, data: z.array(feedbackReportSchema) },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/feedback/{id}',
+    summary:
+      'Grant or withdraw the team’s access to the review behind one of your feedback reports. Nothing else about a sent report changes.',
+    auth: SIGNED_IN,
+    request: { params: feedbackParamSchema, body: updateFeedbackSchema },
+    response: { status: 200, data: feedbackReportSchema },
   },
   // Share links (t-32).
   {

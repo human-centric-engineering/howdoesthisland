@@ -462,6 +462,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         vi.spyOn(prisma.assessmentSet, 'findMany').mockResolvedValue([] as never),
         // FORK (HowDoesThisLand): saved facts (t-109).
         vi.spyOn(prisma.coachingFact, 'findMany').mockResolvedValue([] as never),
+        // FORK (HowDoesThisLand): feedback sent to the team (t-114).
+        vi.spyOn(prisma.feedbackReport, 'findMany').mockResolvedValue([] as never),
       ];
       expect(await collectAppSubjectData({ userId: 'user-1', email: 'user@example.com' })).toEqual({
         workspaceInvitations: [],
@@ -477,6 +479,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         rewrites: [],
         comparisons: [],
         facts: [],
+        // FORK (HowDoesThisLand): feedback sent to the team (t-114).
+        feedback: [],
       });
       for (const read of reads) read.mockRestore();
       // The declaration half (#533). The reads trigger the lazy init, so this
@@ -498,6 +502,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['Rewrite', 'rewrites'],
         // FORK (HowDoesThisLand): facts saved while being coached (t-109).
         ['CoachingFact', 'facts'],
+        // FORK (HowDoesThisLand): feedback sent to the team (t-114).
+        ['FeedbackReport', 'feedback'],
         // FORK (HowDoesThisLand): comparisons of drafts (t-87).
         ['AssessmentSet', 'comparisons'],
       ]);
@@ -587,6 +593,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['Rewrite', 'not-personal'],
         // FORK (HowDoesThisLand): a fact saved while being coached (t-109).
         ['CoachingFact', 'not-personal'],
+        // FORK (HowDoesThisLand): feedback, its writer's (t-114).
+        ['FeedbackReport', 'personal'],
         // FORK (HowDoesThisLand): a comparison of drafts (t-87).
         ['AssessmentSet', 'not-personal'],
       ]);
@@ -602,6 +610,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // store's shared-config tables (t-10) and the free review codes (t-59).
       // Ledger: .context/app/platform-divergences.md row 2.
       expect([...appTenancyClassifications().keys()].sort()).toEqual([
+        // FORK (HowDoesThisLand): feedback, a writer's own (t-114).
+        'FeedbackReport',
         'Framework',
         'FrameworkLink',
         'FrameworkNode',
@@ -735,7 +745,10 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     assert: () => {
       __resetErasureCleanupHooksForTests();
       // getErasureCleanupHooks() triggers the lazy init, so this exercises the REAL seam.
-      expect(getErasureCleanupHooks()).toEqual([]);
+      // FORK (HowDoesThisLand): pinned to our one hook, the feedback scrub
+      // (t-114, tested in tests/unit/lib/app/erasure.test.ts). Ledger:
+      // .context/app/platform-divergences.md row 2.
+      expect(getErasureCleanupHooks().map((hook) => hook.name)).toEqual(['app.feedback-scrub']);
       // The same init declares stale writers too.
       expect(getAppStaleWriters()).toEqual([]);
     },
@@ -1116,6 +1129,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'scripts/app/smoke-rewrite-charge.ts',
         // FORK (HowDoesThisLand): and the batch smoke (t-101).
         'scripts/app/smoke-batch.ts',
+        // FORK (HowDoesThisLand): and the feedback erasure smoke (t-114).
+        'scripts/app/smoke-feedback-erasure.ts',
         // FORK (HowDoesThisLand): and the MCP tools smoke (t-92).
         'scripts/app/smoke-mcp-tools.ts',
         // FORK (HowDoesThisLand): and the judge smoke (t-19).

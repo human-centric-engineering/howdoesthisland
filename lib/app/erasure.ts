@@ -16,6 +16,11 @@
  *
  * Full guide + example: .context/privacy/data-erasure.md · CUSTOMIZATION.md §4
  */
+import { registerErasureCleanupHook } from '@/lib/privacy/erasure-hooks';
+import { feedbackErasureHook } from '@/lib/app/feedback/erasure';
+
 export function initAppErasureHooks(): void {
-  // No app erasure hooks by default.
+  // t-114: feedback reports stay after their writer is erased, with the
+  // writer's name and email address scrubbed from what they wrote.
+  registerErasureCleanupHook(feedbackErasureHook);
 }

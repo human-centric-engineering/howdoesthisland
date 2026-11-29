@@ -1,0 +1,141 @@
+/**
+ * Feedback reports on the wire (t-114, `.context/app/feedback.md`): what a
+ * writer sends, and what they get back. Client-safe: the dialog (t-115)
+ * parses with these too.
+ */
+import { z } from 'zod';
+
+/** The longest a feedback message may be, in characters. */
+export const MAX_FEEDBACK_MESSAGE = 4000;
+
+/**
+ * What a report says: `review`, the review doesn't land with them (its score,
+ * a recommendation, a note); `rewrite`, a rewrite got it wrong; `request`,
+ * something they want the product to do; `bug`; `praise`; `other`.
+ */
+export const FEEDBACK_KINDS = ['review', 'rewrite', 'request', 'bug', 'praise', 'other'] as const;
+
+export const feedbackKindSchema = z.enum(FEEDBACK_KINDS);
+
+export type FeedbackKindWire = z.infer<typeof feedbackKindSchema>;
+
+/** Where a report is in the team's hands. The inbox moves it (t-117). */
+export const FEEDBACK_STATUSES = ['new', 'triaged', 'actioned', 'wont_do'] as const;
+
+export const feedbackStatusSchema = z.enum(FEEDBACK_STATUSES);
+
+/**
+ * The report's sections, by the ids `components/app/report/report.tsx`
+ * gives them. A reaction is keyed on the id, never on the section's number,
+ * which shifts when an empty section is left out.
+ */
+export const REPORT_SECTIONS = [
+  'verdict',
+  'lands',
+  'copy',
+  'recommendations',
+  'flags',
+  'dimensions',
+  'duties',
+  'perspectives',
+  'craft',
+  'culture',
+  'context',
+  'method',
+] as const;
+
+export const reportSectionSchema = z.enum(REPORT_SECTIONS);
+
+/**
+ * An item within a section, by the report's own key: `rec-3`, `note-2`,
+ * `ethos`, `dim-<id>`. Opaque here; lower-case letters, digits, hyphens and
+ * underscores.
+ */
+export const reportItemSchema = z
+  .string()
+  // Underscores too: a dimension's key carries the framework's id (`dim-aud_hook`).
+  .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'An item is a key such as rec-3 or ethos');
+
+const id = z.string().trim().min(1).max(64);
+
+/**
+ * `POST /api/v1/feedback`. A report about a review names it; one about a
+ * rewrite names both, and the rewrite must be the review's (and only a
+ * `rewrite` report names one). A section or an item, and review access, need a
+ * review.
+ */
+export const createFeedbackSchema = z
+  .object({
+    kind: feedbackKindSchema,
+    message: z.string().trim().min(1).max(MAX_FEEDBACK_MESSAGE),
+    assessmentId: id.optional(),
+    rewriteId: id.optional(),
+    section: reportSectionSchema.optional(),
+    item: reportItemSchema.optional(),
+    /** Whether the team may look at the review. Off unless given. */
+    reviewAccess: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    if ((body.kind === 'review' || body.kind === 'rewrite') && !body.assessmentId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['assessmentId'],
+        message: `A ${body.kind} report names the review`,
+      });
+    }
+    if (body.kind === 'rewrite' && !body.rewriteId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rewriteId'],
+        message: 'A rewrite report names the rewrite',
+      });
+    }
+    if (body.kind !== 'rewrite' && body.rewriteId !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rewriteId'],
+        message: 'Only a rewrite report names a rewrite',
+      });
+    }
+    if (body.assessmentId) return;
+    for (const field of ['rewriteId', 'section', 'item'] as const) {
+      if (body[field] !== undefined) {
+        ctx.addIssue({ code: 'custom', path: [field], message: `${field} needs an assessmentId` });
+      }
+    }
+    if (body.reviewAccess) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reviewAccess'],
+        message: 'Review access needs an assessmentId',
+      });
+    }
+  });
+
+export type CreateFeedbackBody = z.infer<typeof createFeedbackSchema>;
+
+/** `PATCH /api/v1/feedback/{id}`: grant or withdraw review access, and nothing else. */
+export const updateFeedbackSchema = z.object({ reviewAccess: z.boolean() }).strict();
+
+export type UpdateFeedbackBody = z.infer<typeof updateFeedbackSchema>;
+
+export const feedbackParamSchema = z.object({ id });
+
+/** One report, as its writer sees it. Times are ISO strings on the wire. */
+export const feedbackReportSchema = z.object({
+  id: z.string(),
+  kind: feedbackKindSchema,
+  message: z.string(),
+  summary: z.string().nullable(),
+  assessmentId: z.string().nullable(),
+  rewriteId: z.string().nullable(),
+  section: reportSectionSchema.nullable(),
+  item: z.string().nullable(),
+  reviewAccess: z.boolean(),
+  reviewAccessChangedAt: z.iso.datetime().nullable(),
+  status: feedbackStatusSchema,
+  createdAt: z.iso.datetime(),
+});
+
+export type FeedbackReportWire = z.infer<typeof feedbackReportSchema>;

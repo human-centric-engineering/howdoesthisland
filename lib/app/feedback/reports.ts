@@ -1,0 +1,245 @@
+/**
+ * Feedback reports, the writer's side (t-114, `.context/app/feedback.md`):
+ * send one, list your own, and grant or withdraw the team's access to the
+ * review behind one.
+ *
+ * **Scoped by `userId` here, every time.** A report has no `orgId`, so row
+ * isolation does not narrow it: every read and write below names the caller,
+ * and another writer's report reads as not found.
+ *
+ * **A review or rewrite named must be the workspace's.** The report records
+ * the workspace the writer sent it from, and the review it names is read in
+ * that workspace, so a review id from elsewhere is refused as not found.
+ */
+import type { FeedbackKind, FeedbackReport, FeedbackStatus } from '@prisma/client';
+import { APIError, NotFoundError } from '@/lib/api/errors';
+import { prisma } from '@/lib/db/client';
+import { lockSubjects } from '@/lib/privacy/erased-subjects';
+import { isForeignKeyFailure } from '@/lib/app/assessments/prisma-errors';
+import { requireOrgId } from '@/lib/tenancy/context';
+import {
+  reportSectionSchema,
+  type CreateFeedbackBody,
+  type FeedbackKindWire,
+  type FeedbackReportWire,
+  type UpdateFeedbackBody,
+} from '@/lib/app/feedback/wire';
+
+const KIND_TO_DB: Record<FeedbackKindWire, FeedbackKind> = {
+  review: 'REVIEW',
+  rewrite: 'REWRITE',
+  request: 'REQUEST',
+  bug: 'BUG',
+  praise: 'PRAISE',
+  other: 'OTHER',
+};
+
+const KIND_FROM_DB: Record<FeedbackKind, FeedbackKindWire> = {
+  REVIEW: 'review',
+  REWRITE: 'rewrite',
+  REQUEST: 'request',
+  BUG: 'bug',
+  PRAISE: 'praise',
+  OTHER: 'other',
+};
+
+const STATUS_FROM_DB: Record<FeedbackStatus, FeedbackReportWire['status']> = {
+  NEW: 'new',
+  TRIAGED: 'triaged',
+  ACTIONED: 'actioned',
+  WONT_DO: 'wont_do',
+};
+
+/** The most reports a writer may list at once, newest first. */
+export const MAX_LISTED_REPORTS = 200;
+
+/** A stored report, as its writer sees it. */
+export function toFeedbackWire(row: FeedbackReport): FeedbackReportWire {
+  const section = reportSectionSchema.safeParse(row.section);
+  return {
+    id: row.id,
+    kind: KIND_FROM_DB[row.kind],
+    message: row.message,
+    summary: row.summary,
+    assessmentId: row.assessmentId,
+    rewriteId: row.rewriteId,
+    section: section.success ? section.data : null,
+    item: row.item,
+    // A review since deleted or purged takes its access with it: there is
+    // nothing left to look at, whatever the flag still says.
+    reviewAccess: row.reviewAccess && row.assessmentId !== null,
+    reviewAccessChangedAt: row.reviewAccessChangedAt?.toISOString() ?? null,
+    status: STATUS_FROM_DB[row.status],
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** Refuse a review, or a rewrite of it, that is not in `orgId`. */
+async function assertTargetInWorkspace(
+  orgId: string,
+  assessmentId: string,
+  rewriteId: string | undefined
+): Promise<void> {
+  const assessment = await prisma.assessment.findFirst({
+    where: { id: assessmentId, orgId },
+    select: { id: true },
+  });
+  if (!assessment) throw new NotFoundError('Assessment not found');
+  if (rewriteId === undefined) return;
+  const rewrite = await prisma.rewrite.findFirst({
+    where: { id: rewriteId, assessmentId, orgId },
+    select: { id: true },
+  });
+  if (!rewrite) throw new NotFoundError('Rewrite not found');
+}
+
+/**
+ * Store what `userId` sent from the workspace the guard entered. Review
+ * access is off unless the body grants it.
+ *
+ * **Never behind an erasure's back.** Erasure scrubs the writer's reports and
+ * then deletes them as a user; a report stored between the two would keep
+ * their name with no one to link it to. So the write takes the writer's
+ * erasure lock (shared, `lib/privacy/erased-subjects.ts`), which erasure takes
+ * at the start of its transaction, and refuses an account whose erasure has
+ * been asked for. Either the report commits first and erasure scrubs it, or
+ * erasure has started and the report is refused.
+ */
+export async function createFeedback(
+  userId: string,
+  body: CreateFeedbackBody
+): Promise<FeedbackReportWire> {
+  const workspaceId = requireOrgId();
+  if (body.assessmentId) {
+    await assertTargetInWorkspace(workspaceId, body.assessmentId, body.rewriteId);
+  }
+  const reviewAccess = body.reviewAccess === true;
+  const row = await prisma
+    .$transaction(async (tx) => {
+      await lockSubjects(tx, { userIds: [userId] }, { shared: true });
+      const writer = await tx.user.findUnique({
+        where: { id: userId },
+        select: { erasureRequestedAt: true },
+      });
+      if (!writer || writer.erasureRequestedAt) throw new AccountBeingDeletedError();
+      return tx.feedbackReport.create({
+        data: {
+          userId,
+          workspaceId,
+          kind: KIND_TO_DB[body.kind],
+          message: body.message,
+          assessmentId: body.assessmentId ?? null,
+          rewriteId: body.rewriteId ?? null,
+          section: body.section ?? null,
+          item: body.item ?? null,
+          reviewAccess,
+          reviewAccessChangedAt: reviewAccess ? new Date() : null,
+        },
+      });
+    })
+    // The review, its rewrite or the workspace deleted since the check above:
+    // the insert's foreign key refuses it, and it reads as not found.
+    .catch((err: unknown) => {
+      if (isForeignKeyFailure(err)) {
+        throw new NotFoundError('The review or workspace this feedback names no longer exists');
+      }
+      throw err;
+    });
+  return toFeedbackWire(row);
+}
+
+/** The reports `userId` sent, from any workspace, newest first. */
+export async function listOwnFeedback(userId: string): Promise<FeedbackReportWire[]> {
+  const rows = await prisma.feedbackReport.findMany({
+    where: { userId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    take: MAX_LISTED_REPORTS,
+  });
+  return rows.map(toFeedbackWire);
+}
+
+/**
+ * Grant or withdraw the team's access to the review behind one of `userId`'s
+ * reports. Setting what is already set changes nothing, including the date.
+ *
+ * **Granting is the workspace's review, so it is asked in that workspace.**
+ * A writer may withdraw from anywhere, but grants only while acting in the
+ * workspace the report came from (which the guard entered only because they
+ * are still a member) and while the review is still there. Someone who has
+ * left cannot open the workspace's review to the team.
+ */
+export async function setReviewAccess(
+  userId: string,
+  reportId: string,
+  { reviewAccess }: UpdateFeedbackBody
+): Promise<FeedbackReportWire> {
+  const row = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
+  if (!row) throw new NotFoundError('Feedback not found');
+  // Already so, and a grant whose review is still there: nothing to change,
+  // from whichever workspace it is asked.
+  // Compared as the writer sees it: a grant whose review is gone reads as off.
+  const unchanged = toFeedbackWire(row).reviewAccess === reviewAccess;
+  if (unchanged) return toFeedbackWire(row);
+  if (reviewAccess) await assertCanGrant(row);
+  // `userId` in the where as well as the read: the write is the caller's alone.
+  // A grant only while the report still names its review: one deleted since
+  // the check above leaves the flag as it was.
+  const { count } = await prisma.feedbackReport.updateMany({
+    where: reviewAccess
+      ? { id: reportId, userId, assessmentId: { not: null } }
+      : { id: reportId, userId },
+    data: { reviewAccess, reviewAccessChangedAt: new Date() },
+  });
+  if (count === 0) {
+    if (reviewAccess) throw new NoReviewToShareError();
+    throw new NotFoundError('Feedback not found');
+  }
+  const updated = await prisma.feedbackReport.findFirst({ where: { id: reportId, userId } });
+  if (!updated) throw new NotFoundError('Feedback not found');
+  return toFeedbackWire(updated);
+}
+
+/** Refuse a grant on a report whose review is gone, or from outside its workspace. */
+async function assertCanGrant(row: FeedbackReport): Promise<void> {
+  if (row.assessmentId === null) throw new NoReviewToShareError();
+  if (row.workspaceId === null || row.workspaceId !== requireOrgId()) {
+    throw new NotInReviewWorkspaceError();
+  }
+  const review = await prisma.assessment.findFirst({
+    where: { id: row.assessmentId, orgId: row.workspaceId },
+    select: { id: true },
+  });
+  if (!review) throw new NoReviewToShareError();
+}
+
+/** 409 `NOT_IN_REVIEW_WORKSPACE`: grant access from the workspace the review is in. */
+export class NotInReviewWorkspaceError extends APIError {
+  constructor() {
+    super(
+      'Switch to the workspace this review is in to let the team look at it',
+      'NOT_IN_REVIEW_WORKSPACE',
+      409
+    );
+    this.name = 'NotInReviewWorkspaceError';
+  }
+}
+
+/** 403 `ACCOUNT_BEING_DELETED`: the writer's erasure has been asked for. */
+export class AccountBeingDeletedError extends APIError {
+  constructor() {
+    super('This account is being deleted', 'ACCOUNT_BEING_DELETED', 403);
+    this.name = 'AccountBeingDeletedError';
+  }
+}
+
+/** 409 `NO_REVIEW_TO_SHARE`: the report names no review, or its review is gone. */
+export class NoReviewToShareError extends APIError {
+  constructor() {
+    super(
+      'This feedback is not about a review that still exists, so there is nothing to share',
+      'NO_REVIEW_TO_SHARE',
+      409
+    );
+    this.name = 'NoReviewToShareError';
+  }
+}

@@ -152,6 +152,16 @@ export const appCoverageExclusions: AppCoverageExclusion[] = [
       'lib/app/assessments/run.ts, which stay gated and have their own tests.',
   },
   {
+    // HowDoesThisLand (t-114), by name like the ones above.
+    pattern: 'scripts/app/smoke-feedback-erasure.ts',
+    reason:
+      'a tsx smoke run by hand against the real dev database: core erasure ' +
+      'running the app hook in its transaction, and the hand-written SET NULL ' +
+      'FKs keeping a report past its writer and workspace, as the restricted ' +
+      'app role. Nothing imports it. What it drives is lib/app/feedback/, ' +
+      'which stays gated and has its own tests.',
+  },
+  {
     // HowDoesThisLand (t-92), by name like the ones above.
     pattern: 'scripts/app/smoke-mcp-tools.ts',
     reason:
