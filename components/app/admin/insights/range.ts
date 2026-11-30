@@ -83,8 +83,11 @@ export function presetRange(days: number, now = new Date()): { from: string; to:
 
 /** Hours as a person reads them: minutes under an hour, hours under two days, else days. */
 export function formatHours(hours: number): string {
-  if (hours < 1) return `${Math.round(hours * 60)} min`;
-  if (hours < 48) return `${Math.round(hours * 10) / 10} h`;
+  // Rounded before the unit is chosen, so 0.996 h is "1 h", not "60 min".
+  const minutes = Math.round(hours * 60);
+  if (minutes < 60) return `${minutes} min`;
+  const tenthsOfHours = Math.round(hours * 10) / 10;
+  if (tenthsOfHours < 48) return `${tenthsOfHours} h`;
   return `${Math.round((hours / 24) * 10) / 10} days`;
 }
 

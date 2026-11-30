@@ -32,7 +32,13 @@ function LiftRow({ name, lift }: { name: string; lift: Lift }) {
   );
 }
 
-function LiftTable({ caption, rows }: { caption: string; rows: { name: string; lift: Lift }[] }) {
+function LiftTable({
+  caption,
+  rows,
+}: {
+  caption: string;
+  rows: { key: string; name: string; lift: Lift }[];
+}) {
   return (
     <table className="w-full text-sm">
       <caption className="mb-2 text-left text-sm font-medium">{caption}</caption>
@@ -60,7 +66,7 @@ function LiftTable({ caption, rows }: { caption: string; rows: { name: string; l
       </thead>
       <tbody>
         {rows.map((row) => (
-          <LiftRow key={row.name} name={row.name} lift={row.lift} />
+          <LiftRow key={row.key} name={row.name} lift={row.lift} />
         ))}
       </tbody>
     </table>
@@ -111,12 +117,20 @@ export function LiftSection({ lift }: { lift: InsightsLift }) {
         </p>
         <LiftTable
           caption="By appeal"
-          rows={lift.byAppeal.map((a) => ({ name: APPEAL_LABELS[a.appeal] ?? a.appeal, lift: a }))}
+          rows={lift.byAppeal.map((a) => ({
+            key: a.appeal,
+            name: APPEAL_LABELS[a.appeal] ?? a.appeal,
+            lift: a,
+          }))}
         />
         {lift.byVersion.length > 0 ? (
           <LiftTable
             caption="By framework version"
-            rows={lift.byVersion.map((v) => ({ name: v.frameworkVersion.label, lift: v }))}
+            rows={lift.byVersion.map((v) => ({
+              key: v.frameworkVersion.id,
+              name: v.frameworkVersion.label,
+              lift: v,
+            }))}
           />
         ) : null}
       </div>

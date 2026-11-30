@@ -74,6 +74,9 @@ describe('formats', () => {
     expect(formatHours(0.5)).toBe('30 min');
     expect(formatHours(3.46)).toBe('3.5 h');
     expect(formatHours(72)).toBe('3 days');
+    // Rounded before the unit is chosen.
+    expect(formatHours(0.996)).toBe('1 h');
+    expect(formatHours(47.97)).toBe('2 days');
   });
 
   it('reads a day in UTC', () => {

@@ -104,7 +104,7 @@ export function ActivityChart({ days }: { days: Day[] }) {
                 axisLine={false}
               />
               <Tooltip content={KindTooltip} cursor={{ fill: 'var(--muted)', opacity: 0.4 }} />
-              {REVIEW_KINDS.map((kind, i) => (
+              {REVIEW_KINDS.map((kind) => (
                 <Bar
                   key={kind}
                   dataKey={kind}
@@ -112,7 +112,6 @@ export function ActivityChart({ days }: { days: Day[] }) {
                   fill={KIND_COLOURS[kind]}
                   stroke="var(--card)"
                   strokeWidth={1}
-                  radius={i === REVIEW_KINDS.length - 1 ? [4, 4, 0, 0] : 0}
                   isAnimationActive={false}
                 />
               ))}
