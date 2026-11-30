@@ -68,4 +68,16 @@ describe('RangeForm', () => {
       'A range is at most 366 days. Showing the last 30 days instead.'
     );
   });
+
+  it('on one workspace, goes to its drill-down and says its counts are exact', async () => {
+    render(<RangeForm range={RANGE} problem={null} workspaceId="cmorg1" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Last 7 days' }));
+    expect(nav.push).toHaveBeenCalledWith(
+      '/admin/insights/workspaces/cmorg1?from=2026-11-24&to=2026-11-30'
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'moreInformation' }));
+    expect(await screen.findByText(/Counts here are exact/)).toBeInTheDocument();
+    expect(screen.queryByText(/show as <5/)).toBeNull();
+    expect(screen.queryByText(/The funnel/)).toBeNull();
+  });
 });

@@ -1,5 +1,5 @@
 /**
- * GET /api/v1/admin/insights/workspaces/{orgId} — one workspace over the range: reviews by kind, way in and how they ended, rewrites, comparisons, batches, shares, the counted actions, each week's activity and mean score, and the score lift by project (t-124, `.context/app/insights.md`).
+ * GET /api/v1/admin/insights/workspaces/{id} — one workspace over the range: reviews by kind, way in and how they ended, rewrites, comparisons, batches, shares, the counted actions, each week's activity and mean score, and the score lift by project (t-124, `.context/app/insights.md`).
  *
  * Query: `from` and `to`, UTC days, both included; the last 30 days by
  * default, at most 366. Read from the facts and counts, so a period's
@@ -24,11 +24,11 @@ import { insightsWorkspaceParamsSchema } from '@/lib/app/insights/params';
 import { INSIGHTS_WORKSPACE_OWNERSHIP } from '@/lib/app/insights/route-auth';
 import { insightsQuerySchema } from '@/lib/app/insights/wire';
 
-export const GET = withAdminAuth<{ orgId: string }>(async (request, _session, { params }) => {
-  const { orgId } = validateQueryParams(
+export const GET = withAdminAuth<{ id: string }>(async (request, _session, { params }) => {
+  const { id } = validateQueryParams(
     new URLSearchParams(await params),
     insightsWorkspaceParamsSchema
   );
   const query = validateQueryParams(new URL(request.url).searchParams, insightsQuerySchema);
-  return successResponse(await readWorkspace(orgId, resolveRange(query)));
+  return successResponse(await readWorkspace(id, resolveRange(query)));
 }, INSIGHTS_WORKSPACE_OWNERSHIP);

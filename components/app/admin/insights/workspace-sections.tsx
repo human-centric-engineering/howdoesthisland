@@ -47,6 +47,7 @@ export function WorkspaceActivitySection({ totals: t }: { totals: Totals }) {
         t.shares,
         t.counted.reportsOpened,
         t.counted.pdfsDownloaded,
+        t.counted.coachingStarted,
       ])}
       emptyText="This workspace did nothing in this range."
     >

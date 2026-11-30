@@ -18,7 +18,6 @@ import {
 import { requireServerData } from '@/lib/api/server-load';
 import {
   ADMIN_INSIGHTS_PATH,
-  adminInsightsWorkspacePath,
   insightsWorkspaceEndpoint,
   insightsWorkspaceSchema,
 } from '@/lib/app/insights/wire';
@@ -28,7 +27,7 @@ export const metadata: Metadata = {
   description: 'One workspace’s activity, scores and friction over a date range.',
 };
 
-/** A day and time as the page says it, in UTC. */
+/** The UTC day an instant falls on, as the page says it: `5 Nov 2026`. */
 const formatInstant = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -93,7 +92,7 @@ export default async function InsightsWorkspacePage({
         key={`${range.from}:${range.to}`}
         range={range}
         problem={problem}
-        path={adminInsightsWorkspacePath(ws.workspace.id)}
+        workspaceId={ws.workspace.id}
       />
 
       <WorkspaceActivitySection totals={ws.totals} />

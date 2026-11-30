@@ -12,11 +12,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
 const mockRequire = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/api/server-load', () => ({ requireServerData: mockRequire }));
+const mockLoad = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api/server-load', () => ({
+  requireServerData: mockRequire,
+  loadServerData: mockLoad,
+}));
+const mockLog = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn() }));
+vi.mock('@/lib/logging', () => ({ logger: mockLog }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 import InsightsPage from '@/app/admin/insights/page';
 import { RangeForm } from '@/components/app/admin/insights/range-form';
 import { WorkspacePicker } from '@/components/app/admin/insights/workspace-picker';
+import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
 
 const RANGE = { from: '2026-11-01', to: '2026-11-30' };
 const figures = {
@@ -74,9 +82,8 @@ const ORGS = {
   ],
 };
 
-/** A route's answer by its path. */
+/** A section route's answer by its path. */
 function answer(path: string) {
-  if (path === ORGS_PATH) return { data: ORGS, meta: undefined };
   const section = /\/api\/v1\/admin\/insights\/(\w+)/.exec(path)?.[1] ?? '';
   return { data: ANSWERS[section], meta: undefined };
 }
@@ -84,7 +91,13 @@ function answer(path: string) {
 beforeEach(() => {
   mockRequire.mockReset();
   mockRequire.mockImplementation(async (path: string) => answer(path));
+  mockLoad.mockReset();
+  mockLoad.mockResolvedValue({ ok: true, data: ORGS, meta: undefined });
+  mockLog.warn.mockReset();
 });
+
+/** The page's children, as it renders them. */
+const childrenOf = (tree: ReactElement) => (tree.props as { children: ReactElement[] }).children;
 
 const page = (params: Record<string, string>) =>
   InsightsPage({ searchParams: Promise.resolve(params) }) as Promise<ReactElement>;
@@ -108,12 +121,12 @@ function pickerProps(tree: ReactElement): { workspaces: unknown; range: unknown 
 describe('InsightsPage', () => {
   it('reads every section once, with the URL’s range, and the organisations list once', async () => {
     const tree = await page({ from: '2026-11-01', to: '2026-11-30' });
-    expect(mockRequire.mock.calls.map(([path]) => path).sort()).toEqual([
-      ...['activity', 'feedback', 'friction', 'funnel', 'lift', 'retention'].map(
+    expect(mockRequire.mock.calls.map(([path]) => path).sort()).toEqual(
+      ['activity', 'feedback', 'friction', 'funnel', 'lift', 'retention'].map(
         (s) => `/api/v1/admin/insights/${s}?from=2026-11-01&to=2026-11-30`
-      ),
-      ORGS_PATH,
-    ]);
+      )
+    );
+    expect(mockLoad.mock.calls).toEqual([[ORGS_PATH]]);
     expect(rangeFormProps(tree)).toEqual({ range: RANGE, problem: null });
   });
 
@@ -125,6 +138,11 @@ describe('InsightsPage', () => {
       started += 1;
       await gate;
       return answer(path);
+    });
+    mockLoad.mockImplementation(async () => {
+      started += 1;
+      await gate;
+      return { ok: true, data: ORGS, meta: undefined };
     });
     const rendering = page({});
     await vi.waitFor(() => expect(started).toBe(7));
@@ -151,13 +169,22 @@ describe('InsightsPage', () => {
     });
   });
 
-  it('throws a failed organisations read to the error boundary too', async () => {
-    mockRequire.mockImplementation(async (path: string) => {
-      if (path === ORGS_PATH) throw new Error('Server data load failed');
-      return answer(path);
-    });
-    await expect(page({})).rejects.toThrow('Server data load failed');
-  });
+  it.each([
+    ['cannot be read', { ok: false, failure: { kind: 'failed', status: 500, code: null } }, false],
+    ['is not what the picker reads', { ok: true, data: { orgs: [{ id: 1 }] }, meta: null }, true],
+  ])(
+    'still shows every figure when the organisations list %s, and says so in the picker’s place',
+    async (_label, result, logged) => {
+      mockLoad.mockResolvedValue(result);
+      const tree = await page({ from: '2026-11-01', to: '2026-11-30' });
+      const children = childrenOf(tree);
+      expect(children.some((child) => child?.type === WorkspacePicker)).toBe(false);
+      const notice = children.find((child) => child?.type === LoadFailedNotice);
+      expect(notice?.props).toEqual({ what: 'the list of workspaces' });
+      expect(rangeFormProps(tree).range).toEqual(RANGE);
+      expect(mockLog.warn).toHaveBeenCalledTimes(logged ? 1 : 0);
+    }
+  );
 
   it('throws a failed read to the error boundary rather than drawing nothing', async () => {
     mockRequire.mockRejectedValueOnce(new Error('Server data load failed'));

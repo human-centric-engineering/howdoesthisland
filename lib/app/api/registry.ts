@@ -2024,7 +2024,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
   },
   {
     method: 'GET',
-    path: '/api/v1/admin/insights/workspaces/{orgId}',
+    path: '/api/v1/admin/insights/workspaces/{id}',
     summary:
       'One workspace over the range (t-124), read from the facts and counts so its history outlives its own purge: reviews by kind, way in and how they ended, judge failures, rewrites, comparisons, batches, shares and the counted actions; each UTC week’s activity and mean score; and the score lift overall and by project. Exact counts: nothing is hidden within one workspace. No person and no content; reading a review still means asking for support access. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
     auth: { who: 'platform-admin' },

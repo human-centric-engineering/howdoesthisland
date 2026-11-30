@@ -43,7 +43,7 @@ const mockLog = vi.hoisted(() => ({
 vi.mock('@/lib/api/context', () => ({ getRouteLogger: vi.fn(async () => mockLog) }));
 vi.mock('@/lib/logging', () => ({ logger: mockLog }));
 
-import { GET } from '@/app/api/v1/admin/insights/workspaces/[orgId]/route';
+import { GET } from '@/app/api/v1/admin/insights/workspaces/[id]/route';
 import { insightsWorkspaceSchema, type InsightsWorkspace } from '@/lib/app/insights/wire';
 import { prisma } from '@/lib/db/client';
 import { createMockAuthSession } from '@/tests/helpers/auth';
@@ -283,7 +283,7 @@ const call = (orgId: string, query = RANGE) =>
     new Request(
       `http://localhost/api/v1/admin/insights/workspaces/${orgId}${query}`
     ) as unknown as NextRequest,
-    { params: Promise.resolve({ orgId }) }
+    { params: Promise.resolve({ id: orgId }) }
   );
 
 async function read(orgId = ORG_ID, query = RANGE): Promise<InsightsWorkspace> {
@@ -534,11 +534,11 @@ describe('what it refuses', () => {
     expect(prisma.insightFact.findMany).not.toHaveBeenCalled();
   });
 
-  it('refuses an id that is not one, naming orgId, before any read', async () => {
+  it('refuses an id that is not one, naming `id` (which a page reads as not found), before any read', async () => {
     const res = await call('not an id!');
     expect(res.status).toBe(400);
     const { error } = (await res.json()) as { error: { details: { errors: { path: string }[] } } };
-    expect(error.details.errors[0].path).toBe('orgId');
+    expect(error.details.errors[0].path).toBe('id');
     for (const r of READS) expect(r).not.toHaveBeenCalled();
   });
 

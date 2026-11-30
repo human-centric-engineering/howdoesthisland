@@ -278,7 +278,7 @@ export type InsightsFeedback = z.infer<typeof insightsFeedbackSchema>;
 export const adminInsightsWorkspacePath = (orgId: string): string =>
   `${ADMIN_INSIGHTS_PATH}/workspaces/${encodeURIComponent(orgId)}`;
 
-/** The drill-down route: `GET /api/v1/admin/insights/workspaces/{orgId}`. */
+/** The drill-down route: `GET /api/v1/admin/insights/workspaces/{id}`. */
 export const insightsWorkspaceEndpoint = (orgId: string): string =>
   `/api/v1/admin/insights/workspaces/${encodeURIComponent(orgId)}`;
 
@@ -335,7 +335,7 @@ const workspaceTotals = z.strictObject({
 export type WorkspaceTotals = z.infer<typeof workspaceTotals>;
 
 /**
- * `GET /api/v1/admin/insights/workspaces/{orgId}`: one workspace over the
+ * `GET /api/v1/admin/insights/workspaces/{id}`: one workspace over the
  * range, read from the facts and counts, so its history outlives its own
  * purge. Exact counts, no person and no content: kinds, days, scores and the
  * names of the workspace and its projects. Reading a review still means

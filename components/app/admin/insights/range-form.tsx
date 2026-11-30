@@ -18,18 +18,24 @@ import {
   rangeQuery,
   spanDays,
 } from '@/components/app/admin/insights/range';
-import { ADMIN_INSIGHTS_PATH, MAX_RANGE_DAYS, type InsightsRange } from '@/lib/app/insights/wire';
+import {
+  ADMIN_INSIGHTS_PATH,
+  MAX_RANGE_DAYS,
+  adminInsightsWorkspacePath,
+  type InsightsRange,
+} from '@/lib/app/insights/wire';
 
 export function RangeForm({
   range,
   problem,
-  path = ADMIN_INSIGHTS_PATH,
+  workspaceId,
 }: {
   range: InsightsRange;
   problem: string | null;
-  /** The page the range is for: Insights, or one workspace's drill-down (t-124). */
-  path?: string;
+  /** On one workspace's drill-down (t-124), its id: the range is for that page. */
+  workspaceId?: string;
 }) {
+  const path = workspaceId ? adminInsightsWorkspacePath(workspaceId) : ADMIN_INSIGHTS_PATH;
   const router = useRouter();
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -67,9 +73,14 @@ export function RangeForm({
           <FieldHelp title="The date range">
             <p>
               Every figure on the page is for this range: days in UTC, both ends included, up to{' '}
-              {MAX_RANGE_DAYS} days. The funnel follows the workspaces made in it to today.
+              {MAX_RANGE_DAYS} days.
+              {workspaceId ? null : ' The funnel follows the workspaces made in it to today.'}
             </p>
-            <p className="mt-2">Counts of 1 to 4 show as &lt;5, so no one writer stands out.</p>
+            <p className="mt-2">
+              {workspaceId
+                ? 'Counts here are exact: only figures across workspaces hide 1 to 4.'
+                : 'Counts of 1 to 4 show as <5, so no one writer stands out.'}
+            </p>
           </FieldHelp>
         </Label>
         <Input

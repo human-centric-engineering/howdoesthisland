@@ -283,7 +283,7 @@ judge reply, a feedback message, a user id or a workspace's name, and no
 response carries a workspace id. The install org is left out of the funnel
 and retention: it holds only the install-wide quick scan counts.
 
-**One workspace** (t-124): `GET /api/v1/admin/insights/workspaces/{orgId}`,
+**One workspace** (t-124): `GET /api/v1/admin/insights/workspaces/{id}`,
 with the same range, for a workspace whose figures stand out. It gives its
 reviews by kind, way in and how they ended, judge failures, rewrites (failed
 and coached), comparisons, batches, shares and every counted action; each UTC

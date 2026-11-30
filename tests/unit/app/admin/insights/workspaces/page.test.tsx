@@ -71,7 +71,7 @@ function rangeFormProps(tree: ReactElement) {
   const children = (tree.props as { children: ReactElement[] }).children;
   const form = children.find((child) => child.type === RangeForm);
   if (!form) throw new Error('No range form');
-  return form.props as { range: unknown; problem: unknown; path: unknown };
+  return form.props as { range: unknown; problem: unknown; workspaceId: unknown };
 }
 
 /** Every string a server-rendered tree holds, in order: what the reader would see. */
@@ -95,7 +95,7 @@ describe('InsightsWorkspacePage', () => {
     expect(rangeFormProps(tree)).toEqual({
       range: RANGE,
       problem: null,
-      path: '/admin/insights/workspaces/cmorg1',
+      workspaceId: 'cmorg1',
     });
   });
 

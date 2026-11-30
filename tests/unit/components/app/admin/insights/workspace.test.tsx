@@ -118,6 +118,15 @@ describe('the sections', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
+  it('show a workspace that only started coaching, not "did nothing"', () => {
+    const data = response({
+      totals: { ...nought, counted: { ...nought.counted, coachingStarted: 3 } },
+    });
+    render(<WorkspaceActivitySection totals={data.totals} />);
+    expect(screen.queryByText('This workspace did nothing in this range.')).toBeNull();
+    expect(screen.getByText('Coaching started').parentElement).toHaveTextContent('3');
+  });
+
   it('give each week its counts and mean score, or why there is none', () => {
     const data = response({
       weeks: [
