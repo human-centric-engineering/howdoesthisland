@@ -7,8 +7,8 @@ up? Which way in do they use? Where do reviews fail or get refused? Insights is
 the platform-admin page that answers them (f-insights).
 
 This page is the spec for the whole feature: what each figure means, and where
-it comes from. **The facts** (t-120) are the part that exists so far. The
-counted actions (t-121), the read API (t-122), the page (t-123) and the
+it comes from. **The facts** (t-120) and **the counted actions** (t-121) are
+the parts that exist so far. The read API (t-122), the page (t-123) and the
 per-workspace drill-down (t-124) add their sections as they land.
 
 ## Why the figures need a store of their own
@@ -91,6 +91,61 @@ The kind of set a review was run for is kept on the review itself
 members with it, so without this its reviews would later count as reviews on
 their own.
 
+## The counted actions
+
+Some of the most telling actions leave no row: nothing a fact could be
+written from. Each adds one to a counter instead, an `InsightCount` row
+(`prisma/schema/app.prisma`, `app_insight_count`) per workspace, UTC day and
+metric. The row holds the key and the count. It has no user, no content, and
+no record of any one action. Owner ruling, 2026-11-29: count them,
+anonymously, and say so in the privacy notice (below).
+
+| Metric                    | Counted when                                                                                                                                                                                                      | Where                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `QUICK_SCAN_SIGNED_IN`    | A quick scan is answered with the full result: a member's session or an API key.                                                                                                                                  | `POST /api/v1/scan`                                                                  |
+| `QUICK_SCAN_SIGNED_OUT`   | A quick scan is answered with the scores and a caveat: no account, or a session whose workspace is refused.                                                                                                       | `POST /api/v1/scan`                                                                  |
+| `INTAKE_REFUSED`          | Intake refuses the file or page a review is asked for (an `IntakeError`: its type, size, pages, no text, unreadable, a page it can't fetch), or an upload refused as too large before it is read (413).           | `POST /api/v1/assessments` (stored or not), `POST /api/v1/contents` (a batch's file) |
+| `REVIEW_REFUSED_CREDITS`  | A review, comparison or batch is refused 402 `INSUFFICIENT_CREDITS` when it is requested.                                                                                                                         | `lib/app/usage/budget.ts`, every check at request                                    |
+| `REVIEW_REFUSED_BUDGET`   | The same, 402 `BUDGET_EXCEEDED`.                                                                                                                                                                                  | `lib/app/usage/budget.ts`                                                            |
+| `REWRITE_REFUSED_CREDITS` | A rewrite is refused 402 `INSUFFICIENT_CREDITS` when it is requested.                                                                                                                                             | `reserveRewriteBudget`                                                               |
+| `REWRITE_REFUSED_BUDGET`  | The same, 402 `BUDGET_EXCEEDED`.                                                                                                                                                                                  | `reserveRewriteBudget`                                                               |
+| `REVIEW_DELETED_RUNNING`  | A writer deletes a review that has not ended. It has no fact (a fact is written once a review ends), so this is its only trace.                                                                                   | `DELETE /api/v1/assessments/{id}`                                                    |
+| `REVIEW_DELETED_SOON`     | A writer deletes a review within `DELETED_SOON_MS` (10 minutes) of it finishing: long enough to read the report, short enough that it was this result they did not want.                                          | `DELETE /api/v1/assessments/{id}`                                                    |
+| `REVIEW_DELETED_LATER`    | A writer deletes a review that finished longer ago, or that ended with no `completedAt`.                                                                                                                          | `DELETE /api/v1/assessments/{id}`                                                    |
+| `REVIEW_KEPT_NOWHERE`     | A `store: false` review has run and answered. Counted here, not derived: a `CHARGE` credit entry is written only when the workspace uses credits and the run cost something.                                      | `createAssessment` (the route and the MCP tool)                                      |
+| `REPORT_OPENED`           | A review's report is opened: `GET /api/v1/assessments/{id}?view=report` for a review with a result. The report page sends `view=report`; a read without it (the rewrite drawer, an API client polling) isn't one. | `GET /api/v1/assessments/{id}`                                                       |
+| `REPORT_PDF_DOWNLOADED`   | A report's PDF is sent, rendered or from the cache.                                                                                                                                                               | `GET /api/v1/assessments/{id}/report.pdf`                                            |
+| `COACHING_STARTED`        | A coaching conversation starts. **Not counted yet**: the conversation is t-110, which counts it when it lands.                                                                                                    | t-110                                                                                |
+
+**Not counted.** A refusal of a stored review as it is claimed, after it
+waited in the queue: that review ends `FAILED` with `errorCode`
+`INSUFFICIENT_CREDITS` or `BUDGET_EXCEEDED`, and its `REVIEW` fact records it.
+A 429 when the budget check can't get its lock. A shared link's report opened
+by whoever it was sent to. A deleted comparison or batch, whose facts are
+written as it goes.
+
+**The quick scan has no workspace**, so it is counted on the install org
+(`INSTALL_ORG_ID`), entered as a public write is (`public-form`), whoever is
+calling. Those two metrics are install-wide figures, never one workspace's.
+
+**Counting never breaks the action.** `countAction()` and
+`countInstallAction()` (`lib/app/insights/counts.ts`) never throw. A write that
+fails is logged at warn (`Insight count not written`) and the scan, refusal,
+delete or download answers exactly as it would have. The count is awaited, so
+a serverless function doesn't stop before it lands. It is one upsert on the
+workspace, day and metric (`INSERT … ON CONFLICT`), so actions arriving
+together make one row.
+
+**Whose they are.** Counts are the workspace's, like facts: tenant-owned
+(`org_isolation`), in the org export (`lib/app/org-export.ts`, section
+`insightCounts`), and deleted with the workspace when it is erased. No count
+names a person, so a person's erasure and subject export don't touch them.
+
+**The privacy notice** (`/privacy`) says what is counted, in the usage line of
+"Information We Collect". The page is Sunrise's and reads the catalogue, so
+the line is an override in `lib/app/messages.ts` (`PRIVACY_USAGE_LINE`), not an
+edit to the page.
+
 ## What each figure means
 
 These are the definitions the read API (t-122) computes from facts and from
@@ -140,7 +195,11 @@ personal workspace is one writer, so for most accounts the two are the same.
 credits or budget while being claimed has `errorCode` `INSUFFICIENT_CREDITS`
 or `BUDGET_EXCEEDED`. Refusals at the request, intake refusals, deletes, and
 reviews kept nowhere (`store: false`, which leave no row) are counted actions
-(t-121).
+(above).
+
+**Coached rewrite left unfinished.** Coaching conversations started
+(`COACHING_STARTED`) against coached rewrites (`REWRITE` facts with
+`coached`). It reads nothing until t-110 counts its starts.
 
 ## What is lost, and when
 
@@ -183,6 +242,13 @@ seconds.
   population. It also checks that only final rows are recorded, that a second
   pass writes nothing, that the SET NULL keeps facts after their rows go, and
   that the lift picks the original and the best draft.
+- `tests/unit/lib/app/insights/counts.test.ts`: the counter's one upsert,
+  its key and nothing else, the UTC day, the delete metrics' window, the
+  install org for the quick scan, and that a failed write never throws.
+- Each counted action at its call site, with a failing count answering the
+  same: `tests/unit/app/api/v1/scan/route.test.ts`,
+  `tests/unit/app/api/v1/assessments/{routes,report-pdf}.test.ts`,
+  `tests/unit/lib/app/usage/budget.test.ts`, and the batch upload's tests.
 - `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before
   deleting, and a one-day window loses no day. A failed pass still purges.
 - `tests/unit/app/api/v1/{assessments,comparisons,batches}/routes.test.ts`:
