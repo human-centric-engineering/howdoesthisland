@@ -28,15 +28,18 @@ sticky.
 - **Colour:** a passage with any weakness is pink, "to fix". One with only
   strengths is green, "working". A mixed passage is pink, and names its
   strengths on the sticky ("Working here: …").
-- **Numbers stay the report's.** The sticky's header gives its notes' numbers
-  ("Notes 17–20"), and its pin shows the lowest, so a note is the same note in
-  the report and on the page.
+- **Numbers stay the report's.** The sticky's header lists its own notes'
+  numbers: a range only when they run on without a gap ("Notes 17–20"),
+  otherwise each one ("Notes 3, 7, 17"). A range over a gap would name notes
+  that sit on other passages. The pin shows the lowest, so a note is the same
+  note in the report and on the page.
 - **Order inside a sticky:** what to fix first, then the rest in report order.
 
 ### Highlights
 
-- A translucent fill (pink or green, 28%), a 3px edge in the full colour just
-  **below** the box, and a 1px white keyline around it.
+- A translucent fill (pink or green, 28%) with a 1px white keyline round the
+  fill box, and a 3px edge in the full colour just **below** the box, outside
+  the keyline (the edge itself has none: it was legible on every page tried).
 - **Not a multiplied "marker" fill.** It disappears on a dark site, where
   multiplying by dark gives dark. Tried and rejected in the lab.
 - **The edge sits below the box, not inside it.** Inside, on small body text
@@ -61,7 +64,9 @@ also sit on the reader's path from highlight to sticky.
 
 ### The margin (wide screens, 1100px and up)
 
-- The screenshot is up to 900px wide, with a 32px pin gutter and a 300px margin.
+- The screenshot is up to 900px wide, with a 32px pin gutter and a 300px
+  margin. Between 1100px and the width all three need at full size, the
+  screenshot shrinks to fit; the gutter and margin keep their widths.
 - Each sticky starts level with its passage and is pushed below the one above,
   12px apart.
 - **"To fix" passages get a full sticky. "Working" passages get a one-line
