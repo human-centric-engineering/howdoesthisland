@@ -358,8 +358,9 @@ describe('what each read asks for', () => {
     const steps = (await (await call(funnel, 'funnel')).json()) as {
       data: { steps: { step: string; workspaces: unknown }[] };
     };
-    // The BATCH row moves no step; the review and rewrite do.
-    expect(steps.data.steps.map((s) => s.workspaces)).toEqual(['<5', '<5', 0, '<5', 0]);
+    // The review and the batch are two reviews; the rewrite is the next step;
+    // the unscored comparison moves none.
+    expect(steps.data.steps.map((s) => s.workspaces)).toEqual(['<5', '<5', '<5', '<5', 0]);
   });
 
   it('names no version for a lift with none, and reads no versions with no comparisons', async () => {

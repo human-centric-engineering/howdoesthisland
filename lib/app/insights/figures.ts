@@ -258,9 +258,11 @@ export function activityFigures(
 /** A fact as the funnel reads it. */
 export interface FunnelFact {
   orgId: string | null;
-  kind: 'REVIEW' | 'REWRITE' | 'COMPARISON' | 'SHARE';
+  kind: 'REVIEW' | 'REWRITE' | 'COMPARISON' | 'BATCH' | 'SHARE';
   occurredAt: Date;
   status: string | null;
+  /** A `REVIEW`'s set kind: a member of a comparison or batch is counted with its set, not on its own. */
+  setKind: AssessmentSetKind | null;
   /** A `COMPARISON`'s best draft score: none when no draft got one (every draft failed, or it was deleted running). */
   overall: number | null;
 }
@@ -268,18 +270,29 @@ export interface FunnelFact {
 /** The statuses a review ends with a report in. */
 const WITH_REPORT = new Set(['COMPLETED', 'PARTIAL']);
 
-/** Which step a fact moves a workspace towards, or none (a review with no report, a failed rewrite). */
-function funnelStepOf(fact: FunnelFact): 'review' | 'rewrite_or_comparison' | 'shared' | null {
+/**
+ * Which steps a fact moves a workspace towards (none for a review with no
+ * report, a failed rewrite, or a comparison with no scored draft).
+ *
+ * **A comparison or batch is one review**, however many drafts or items it
+ * has (owner, 2026-11-30): "second review" is about coming back, not about
+ * three drafts sent at once. So a member review is counted with its set, not
+ * on its own: a batch once it has finished, and a comparison once a draft was
+ * scored, which is also when it counts as a comparison.
+ */
+function funnelStepsOf(fact: FunnelFact): ('review' | 'rewrite_or_comparison' | 'shared')[] {
   switch (fact.kind) {
     case 'REVIEW':
-      return fact.status && WITH_REPORT.has(fact.status) ? 'review' : null;
+      return fact.setKind === null && fact.status && WITH_REPORT.has(fact.status) ? ['review'] : [];
+    case 'BATCH':
+      return ['review'];
     case 'REWRITE':
-      return fact.status === 'COMPLETED' ? 'rewrite_or_comparison' : null;
+      return fact.status === 'COMPLETED' ? ['rewrite_or_comparison'] : [];
     case 'COMPARISON':
       // Completed as the rewrite is: a comparison counts once a draft was scored.
-      return fact.overall !== null ? 'rewrite_or_comparison' : null;
+      return fact.overall !== null ? ['review', 'rewrite_or_comparison'] : [];
     case 'SHARE':
-      return 'shared';
+      return ['shared'];
   }
 }
 
@@ -303,13 +316,14 @@ export function funnelFigures(
   for (const fact of facts) {
     if (!fact.orgId) continue;
     const mine = firsts.get(fact.orgId);
-    const step = funnelStepOf(fact);
-    if (!mine || !step) continue;
+    if (!mine) continue;
     const at = fact.occurredAt.getTime();
-    if (step === 'review') {
-      reviews.get(fact.orgId)?.push(at);
-    } else if (mine[step] === undefined || at < (mine[step] ?? at)) {
-      mine[step] = at;
+    for (const step of funnelStepsOf(fact)) {
+      if (step === 'review') {
+        reviews.get(fact.orgId)?.push(at);
+      } else if (mine[step] === undefined || at < (mine[step] ?? at)) {
+        mine[step] = at;
+      }
     }
   }
   for (const [orgId, times] of reviews) {

@@ -238,14 +238,26 @@ never added up from hidden cells, so a range's total can show what its days
 hide. The count is of what the cell counts (reviews, workspaces, reports),
 not of the workspaces behind it.
 
+**What hiding is for** (owner, 2026-11-30): it keeps a writer from being
+picked out of a chart at a glance. It does not stop a platform admin working
+a hidden count out on purpose, by asking for two ranges a day apart or by
+taking the shown parts from a shown total. That admin can already see each
+workspace through the admin pages and support access, so the API keeps its
+figures exact rather than snapping ranges to whole weeks or hiding a second
+cell beside each hidden one.
+
 **Kinds of review**, for activity: run for a comparison or a batch, else by
 the profile asked for. `quick` and `full` are themselves, and `focused` is a
 catalogue group or the writer's own judges.
 
-**The funnel's steps** are signed up (the workspace made), first review with
-a report (`COMPLETED` or `PARTIAL`), second such review, first completed
-rewrite or comparison with a scored draft (whichever came first; a comparison
-whose drafts all failed, or that was deleted running, has none), and first share. Each counts
+**The funnel's steps** are signed up (the workspace made), first review,
+second review, first completed rewrite or comparison with a scored draft
+(whichever came first; a comparison whose drafts all failed, or that was
+deleted running, has none), and first share. **A review** here is a review run
+on its own that ended with a report (`COMPLETED` or `PARTIAL`), or one
+comparison or batch, however many drafts or items it had (owner, 2026-11-30):
+"second review" is about coming back, so three drafts sent at once are one. A
+batch counts once it has finished, a comparison once a draft was scored. Each counts
 the workspaces that have done it by now, in any order. The time is the median
 hours from sign-up to the step, not from the step before: steps aren't always
 taken in order (a writer can compare before a second review), and a

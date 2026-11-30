@@ -1979,7 +1979,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
     method: 'GET',
     path: '/api/v1/admin/insights/funnel',
     summary:
-      'The activation funnel of the workspaces made in the range: how many have reached each step by now (signed up, first review with a report, second, first completed rewrite or comparison with a scored draft, first share), and the median hours from sign-up to it. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+      'The activation funnel of the workspaces made in the range: how many have reached each step by now (signed up, first review, second, where a review is one on its own with a report or one comparison or batch however many drafts it had; first completed rewrite or comparison with a scored draft, first share), and the median hours from sign-up to it. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
     auth: { who: 'platform-admin' },
     request: { query: insightsQuerySchema },
     response: { status: 200, data: insightsFunnelSchema },

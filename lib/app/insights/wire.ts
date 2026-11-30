@@ -108,7 +108,8 @@ export type InsightsActivity = z.infer<typeof insightsActivitySchema>;
 
 /**
  * The activation funnel's steps, each reached by a workspace's earliest fact
- * of its kind: made (`signed_up`), its first and second review with a report,
+ * of its kind: made (`signed_up`), its first and second review (one on its own
+ * with a report, or one comparison or batch, however many drafts or items),
  * its first completed rewrite or comparison with a scored draft, its first
  * share.
  */

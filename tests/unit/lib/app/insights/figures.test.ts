@@ -196,8 +196,9 @@ describe('funnelFigures', () => {
     kind: FunnelFact['kind'],
     h: number,
     status: string | null = 'COMPLETED',
-    overall: number | null = 50
-  ): FunnelFact => ({ orgId, kind, occurredAt: hoursAfter(h), status, overall });
+    overall: number | null = 50,
+    setKind: FunnelFact['setKind'] = null
+  ): FunnelFact => ({ orgId, kind, occurredAt: hoursAfter(h), status, overall, setKind });
 
   const facts: FunnelFact[] = [
     // Six workspaces get a first review, at 1 to 6 hours (median 3.5).
@@ -252,6 +253,38 @@ describe('funnelFigures', () => {
       fact('org_5', 'COMPARISON', 80, null, null),
     ]);
     expect(unscored.steps[3].workspaces).toBe('<5');
+  });
+
+  it('counts a comparison or batch as one review, never its members on their own', () => {
+    const five = times(5, (i) => ({ id: `new_${i}`, createdAt: MADE }));
+    const result = funnelFigures(RANGE, five, [
+      // Each workspace's first action is a 3-draft comparison at hour 1: one review, not three.
+      ...five.flatMap((o) => [
+        ...times(3, () => fact(o.id, 'REVIEW', 1, 'COMPLETED', 50, 'COMPARISON')),
+        fact(o.id, 'COMPARISON', 1),
+      ]),
+      // Then a batch at hour 5 (its items' reviews are not counted on their own).
+      ...five.flatMap((o) => [
+        ...times(4, () => fact(o.id, 'REVIEW', 5, 'COMPLETED', 50, 'BATCH')),
+        fact(o.id, 'BATCH', 5, null, null),
+      ]),
+    ]);
+    expect(result.steps.slice(1, 4)).toEqual([
+      { step: 'first_review', workspaces: 5, medianHoursFromSignUp: 1 },
+      { step: 'second_review', workspaces: 5, medianHoursFromSignUp: 5 },
+      { step: 'rewrite_or_comparison', workspaces: 5, medianHoursFromSignUp: 1 },
+    ]);
+  });
+
+  it('counts no review for a comparison with no scored draft, nor for its members', () => {
+    const five = times(5, (i) => ({ id: `new_${i}`, createdAt: MADE }));
+    const result = funnelFigures(RANGE, five, [
+      ...five.flatMap((o) => [
+        fact(o.id, 'REVIEW', 1, 'FAILED', null, 'COMPARISON'),
+        fact(o.id, 'COMPARISON', 1, null, null),
+      ]),
+    ]);
+    expect(result.steps[1].workspaces).toBe(0);
   });
 
   it('shows no workspaces as nought, with no median', () => {

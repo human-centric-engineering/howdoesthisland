@@ -141,15 +141,18 @@ export function readFunnel(r: ResolvedRange): Promise<InsightsFunnel> {
         : await prisma.insightFact.findMany({
             where: {
               orgId: { in: orgs.map((o) => o.id) },
-              kind: { in: ['REVIEW', 'REWRITE', 'COMPARISON', 'SHARE'] },
+              kind: { in: ['REVIEW', 'REWRITE', 'COMPARISON', 'BATCH', 'SHARE'] },
             },
-            select: { orgId: true, kind: true, occurredAt: true, status: true, overall: true },
+            select: {
+              orgId: true,
+              kind: true,
+              occurredAt: true,
+              status: true,
+              setKind: true,
+              overall: true,
+            },
           });
-    return funnelFigures(
-      r.range,
-      orgs,
-      facts.flatMap((f) => (f.kind === 'BATCH' ? [] : [{ ...f, kind: f.kind }]))
-    );
+    return funnelFigures(r.range, orgs, facts);
   });
 }
 
