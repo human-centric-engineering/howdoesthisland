@@ -270,6 +270,18 @@ export function initAppOrgSources(): void {
         fetch: ({ orgId }) =>
           prisma.insightFact.findMany({ where: ownedBy(orgId), orderBy: { occurredAt: 'asc' } }),
       },
+      {
+        model: 'InsightCount',
+        section: 'insightCounts',
+        disposition: 'export',
+        description:
+          'How many times each action that leaves no row happened in the workspace on each day, for the platform’s usage figures (t-121): files refused, requests refused for credits or budget, reviews deleted, reviews kept nowhere, reports opened, PDFs downloaded. A metric and a count, with no person.',
+        fetch: ({ orgId }) =>
+          prisma.insightCount.findMany({
+            where: ownedBy(orgId),
+            orderBy: [{ day: 'asc' }, { metric: 'asc' }],
+          }),
+      },
     ],
     excluded: [
       {

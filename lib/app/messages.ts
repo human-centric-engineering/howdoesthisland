@@ -57,12 +57,27 @@
  * Full guide: CUSTOMIZATION.md §4 · .context/ui/i18n.md
  */
 
+import { overridePlatformMessages } from '@/lib/i18n/registry';
+
 /**
  * The shape of your own strings in the source language, for type-checked
  * keys. Empty by default: the platform's catalogue only.
  */
 export type AppMessages = Record<never, never>;
 
+/**
+ * HowDoesThisLand's lines in the privacy notice (`/privacy`, Sunrise's page
+ * reading `legal.privacy` from the catalogue). Owner ruling, 2026-11-29: the
+ * actions the Insights page counts (t-121, `.context/app/insights.md`) are
+ * counted anonymously, and the notice says so.
+ */
+export const PRIVACY_USAGE_LINE =
+  'Anonymous usage counts. Each day we count, for each workspace, how many quick scans are run, files and review requests are refused, reviews are deleted or run without being kept, reports are opened, PDFs are downloaded and coaching conversations start. A count is a number for the day and nothing else: it names no person and keeps none of your text, and the counts go when the workspace is deleted.';
+
 export function initAppMessages(): void {
-  // No app strings or languages by default.
+  overridePlatformMessages('en', {
+    legal: {
+      privacy: { sections: { informationWeCollect: { items: { usage: PRIVACY_USAGE_LINE } } } },
+    },
+  });
 }

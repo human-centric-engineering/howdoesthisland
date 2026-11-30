@@ -277,6 +277,9 @@ describe('reserved fork tiers', () => {
       // FORK (HowDoesThisLand): what finished rows leave for Insights (t-120).
       'model InsightFact {',
       'enum InsightFactKind {',
+      // FORK (HowDoesThisLand): the actions that leave no row, counted (t-121).
+      'model InsightCount {',
+      'enum InsightMetric {',
     ]);
   });
 
