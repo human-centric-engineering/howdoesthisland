@@ -163,7 +163,11 @@ describe('starting a conversation', () => {
     expect(await screen.findByText(/Something went wrong/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Talk it through first' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to my note' }));
+    // Back is disabled while the listener's reply streams: wait until it can
+    // be pressed, or a slow runner clicks a disabled button and nothing happens.
+    const back = await screen.findByRole('button', { name: 'Back to my note' });
+    await waitFor(() => expect(back).toBeEnabled());
+    fireEvent.click(back);
 
     await screen.findByLabelText('Your note');
     expect(screen.queryByText(/Something went wrong/)).not.toBeInTheDocument();
