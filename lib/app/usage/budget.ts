@@ -185,8 +185,13 @@
  * reason in `error` and these figures in `errorDetails`, before any judge is called. A review with judge
  * runs (a re-drive) is not checked again: what it already spent would be
  * thrown away, and the per-judge gate ends it `PARTIAL` with what it has.
+ *
+ * **Counted** (t-121). Every 402 at request, for a review, a comparison, a
+ * batch or a rewrite, adds one to the workspace's count for the day
+ * (`lib/app/insights/counts.ts`). A refusal as a stored review is claimed is
+ * not: it leaves its review `FAILED`, which the Insights facts record.
  */
-import type { Prisma } from '@prisma/client';
+import type { InsightMetric, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { APIError, ErrorCodes } from '@/lib/api/errors';
 import { EDITOR_MIN_JUDGES } from '@/lib/app/assessments/editor';
@@ -199,6 +204,7 @@ import {
 import { prisma } from '@/lib/db/client';
 import { isTimeoutError } from '@/lib/privacy/erasure-deadline';
 import { logger } from '@/lib/logging';
+import { countAction } from '@/lib/app/insights/counts';
 import { orgCapStateOrSkip } from '@/lib/orchestration/llm/spend-caps';
 import { getCreditBalance } from '@/lib/app/credits/ledger';
 import { uncharged } from '@/lib/app/credits/charge';
@@ -818,7 +824,7 @@ export async function assertReviewFits(
       return unreadable(orgId, err);
     }
   }
-  if (refusal) refuse(refusal);
+  if (refusal) throw await refused('review', refusal);
   return budget.rate;
 }
 
@@ -848,9 +854,26 @@ function lockKey(orgId: string): string {
   return `app:budget-hold:${orgId}`;
 }
 
-function refuse(refusal: BudgetRefusal): never {
-  throw new APIError(refusal.message, refusal.code, 402, { ...refusal.details });
+/**
+ * The 402 for `refusal`, counted first (t-121): a request refused here leaves
+ * no row, so the Insights page knows of it only by this count. A failed count
+ * changes nothing (`countAction` never throws).
+ */
+async function refused(asked: 'review' | 'rewrite', refusal: BudgetRefusal): Promise<APIError> {
+  await countAction(REFUSAL_METRIC[asked][refusal.code]);
+  return new APIError(refusal.message, refusal.code, 402, { ...refusal.details });
 }
+
+const REFUSAL_METRIC = {
+  review: {
+    INSUFFICIENT_CREDITS: 'REVIEW_REFUSED_CREDITS',
+    BUDGET_EXCEEDED: 'REVIEW_REFUSED_BUDGET',
+  },
+  rewrite: {
+    INSUFFICIENT_CREDITS: 'REWRITE_REFUSED_CREDITS',
+    BUDGET_EXCEEDED: 'REWRITE_REFUSED_BUDGET',
+  },
+} as const satisfies Record<'review' | 'rewrite', Record<BudgetRefusal['code'], InsightMetric>>;
 
 /** Renew the hold `id` until released. */
 function keepHold(orgId: string, id: string): BudgetHold {
@@ -973,7 +996,7 @@ async function reserveHolds(
   const spentUp = usedUp(budget)
     ? refusalFor(budget, judgeCount, NONE_IN_FLIGHT, stored, reviews, extraUsd)
     : null;
-  if (spentUp) refuse(spentUp);
+  if (spentUp) throw await refused('review', spentUp);
 
   // Holds whose process died: they count for nothing already, and nothing
   // else removes them. Outside the lock, so checks do not queue behind it.
@@ -1038,7 +1061,7 @@ async function reserveHolds(
     unreadable(orgId, err);
     return [];
   }
-  if ('refusal' in taken) refuse(taken.refusal);
+  if ('refusal' in taken) throw await refused('review', taken.refusal);
   return taken.ids.map((id) => keepHold(orgId, id));
 }
 
@@ -1167,7 +1190,7 @@ export async function reserveRewriteBudget<T>(
       NONE_IN_FLIGHT,
       REWRITE_WORDS
     );
-    if (spentUp) refuse(spentUp);
+    if (spentUp) throw await refused('rewrite', spentUp);
   }
 
   // Nothing to check against: no lock to wait for.
@@ -1210,7 +1233,7 @@ export async function reserveRewriteBudget<T>(
     unreadable(orgId, err);
     return prisma.$transaction((tx) => create(tx, estimate));
   }
-  if ('refusal' in taken) refuse(taken.refusal);
+  if ('refusal' in taken) throw await refused('rewrite', taken.refusal);
   return taken.value;
 }
 

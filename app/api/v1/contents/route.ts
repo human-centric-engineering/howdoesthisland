@@ -37,6 +37,7 @@ import { isMultipart, readUpload } from '@/lib/app/intake/upload';
 import { uploadLimiter } from '@/lib/app/batches/limiter';
 import { storeUpload } from '@/lib/app/batches/uploads';
 import { contentUploadOptionsSchema } from '@/lib/app/batches/validations';
+import { countingIntakeRefusal } from '@/lib/app/insights/counts';
 
 /** Long enough to read a long PDF or deck within the request. */
 export const maxDuration = 60;
@@ -50,7 +51,10 @@ export const POST = withAuth(async (request: NextRequest, session) => {
   const key = `user:${session.user.id}`;
   const room = uploadLimiter.peek(key);
   if (room.remaining < 1) return createRateLimitResponse({ ...room, success: false });
-  const { file } = await readUpload(request, contentUploadOptionsSchema);
+  // A file refused as too large is counted, as one intake refuses is (t-121).
+  const { file } = await countingIntakeRefusal(() =>
+    readUpload(request, contentUploadOptionsSchema)
+  );
   const limit = uploadLimiter.check(key);
   if (!limit.success) return createRateLimitResponse(limit);
   const upload = await storeUpload(file, session.user.id);

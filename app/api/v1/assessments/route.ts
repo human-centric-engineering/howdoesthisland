@@ -122,6 +122,7 @@ import { RUNNING_PER_WORKSPACE } from '@/lib/app/assessments/limits';
 import { assertPlaceFree, WorkspaceBusyError } from '@/lib/app/assessments/places';
 import { requireOrgId } from '@/lib/tenancy/context';
 import { startWaitingReviews } from '@/lib/app/assessments/kick';
+import { countingIntakeRefusal } from '@/lib/app/insights/counts';
 
 /** Long enough for a run the response did not wait for to finish under `after()`. */
 export const maxDuration = 300;
@@ -129,7 +130,10 @@ export const maxDuration = 300;
 /** The request as the service takes it: a JSON body, or a file and its options. */
 async function bodyOf(request: NextRequest): Promise<AssessmentRequest> {
   if (!isMultipart(request)) return validateRequestBody(request, createAssessmentSchema);
-  const { file, options } = await readUpload(request, assessmentUploadOptionsSchema);
+  // A file refused as too large is counted, as one intake refuses is (t-121).
+  const { file, options } = await countingIntakeRefusal(() =>
+    readUpload(request, assessmentUploadOptionsSchema)
+  );
   return { ...options, source: { file } };
 }
 

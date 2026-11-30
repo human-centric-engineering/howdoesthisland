@@ -20,12 +20,17 @@ vi.mock('@/lib/logging', () => ({
   logger: { error: m.error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { apiReportSource, assessmentPath, loadReport } from '@/lib/app/reports/load';
+import {
+  apiReportSource,
+  assessmentPath,
+  loadReport,
+  reportReadPath,
+} from '@/lib/app/reports/load';
 import { apiAssessment, modelDocument } from '@/tests/unit/lib/app/reports/fixtures';
 
 function answer(assessment: unknown, model: unknown = modelDocument(true)) {
   m.require.mockImplementation((path: string) => {
-    if (path === assessmentPath('asm_1')) return Promise.resolve({ data: assessment, meta: null });
+    if (path === reportReadPath('asm_1')) return Promise.resolve({ data: assessment, meta: null });
     return Promise.reject(new Error(`unexpected path ${path}`));
   });
   m.model.mockImplementation((slug: string, version: string) => {
@@ -46,7 +51,9 @@ describe('loadReport', () => {
     const load = await loadReport('asm_1', apiReportSource);
     expect(load.kind).toBe('ready');
     expect(m.require).toHaveBeenCalledTimes(1);
-    expect(m.require).toHaveBeenNthCalledWith(1, '/api/v1/assessments/asm_1', { notFound: true });
+    expect(m.require).toHaveBeenNthCalledWith(1, '/api/v1/assessments/asm_1?view=report', {
+      notFound: true,
+    });
     expect(m.model).toHaveBeenCalledWith('howdoesthisland', '0.5.1');
     if (load.kind === 'ready') expect(load.view.cover.title).toBe('Q3 board briefing');
   });
@@ -137,5 +144,7 @@ describe('loadReport', () => {
 
   it('encodes the id into the path', () => {
     expect(assessmentPath('a/b')).toBe('/api/v1/assessments/a%2Fb');
+    // The report page's read says it is the report being opened (t-121).
+    expect(reportReadPath('a/b')).toBe('/api/v1/assessments/a%2Fb?view=report');
   });
 });

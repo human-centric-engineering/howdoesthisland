@@ -65,6 +65,7 @@ import {
 } from '@/lib/app/credits/charge';
 import { logger } from '@/lib/logging';
 import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
+import { countAction, countingIntakeRefusal, deletedMetric } from '@/lib/app/insights/counts';
 import { createPrivacyScope, runInPrivacyScope } from '@/lib/orchestration/privacy/scope';
 import { assessableText } from '@/lib/app/assessments/text';
 import { CANCEL_GRACE_MS, POLL_MS, WAIT_BOUND_MS } from '@/lib/app/assessments/limits';
@@ -151,8 +152,15 @@ interface Source {
   fileName: string | null;
 }
 
-/** Turn the request's source into text: pasted, fetched (D14) or read from a file. */
+/**
+ * Turn the request's source into text: pasted, fetched (D14) or read from a
+ * file. A page or file intake refuses is counted (t-121).
+ */
 async function intake(source: AssessmentRequest['source']): Promise<Source> {
+  return countingIntakeRefusal(() => readSource(source));
+}
+
+async function readSource(source: AssessmentRequest['source']): Promise<Source> {
   if ('text' in source) {
     return { text: source.text, title: null, sourceKind: 'TEXT', sourceUrl: null, fileName: null };
   }
@@ -381,7 +389,11 @@ export async function createAssessment(
   const { resolved, ctx, profile, hold } = prepared;
   if (body.store === false) {
     try {
-      return await createEphemeral(body, prepared, caller, options.signal);
+      const ran = await createEphemeral(body, prepared, caller, options.signal);
+      // Counted here, not from charges (t-121): a credit entry is written only
+      // when the workspace uses credits and the run cost something.
+      await countAction('REVIEW_KEPT_NOWHERE');
+      return ran;
     } finally {
       // Held while the run spends: it has no row to be held by (t-51).
       await hold?.release();
@@ -748,7 +760,7 @@ export async function remove(id: string): Promise<{ deleted: true }> {
   await deleteReportPdfs(orgId, id);
   // Its Insights facts first (t-120): the row, its rewrites and shares go.
   await recordFactsBeforeDelete({ assessmentIds: [id] });
-  await prisma.$transaction(async (tx) => {
+  const deleted = await prisma.$transaction(async (tx) => {
     const row = await tx.assessment.findUnique({
       where: { id, orgId },
       select: {
@@ -787,7 +799,12 @@ export async function remove(id: string): Promise<{ deleted: true }> {
     await tx.content.deleteMany({
       where: { id: row.contentId, orgId, assessments: { none: {} } },
     });
+    return row;
   });
   await sweepReportPdfs(orgId, [id]);
+  // Counted once it is gone (t-121): still running, soon after it finished,
+  // or later. A review deleted mid-run leaves no fact, so this is its only trace.
+  const now = new Date();
+  await countAction(deletedMetric(deleted, isFinal(stateOf(deleted.status)), now), now);
   return { deleted: true };
 }

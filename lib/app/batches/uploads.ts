@@ -37,6 +37,7 @@ import type { UploadedFile } from '@/lib/app/intake/upload';
 import { assessableText } from '@/lib/app/assessments/text';
 import { refusingAsApi } from '@/lib/app/assessments/api/service';
 import { UPLOAD_CLAIM_WINDOW_MS } from '@/lib/app/batches/limits';
+import { countingIntakeRefusal } from '@/lib/app/insights/counts';
 
 /** An upload, as `POST /api/v1/contents` answers it. */
 export interface UploadView {
@@ -58,7 +59,8 @@ export interface UploadView {
  * @throws APIError — 400 `CONTENT_EMPTY` / 422 `TEXT_TOO_LONG`, as a review's upload is refused
  */
 export async function storeUpload(file: UploadedFile, userId: string): Promise<UploadView> {
-  const extracted = await extractText(file.bytes, file.name);
+  // A file intake refuses is counted (t-121).
+  const extracted = await countingIntakeRefusal(() => extractText(file.bytes, file.name));
   // The check a review's upload meets when it is stored (`enqueue.ts`), here
   // at upload: a batch naming it later has nothing left to refuse it for.
   const text = await refusingAsApi(() => assessableText(extracted.text));

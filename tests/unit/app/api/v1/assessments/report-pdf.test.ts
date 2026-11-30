@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   membership: vi.fn(),
   apiKey: vi.fn(),
   render: vi.fn(),
+  // The anonymous daily counters (t-121): the real counter runs, over this upsert.
+  countUpsert: vi.fn(),
 }));
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
@@ -45,6 +47,7 @@ vi.mock('@/lib/db/client', () => ({
       aiApiKey: { findFirst: mocks.apiKey, update: vi.fn(async () => ({})) },
       user: { findUnique: vi.fn(async () => null) },
       org: { findUnique: vi.fn(async () => null) },
+      insightCount: { upsert: mocks.countUpsert },
     };
   },
 }));
@@ -173,6 +176,7 @@ beforeEach(() => {
     }
   );
   mocks.apiKey.mockResolvedValue(null);
+  mocks.countUpsert.mockResolvedValue({});
   mocks.render.mockImplementation(async (id: string) => Buffer.from(`%PDF-1.7 ${id}`));
   reportPdfLimiter.reset(`user:${ALICE}`);
   signedIn(ALICE, WS_A);
@@ -396,5 +400,53 @@ describe('DELETE /api/v1/assessments/{id} and the cached PDF', () => {
     expect((await del(String(a.id))).status).toBe(200);
     expect(store.objects.size).toBe(0);
     expect(fake.assessments).toEqual([]);
+  });
+});
+
+describe('GET /api/v1/assessments/{id}/report.pdf — counted (t-121)', () => {
+  it('counts REPORT_PDF_DOWNLOADED for each PDF sent, with no person and no review named', async () => {
+    const a = done();
+    await get(String(a.id));
+    await get(String(a.id));
+
+    expect(mocks.countUpsert).toHaveBeenCalledTimes(2);
+    const arg = mocks.countUpsert.mock.calls[0]?.[0];
+    expect(arg).toEqual({
+      where: {
+        orgId_day_metric: { orgId: WS_A, day: expect.any(Date), metric: 'REPORT_PDF_DOWNLOADED' },
+      },
+      create: { orgId: WS_A, day: expect.any(Date), metric: 'REPORT_PDF_DOWNLOADED', count: 1 },
+      update: { count: { increment: 1 } },
+    });
+    const written = JSON.stringify(arg);
+    expect(written).not.toContain(ALICE);
+    expect(written).not.toContain(String(a.id));
+  });
+
+  it('sends the same PDF when the count fails to write', async () => {
+    const a = done();
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+
+    const res = await get(String(a.id));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/pdf');
+    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe(`%PDF-1.7 ${String(a.id)}`);
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'REPORT_PDF_DOWNLOADED',
+      error: 'db down',
+    });
+  });
+
+  it('counts nothing for a review with no report (409), a render failure or a missing review', async () => {
+    const pending = fake.seed({ status: 'RUNNING', completedAt: null });
+    expect((await get(String(pending.id))).status).toBe(409);
+
+    const a = done();
+    mocks.render.mockRejectedValueOnce(new PdfRenderError('failed', 'Chromium died'));
+    expect((await get(String(a.id))).status).toBe(500);
+
+    expect((await get('cmmissing')).status).toBe(404);
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
   });
 });

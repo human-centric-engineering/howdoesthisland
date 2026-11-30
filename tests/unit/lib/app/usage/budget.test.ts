@@ -86,6 +86,8 @@ const state = vi.hoisted(() => ({
   costRows: [] as CostRow[],
   /** The keys the advisory lock was taken on, in order. */
   locked: [] as string[],
+  /** Set to make every Insights count write (t-121) fail. */
+  countFails: false,
   seq: 0,
 }));
 
@@ -142,6 +144,13 @@ vi.mock('@/lib/db/client', () => {
       }),
       // The workspace's first entry: long before every review here.
       findFirst: vi.fn(async () => ({ createdAt: new Date(0) })),
+    },
+    // The Insights counter (t-121): the real `countAction` writes here.
+    insightCount: {
+      upsert: vi.fn(async () => {
+        if (state.countFails) throw new Error('counter unwritable');
+        return {};
+      }),
     },
     budgetHold: {
       findMany: vi.fn(async ({ where }: { where: Where }) =>
@@ -294,6 +303,7 @@ import {
   reserveRewriteBudget,
 } from '@/lib/app/usage/budget';
 import { LEASE_MS, LEASE_RENEW_MS } from '@/lib/app/assessments/limits';
+import { runAsOrg } from '@/lib/tenancy/context';
 
 const ORG = 'org-a';
 const OTHER = 'org-b';
@@ -364,6 +374,7 @@ beforeEach(() => {
     sets: [],
     costRows: [],
     locked: [],
+    countFails: false,
   });
 });
 
@@ -2118,5 +2129,241 @@ describe('a comparison’s verdict, held with its drafts (t-88)', () => {
         expect.objectContaining({ orgId: ORG })
       );
     });
+  });
+});
+
+describe('refusals are counted, anonymously (t-121)', () => {
+  type Metric =
+    | 'REVIEW_REFUSED_CREDITS'
+    | 'REVIEW_REFUSED_BUDGET'
+    | 'REWRITE_REFUSED_CREDITS'
+    | 'REWRITE_REFUSED_BUDGET';
+
+  beforeEach(() => {
+    state.budget = 10;
+    // An estimate of $1.00 (100 credits) a 7-judge review.
+    for (let i = 0; i < 3; i += 1) review(1, { judges: slots(7) });
+  });
+
+  /** The arguments of every counter write, in order. */
+  const writes = () => vi.mocked(prisma.insightCount.upsert).mock.calls.map(([arg]) => arg);
+
+  /** The one write a count of `metric` makes: the key and the count, and nothing else. */
+  function expectOneCount(metric: Metric): void {
+    const calls = writes();
+    expect(calls).toHaveLength(1);
+    // Exact shape: no user id, no content, no figure of the refused request.
+    expect(calls[0]).toEqual({
+      where: { orgId_day_metric: { orgId: ORG, day: expect.any(Date), metric } },
+      create: { orgId: ORG, day: expect.any(Date), metric, count: 1 },
+      update: { count: { increment: 1 } },
+    });
+    // The day is a UTC date: midnight, as a @db.Date column holds it.
+    const key = calls[0]?.where.orgId_day_metric;
+    expect(new Date(key?.day ?? NaN).getTime() % 86_400_000).toBe(0);
+    expect(calls[0]?.create.day).toEqual(key?.day);
+  }
+
+  /** What a refusal shows its caller. */
+  const shown = (err: APIError) => ({
+    status: err.status,
+    code: err.code,
+    message: err.message,
+    details: err.details,
+  });
+
+  const reserveRewrite = () =>
+    reserveRewriteBudget(ORG, (tx, estimate) =>
+      tx.rewrite.create({
+        data: { orgId: ORG, status: 'RUNNING', heldUsd: estimate.estimateUsd },
+      } as never)
+    );
+
+  interface Case {
+    label: string;
+    ask: () => Promise<unknown>;
+    /** Arrange the refusal. */
+    set: () => void;
+    metric: Metric;
+    /** Refused before the lock is taken. */
+    early: boolean;
+  }
+  const cases: Case[] = [];
+  const asks = {
+    assertReviewFits: () => assertReviewFits(ORG, 'full', 7, true),
+    reserveReviewBudget: () => reserveReviewBudget(ORG, 'full', 7, true),
+    reserveSetBudget: () => reserveSetBudget(ORG, 'full', 7, 3),
+  };
+  for (const [name, ask] of Object.entries(asks)) {
+    // assertReviewFits never takes the lock: its refusals are not "under" it.
+    const locks = name !== 'assertReviewFits';
+    cases.push(
+      {
+        label: `${name}: none left, INSUFFICIENT_CREDITS`,
+        ask,
+        set: () => (state.credits = 0),
+        metric: 'REVIEW_REFUSED_CREDITS',
+        early: true,
+      },
+      {
+        label: `${name}: short of credits`,
+        ask,
+        set: () => (state.credits = 99),
+        metric: 'REVIEW_REFUSED_CREDITS',
+        early: !locks,
+      },
+      {
+        label: `${name}: budget used up, BUDGET_EXCEEDED`,
+        ask,
+        set: () => (state.spent = 10),
+        metric: 'REVIEW_REFUSED_BUDGET',
+        early: true,
+      },
+      {
+        label: `${name}: over what is left of the budget`,
+        ask,
+        set: () => (state.spent = 9.25),
+        metric: 'REVIEW_REFUSED_BUDGET',
+        early: !locks,
+      }
+    );
+  }
+  cases.push(
+    {
+      label: 'reserveRewriteBudget: none left',
+      ask: reserveRewrite,
+      set: () => (state.credits = 0),
+      metric: 'REWRITE_REFUSED_CREDITS',
+      early: true,
+    },
+    {
+      label: 'reserveRewriteBudget: short of credits, under the lock',
+      ask: reserveRewrite,
+      set: () => {
+        state.rewrites.push({
+          id: 'past-0',
+          orgId: ORG,
+          status: 'COMPLETED',
+          heldUsd: 0,
+          costUsd: 0.5,
+          createdAt: at(),
+        });
+        state.credits = 40;
+      },
+      metric: 'REWRITE_REFUSED_CREDITS',
+      early: false,
+    },
+    {
+      label: 'reserveRewriteBudget: budget used up',
+      ask: reserveRewrite,
+      set: () => (state.spent = 10),
+      metric: 'REWRITE_REFUSED_BUDGET',
+      early: true,
+    },
+    {
+      label: 'reserveRewriteBudget: over what is left of the budget, under the lock',
+      ask: reserveRewrite,
+      set: () => {
+        state.rewrites.push({
+          id: 'past-0',
+          orgId: ORG,
+          status: 'COMPLETED',
+          heldUsd: 0,
+          costUsd: 0.5,
+          createdAt: at(),
+        });
+        state.spent = 9.8;
+      },
+      metric: 'REWRITE_REFUSED_BUDGET',
+      early: false,
+    }
+  );
+
+  for (const c of cases) {
+    it(`${c.label}: counts ${c.metric} once, with the key and the count alone`, async () => {
+      c.set();
+
+      const err = await runAsOrg(ORG, () =>
+        refusal(async () => {
+          await c.ask();
+        })
+      );
+
+      expect(err.status).toBe(402);
+      expectOneCount(c.metric);
+      // Where it was refused is what this case claims it is.
+      expect(state.locked.length === 0).toBe(c.early);
+    });
+
+    it(`${c.label}: refuses exactly the same when the count cannot be written`, async () => {
+      c.set();
+      const counted = await runAsOrg(ORG, () =>
+        refusal(async () => {
+          await c.ask();
+        })
+      );
+      vi.mocked(prisma.insightCount.upsert).mockClear();
+      vi.mocked(logger.warn).mockClear();
+      forgetSpendCaps();
+      state.countFails = true;
+
+      const uncounted = await runAsOrg(ORG, () =>
+        refusal(async () => {
+          await c.ask();
+        })
+      );
+
+      // The write was tried, failed, and was logged; the 402 is the same one.
+      expect(prisma.insightCount.upsert).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith('Insight count not written', {
+        metric: c.metric,
+        error: 'counter unwritable',
+      });
+      expect(shown(uncounted)).toEqual(shown(counted));
+      expect(uncounted.status).toBe(402);
+    });
+  }
+
+  it('counts nothing for a request that fits', async () => {
+    await runAsOrg(ORG, async () => {
+      await check(ORG, 'full', 7);
+      await assertReviewFits(ORG, 'full', 7, true);
+      await (await reserveSetBudget(ORG, 'full', 7, 2)).at(0)?.release();
+      await reserveRewrite();
+    });
+    expect(prisma.insightCount.upsert).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing for budgetRefusal, the claim-time check, which answers the refusal rather than throwing', async () => {
+    state.credits = 0;
+    const refused = await runAsOrg(ORG, () => budgetRefusal(ORG, 'full', 7));
+    expect(refused).toMatchObject({ code: 'INSUFFICIENT_CREDITS' });
+
+    forgetSpendCaps();
+    state.credits = 1_000_000;
+    state.spent = 10;
+    const overBudget = await runAsOrg(ORG, () => budgetRefusal(ORG, 'full', 7));
+    expect(overBudget).toMatchObject({ code: 'BUDGET_EXCEEDED' });
+
+    expect(prisma.insightCount.upsert).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing for the 429 a lock timeout answers', async () => {
+    state.spent = 9;
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Transaction timed out', {
+        code: 'P2028',
+        clientVersion: '7',
+      })
+    );
+
+    const err = await runAsOrg(ORG, () =>
+      refusal(async () => {
+        await reserveReviewBudget(ORG, 'full', 7, true);
+      })
+    );
+
+    expect(err.status).toBe(429);
+    expect(prisma.insightCount.upsert).not.toHaveBeenCalled();
   });
 });
