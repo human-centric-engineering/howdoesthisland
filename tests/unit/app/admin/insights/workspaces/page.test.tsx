@@ -74,6 +74,16 @@ function rangeFormProps(tree: ReactElement) {
   return form.props as { range: unknown; problem: unknown; path: unknown };
 }
 
+/** Every string a server-rendered tree holds, in order: what the reader would see. */
+function textOf(node: unknown): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (node && typeof node === 'object' && 'props' in node) {
+    return textOf((node as { props: { children?: unknown } }).props.children);
+  }
+  return '';
+}
+
 describe('InsightsWorkspacePage', () => {
   it('reads the workspace once with the URL’s range, a 404 being not found', async () => {
     const tree = await page('cmorg1', { from: '2026-11-02', to: '2026-11-15' });
@@ -94,6 +104,22 @@ describe('InsightsWorkspacePage', () => {
     const children = (tree.props as { children: ReactElement[] }).children;
     const label = children.find((child) => child.type === BreadcrumbLabel);
     expect(label?.props).toEqual({ segment: 'cmorg1', label: 'Acme' });
+  });
+
+  it('says when the workspace was active, or that it has made nothing yet', async () => {
+    const header = async () => {
+      const tree = await page('cmorg1', {});
+      const children = (tree.props as { children: ReactElement[] }).children;
+      return textOf(children.find((child) => child.type === 'header'));
+    };
+    expect(await header()).toContain('active from 1 Nov 2026 to 12 Nov 2026.');
+    mockRequire.mockResolvedValue({
+      data: { ...ANSWER, firstActivity: null, lastActivity: null },
+      meta: undefined,
+    });
+    const none = await header();
+    expect(none).toContain('Made on 20 Oct 2026; nothing made yet.');
+    expect(none).not.toContain('active from');
   });
 
   it('encodes the id it was given into the path it reads', async () => {
