@@ -20,7 +20,16 @@ import {
 } from '@/components/app/admin/insights/range';
 import { ADMIN_INSIGHTS_PATH, MAX_RANGE_DAYS, type InsightsRange } from '@/lib/app/insights/wire';
 
-export function RangeForm({ range, problem }: { range: InsightsRange; problem: string | null }) {
+export function RangeForm({
+  range,
+  problem,
+  path = ADMIN_INSIGHTS_PATH,
+}: {
+  range: InsightsRange;
+  problem: string | null;
+  /** The page the range is for: Insights, or one workspace's drill-down (t-124). */
+  path?: string;
+}) {
   const router = useRouter();
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -33,7 +42,7 @@ export function RangeForm({ range, problem }: { range: InsightsRange; problem: s
       return setError(`A range is at most ${MAX_RANGE_DAYS} days.`);
     }
     setError(null);
-    router.push(`${ADMIN_INSIGHTS_PATH}${rangeQuery(next)}`);
+    router.push(`${path}${rangeQuery(next)}`);
   };
 
   const submit = (event: FormEvent) => {

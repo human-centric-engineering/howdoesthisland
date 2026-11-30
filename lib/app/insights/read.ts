@@ -15,7 +15,7 @@
  * **The install org is not a workspace.** It holds the install-wide quick
  * scan counts, so it is left out of the funnel and retention.
  */
-import { ValidationError } from '@/lib/api/errors';
+import { NotFoundError, ValidationError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
@@ -30,6 +30,7 @@ import {
   retentionFigures,
   startOfDay,
   weekStart,
+  workspaceFigures,
 } from '@/lib/app/insights/figures';
 import {
   DEFAULT_RANGE_DAYS,
@@ -41,6 +42,7 @@ import {
   type InsightsQuery,
   type InsightsRange,
   type InsightsRetention,
+  type InsightsWorkspace,
   MAX_RANGE_DAYS,
 } from '@/lib/app/insights/wire';
 
@@ -239,6 +241,75 @@ export function readFeedback(r: ResolvedRange): Promise<InsightsFeedback> {
       byKind: byKind.map((g) => ({ kind: g.kind, count: g._count._all })),
       byStatus: byStatus.map((g) => ({ status: g.status, count: g._count._all })),
       bySection: bySection.map((g) => ({ section: g.section, count: g._count._all })),
+    });
+  });
+}
+
+/**
+ * One workspace over the range (t-124): its facts and counts, read as system
+ * with a reason naming it, which logs it. Exact counts; never a person or
+ * content. Not found (404) for a workspace that does not exist, and for the
+ * install org, which is not one.
+ */
+export function readWorkspace(orgId: string, r: ResolvedRange): Promise<InsightsWorkspace> {
+  return runAsSystem(`app.insights: workspace ${orgId}`, async () => {
+    const org =
+      orgId === INSTALL_ORG_ID
+        ? null
+        : await prisma.org.findUnique({
+            where: { id: orgId },
+            select: { id: true, name: true, createdAt: true },
+          });
+    if (!org) throw new NotFoundError('Workspace not found');
+
+    const [facts, counts, bounds] = await Promise.all([
+      prisma.insightFact.findMany({
+        where: { orgId, occurredAt: madeIn(r) },
+        select: {
+          kind: true,
+          occurredAt: true,
+          status: true,
+          profile: true,
+          setKind: true,
+          via: true,
+          judgeFailures: true,
+          overall: true,
+          baseOverall: true,
+          projectId: true,
+          coached: true,
+        },
+      }),
+      prisma.insightCount.findMany({
+        where: { orgId, day: countedIn(r) },
+        select: { day: true, metric: true, count: true },
+      }),
+      prisma.insightFact.aggregate({
+        where: { orgId },
+        _min: { occurredAt: true },
+        _max: { occurredAt: true },
+      }),
+    ]);
+    const ids = [
+      ...new Set(
+        facts.flatMap((f) =>
+          f.kind === 'COMPARISON' && f.projectId && f.baseOverall !== null ? [f.projectId] : []
+        )
+      ),
+    ];
+    const projects =
+      ids.length === 0
+        ? []
+        : await prisma.project.findMany({
+            where: { id: { in: ids }, orgId },
+            select: { id: true, name: true },
+          });
+    return workspaceFigures(r.range, {
+      workspace: org,
+      firstActivity: bounds._min.occurredAt,
+      lastActivity: bounds._max.occurredAt,
+      facts,
+      counts,
+      projects: new Map(projects.map((p) => [p.id, p.name])),
     });
   });
 }
