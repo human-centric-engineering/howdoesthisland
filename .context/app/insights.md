@@ -223,12 +223,13 @@ which the page parses with too).
 | `GET /api/v1/admin/insights/lift`      | The score lift from comparisons made in the range that had an original: overall, by appeal and by framework version.                                                                                                                                                                                               |
 | `GET /api/v1/admin/insights/friction`  | Reviews by how they ended, judge failures, failures by code, refusals at request, intake refusals, deletes, reviews kept nowhere, and coaching started against coached rewrites.                                                                                                                                   |
 | `GET /api/v1/admin/insights/retention` | Active workspaces by UTC week (Monday to Sunday, named by its Monday), and cohorts by the week a workspace was made, over every week the range touches.                                                                                                                                                            |
-| `GET /api/v1/admin/insights/feedback`  | Feedback reports sent in the range, by kind, status and report section (`none` for none). Read live from `FeedbackReport`; never their words, and no AI for themes.                                                                                                                                                |
+| `GET /api/v1/admin/insights/feedback`  | Feedback reports sent in the range, by kind, status and report section (`none` for none, `other` for a section the report no longer has). Read live from `FeedbackReport`; never their words, and no AI for themes.                                                                                                |
 
 **The range.** `from` and `to` are UTC days, both included. Left out, `to` is
 today and `from` the 30th day back. A range is at most 366 days; a longer one,
-a day that isn't real, or `to` before `from` is refused (400) before anything
-is read.
+a day that isn't real, or `to` before `from` (including a `from` after today
+with `to` left out) is refused (400) before anything is read, each in the
+shape a bad query param is (`details.errors[].path` and `message`).
 
 **Small cells are hidden.** Every count is the number, or `"<5"` when it is 1
 to 4 (owner ruling, 2026-11-29). Nought is shown: it picks out nobody. A mean
@@ -243,7 +244,8 @@ catalogue group or the writer's own judges.
 
 **The funnel's steps** are signed up (the workspace made), first review with
 a report (`COMPLETED` or `PARTIAL`), second such review, first completed
-rewrite or comparison (whichever came first), and first share. Each counts
+rewrite or comparison with a scored draft (whichever came first; a comparison
+whose drafts all failed, or that was deleted running, has none), and first share. Each counts
 the workspaces that have done it by now, in any order. The time is the median
 hours from sign-up to the step, not from the step before: steps aren't always
 taken in order (a writer can compare before a second review), and a

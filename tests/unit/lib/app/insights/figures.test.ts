@@ -195,8 +195,9 @@ describe('funnelFigures', () => {
     orgId: string,
     kind: FunnelFact['kind'],
     h: number,
-    status: string | null = 'COMPLETED'
-  ): FunnelFact => ({ orgId, kind, occurredAt: hoursAfter(h), status });
+    status: string | null = 'COMPLETED',
+    overall: number | null = 50
+  ): FunnelFact => ({ orgId, kind, occurredAt: hoursAfter(h), status, overall });
 
   const facts: FunnelFact[] = [
     // Six workspaces get a first review, at 1 to 6 hours (median 3.5).
@@ -242,6 +243,15 @@ describe('funnelFigures', () => {
       workspaces: 5,
       medianHoursFromSignUp: 50,
     });
+  });
+
+  it('counts a comparison only once a draft was scored, as a rewrite only once it completed', () => {
+    const unscored = funnelFigures(RANGE, orgs, [
+      ...facts,
+      fact('org_4', 'COMPARISON', 70, null, null),
+      fact('org_5', 'COMPARISON', 80, null, null),
+    ]);
+    expect(unscored.steps[3].workspaces).toBe('<5');
   });
 
   it('shows no workspaces as nought, with no median', () => {
@@ -463,6 +473,9 @@ describe('feedbackFigures', () => {
         bySection: [
           { section: 'verdict', count: 5 },
           { section: null, count: 2 },
+          // Not one of the report's sections: counted, as other.
+          { section: 'Verdict', count: 1 },
+          { section: 'retired', count: 4 },
         ],
       }
     );
@@ -482,6 +495,9 @@ describe('feedbackFigures', () => {
       { key: 'wont_do', count: 0 },
     ]);
     expect(result.bySection[0]).toEqual({ key: 'verdict', count: 5 });
-    expect(result.bySection.at(-1)).toEqual({ key: 'none', count: '<5' });
+    expect(result.bySection.slice(-2)).toEqual([
+      { key: 'none', count: '<5' },
+      { key: 'other', count: 5 },
+    ]);
   });
 });

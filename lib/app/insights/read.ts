@@ -20,6 +20,7 @@ import { prisma } from '@/lib/db/client';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import {
+  FRICTION_METRICS,
   activityFigures,
   dayKey,
   feedbackFigures,
@@ -53,10 +54,15 @@ export interface ResolvedRange {
   end: Date;
 }
 
+/** A 400 for the range, in the shape `validateQueryParams` refuses a query param with. */
+function refuseRange(message: string): never {
+  throw new ValidationError('Invalid query parameters', { errors: [{ path: 'to', message }] });
+}
+
 /**
  * The range a query asks for: `to` defaults to today, `from` to the
- * {@link DEFAULT_RANGE_DAYS}th day back from `to`. Refused (400) past
- * {@link MAX_RANGE_DAYS} days.
+ * {@link DEFAULT_RANGE_DAYS}th day back from `to`. Refused (400) when `from`
+ * comes after `to` as resolved, or past {@link MAX_RANGE_DAYS} days.
  */
 export function resolveRange(query: InsightsQuery, now = new Date()): ResolvedRange {
   const to = query.to ?? dayKey(now);
@@ -64,10 +70,10 @@ export function resolveRange(query: InsightsQuery, now = new Date()): ResolvedRa
     query.from ?? dayKey(new Date(startOfDay(to).getTime() - (DEFAULT_RANGE_DAYS - 1) * DAY_MS));
   const start = startOfDay(from);
   const end = new Date(startOfDay(to).getTime() + DAY_MS);
+  // Checked as resolved: `from` alone may still come after today, `to`'s default.
+  if (from > to) refuseRange('The last day comes on or after the first');
   if ((end.getTime() - start.getTime()) / DAY_MS > MAX_RANGE_DAYS) {
-    throw new ValidationError(`A range is at most ${MAX_RANGE_DAYS} days`, {
-      to: [`A range is at most ${MAX_RANGE_DAYS} days`],
-    });
+    refuseRange(`A range is at most ${MAX_RANGE_DAYS} days`);
   }
   return { range: { from, to }, start, end };
 }
@@ -137,7 +143,7 @@ export function readFunnel(r: ResolvedRange): Promise<InsightsFunnel> {
               orgId: { in: orgs.map((o) => o.id) },
               kind: { in: ['REVIEW', 'REWRITE', 'COMPARISON', 'SHARE'] },
             },
-            select: { orgId: true, kind: true, occurredAt: true, status: true },
+            select: { orgId: true, kind: true, occurredAt: true, status: true, overall: true },
           });
     return funnelFigures(
       r.range,
@@ -188,7 +194,7 @@ export function readFriction(r: ResolvedRange): Promise<InsightsFriction> {
         select: { status: true, errorCode: true, coached: true },
       }),
       prisma.insightCount.findMany({
-        where: { day: countedIn(r) },
+        where: { day: countedIn(r), metric: { in: [...FRICTION_METRICS] } },
         select: { day: true, metric: true, count: true },
       }),
     ]);

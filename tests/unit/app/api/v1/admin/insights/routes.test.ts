@@ -276,10 +276,18 @@ describe('the range', () => {
     ['a range past 366 days', '?from=2025-11-30&to=2026-12-01'],
     ['a day that is not real', '?from=2026-13-01'],
     ['a last day before the first', '?from=2026-11-30&to=2026-11-01'],
-  ])('refuses %s, before any read', async (_label, query) => {
+    ['a first day after today, with no last day', '?from=2026-12-01'],
+  ])('refuses %s, before any read, in the shape of a bad query param', async (_label, query) => {
     const res = await call(activity, 'activity', query);
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('VALIDATION_ERROR');
+    const { error } = (await res.json()) as {
+      error: { code: string; details: { errors: { path: string; message: string }[] } };
+    };
+    expect(error.code).toBe('VALIDATION_ERROR');
+    expect(error.details.errors[0]).toEqual({
+      path: expect.any(String),
+      message: expect.any(String),
+    });
     expect(prisma.insightFact.findMany).not.toHaveBeenCalled();
   });
 });
@@ -336,6 +344,8 @@ describe('what each read asks for', () => {
       { ...row, kind: 'REVIEW', profile: 'full', setKind: null, via: 'APP' },
       { ...row, kind: 'REWRITE' },
       { ...row, kind: 'BATCH' },
+      // A comparison whose drafts all failed moves no step.
+      { ...row, kind: 'COMPARISON', overall: null },
     ] as never);
     const res = await call(activity, 'activity', '?from=2026-11-29&to=2026-11-29');
     const { data } = (await res.json()) as {

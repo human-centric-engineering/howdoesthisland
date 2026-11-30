@@ -261,6 +261,8 @@ export interface FunnelFact {
   kind: 'REVIEW' | 'REWRITE' | 'COMPARISON' | 'SHARE';
   occurredAt: Date;
   status: string | null;
+  /** A `COMPARISON`'s best draft score: none when no draft got one (every draft failed, or it was deleted running). */
+  overall: number | null;
 }
 
 /** The statuses a review ends with a report in. */
@@ -274,7 +276,8 @@ function funnelStepOf(fact: FunnelFact): 'review' | 'rewrite_or_comparison' | 's
     case 'REWRITE':
       return fact.status === 'COMPLETED' ? 'rewrite_or_comparison' : null;
     case 'COMPARISON':
-      return 'rewrite_or_comparison';
+      // Completed as the rewrite is: a comparison counts once a draft was scored.
+      return fact.overall !== null ? 'rewrite_or_comparison' : null;
     case 'SHARE':
       return 'shared';
   }
@@ -438,13 +441,27 @@ function byCode(rows: { status: string | null; errorCode: string | null }[]) {
     .map(([code, count]) => ({ code, count: cell(count) }));
 }
 
+/** The counted actions friction reads: what `read.ts` asks the counters for. */
+export const FRICTION_METRICS = [
+  'REVIEW_REFUSED_CREDITS',
+  'REVIEW_REFUSED_BUDGET',
+  'REWRITE_REFUSED_CREDITS',
+  'REWRITE_REFUSED_BUDGET',
+  'INTAKE_REFUSED',
+  'REVIEW_DELETED_RUNNING',
+  'REVIEW_DELETED_SOON',
+  'REVIEW_DELETED_LATER',
+  'REVIEW_KEPT_NOWHERE',
+  'COACHING_STARTED',
+] as const satisfies readonly InsightMetric[];
+
 /** Friction over the range: reviews' and rewrites' ends, and the counted refusals, deletes and coaching. */
 export function frictionFigures(
   range: InsightsRange,
   rows: { reviews: FrictionReview[]; rewrites: FrictionRewrite[]; counts: CountRow[] }
 ): InsightsFriction {
   const status = (s: string) => rows.reviews.filter((r) => r.status === s).length;
-  const metric = (m: InsightMetric) =>
+  const metric = (m: (typeof FRICTION_METRICS)[number]) =>
     cell(rows.counts.filter((c) => c.metric === m).reduce((sum, c) => sum + c.count, 0));
 
   return {
@@ -526,6 +543,20 @@ export function retentionFigures(
 
 // ─── Feedback ────────────────────────────────────────────────────────────────
 
+/**
+ * Section counts by key: none as `none`, and a section the report no longer
+ * has (or never had) as `other`, so the sections always add up to the total.
+ */
+function sectionCounts(rows: { section: string | null; count: number }[]): Map<string, number> {
+  const known = new Set<string>(REPORT_SECTIONS);
+  const counts = new Map<string, number>();
+  for (const { section, count } of rows) {
+    const key = section === null ? 'none' : known.has(section) ? section : 'other';
+    counts.set(key, (counts.get(key) ?? 0) + count);
+  }
+  return counts;
+}
+
 /** Feedback reports by kind, status and section, every key listed in order, from grouped counts. */
 export function feedbackFigures(
   range: InsightsRange,
@@ -552,9 +583,6 @@ export function feedbackFigures(
       FEEDBACK_STATUSES,
       lower(grouped.byStatus.map((r) => ({ key: r.status, count: r.count })))
     ),
-    bySection: list(
-      [...REPORT_SECTIONS, 'none'],
-      new Map(grouped.bySection.map((r) => [r.section ?? 'none', r.count]))
-    ),
+    bySection: list([...REPORT_SECTIONS, 'none', 'other'], sectionCounts(grouped.bySection)),
   };
 }

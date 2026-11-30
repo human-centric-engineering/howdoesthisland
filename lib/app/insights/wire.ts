@@ -109,7 +109,8 @@ export type InsightsActivity = z.infer<typeof insightsActivitySchema>;
 /**
  * The activation funnel's steps, each reached by a workspace's earliest fact
  * of its kind: made (`signed_up`), its first and second review with a report,
- * its first completed rewrite or comparison, its first share.
+ * its first completed rewrite or comparison with a scored draft, its first
+ * share.
  */
 export const FUNNEL_STEPS = [
   'signed_up',
@@ -238,7 +239,8 @@ const keyCount = z.strictObject({ key: z.string(), count: cellSchema });
 /**
  * `GET /api/v1/admin/insights/feedback`: feedback reports sent in the range,
  * by kind, by the team's status and by the report section they are about
- * (`none` when about no section). Read live, never the words.
+ * (`none` when about no section, `other` for one the report no longer has).
+ * Read live, never the words.
  */
 export const insightsFeedbackSchema = z.strictObject({
   range: insightsRangeSchema,
