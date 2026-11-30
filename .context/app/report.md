@@ -8,8 +8,9 @@ share links (x2) render the same component.
 
 The page reads two things and nothing else (`lib/app/reports/load.ts`):
 
-1. `GET /api/v1/assessments/{id}`: the assessment, with `text` (the copy, since
-   notes are character offsets into it), `result` and `judgeRuns`.
+1. `GET /api/v1/assessments/{id}?view=report`: the assessment, with `text` (the
+   copy, since notes are character offsets into it), `result` and `judgeRuns`.
+   `view=report` counts the report as opened (t-121, `insights.md`).
 2. The model version it ran on, which names every id the result holds (dimensions,
    moves, duties, the type of copy, the audience). It is read **in process**
    (`loadModelDocument()`), as the PDF and a share link read it: the model is IP, and
