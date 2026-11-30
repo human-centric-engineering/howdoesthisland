@@ -347,8 +347,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/admin-nav.ts',
     risk: 'a stray section would appear in every install’s admin sidebar',
     // FORK (HowDoesThisLand): pinned to our one section: the Frameworks page
-    // (t-38), the CopyCredits page (t-57), the review codes page (t-59) and the
-    // feedback inbox (t-117).
+    // (t-38), the CopyCredits page (t-57), the review codes page (t-59), the
+    // feedback inbox (t-117) and Insights (t-123).
     assert: () => {
       __resetNavRegistryForTests();
       initAppNav();
@@ -357,7 +357,13 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       ).toEqual([
         [
           'HowDoesThisLand',
-          ['/admin/frameworks', '/admin/credits', '/admin/codes', '/admin/feedback'],
+          [
+            '/admin/frameworks',
+            '/admin/credits',
+            '/admin/codes',
+            '/admin/feedback',
+            '/admin/insights',
+          ],
         ],
       ]);
       __resetNavRegistryForTests();
