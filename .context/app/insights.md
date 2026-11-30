@@ -7,9 +7,9 @@ up? Which way in do they use? Where do reviews fail or get refused? Insights is
 the platform-admin page that answers them (f-insights).
 
 This page is the spec for the whole feature: what each figure means, and where
-it comes from. **The facts** (t-120) and **the counted actions** (t-121) are
-the parts that exist so far. The read API (t-122), the page (t-123) and the
-per-workspace drill-down (t-124) add their sections as they land.
+it comes from. **The facts** (t-120), **the counted actions** (t-121) and
+**the read API** (t-122) are the parts that exist so far. The page (t-123) and
+the per-workspace drill-down (t-124) add their sections as they land.
 
 ## Why the figures need a store of their own
 
@@ -208,6 +208,69 @@ reviews kept nowhere (`store: false`, which leave no row) are counted actions
 (`COACHING_STARTED`) against coached rewrites (`REWRITE` facts with
 `coached`). It reads nothing until t-110 counts its starts.
 
+## The read API
+
+Six routes, one per section of the page, each `GET` and each for a platform
+admin only (`withAdminAuth`). An org admin who is not a platform admin is
+refused, as a signed-out caller is. Each is declared in
+`lib/app/api/registry.ts` with its response schema (`lib/app/insights/wire.ts`,
+which the page parses with too).
+
+| Route                                  | What it answers                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/admin/insights/activity`  | Each day of the range, and its totals: reviews by kind (`quick`, `full`, `focused`, `comparison`, `batch`) and by way in (`app`, `api`, `mcp`), free review codes redeemed, rewrites, comparisons, batches, shares, coaching started, quick scans with and without an account, reports opened and PDFs downloaded. |
+| `GET /api/v1/admin/insights/funnel`    | The workspaces made in the range: how many have reached each step by now, and the median hours from sign-up to it.                                                                                                                                                                                                 |
+| `GET /api/v1/admin/insights/lift`      | The score lift from comparisons made in the range that had an original: overall, by appeal and by framework version.                                                                                                                                                                                               |
+| `GET /api/v1/admin/insights/friction`  | Reviews by how they ended, judge failures, failures by code, refusals at request, intake refusals, deletes, reviews kept nowhere, and coaching started against coached rewrites.                                                                                                                                   |
+| `GET /api/v1/admin/insights/retention` | Active workspaces by UTC week (Monday to Sunday, named by its Monday), and cohorts by the week a workspace was made, over every week the range touches.                                                                                                                                                            |
+| `GET /api/v1/admin/insights/feedback`  | Feedback reports sent in the range, by kind, status and report section (`none` for none). Read live from `FeedbackReport`; never their words, and no AI for themes.                                                                                                                                                |
+
+**The range.** `from` and `to` are UTC days, both included. Left out, `to` is
+today and `from` the 30th day back. A range is at most 366 days; a longer one,
+a day that isn't real, or `to` before `from` is refused (400) before anything
+is read.
+
+**Small cells are hidden.** Every count is the number, or `"<5"` when it is 1
+to 4 (owner ruling, 2026-11-29). Nought is shown: it picks out nobody. A mean
+or median over a hidden count is `null`. A total is hidden on its own count,
+never added up from hidden cells, so a range's total can show what its days
+hide. The count is of what the cell counts (reviews, workspaces, reports),
+not of the workspaces behind it.
+
+**Kinds of review**, for activity: run for a comparison or a batch, else by
+the profile asked for. `quick` and `full` are themselves, and `focused` is a
+catalogue group or the writer's own judges.
+
+**The funnel's steps** are signed up (the workspace made), first review with
+a report (`COMPLETED` or `PARTIAL`), second such review, first completed
+rewrite or comparison (whichever came first), and first share. Each counts
+the workspaces that have done it by now, in any order. The time is the median
+hours from sign-up to the step, not from the step before: steps aren't always
+taken in order (a writer can compare before a second review), and a
+difference of medians isn't a median.
+
+**The lift** uses comparisons with an original and a scored draft. Its mean
+original score, mean draft score, mean difference and how many improved are
+given overall, by appeal (from the comparisons with both sets of appeal
+scores) and by framework version. Not by project: a project is one
+workspace's, so its lift belongs in the drill-down (t-124).
+
+**Intake refusals aren't broken down by code.** The counter holds no code
+(t-121), so friction gives their number only.
+
+**Across workspaces, as system.** Facts and counts are tenant-owned, so each
+read runs in `runAsSystem` with a reason (`app.insights: activity`, …), which
+logs it. Each read selects the columns its figure needs. None is a copy, a
+judge reply, a feedback message, a user id or a workspace's name, and no
+response carries a workspace id. The install org is left out of the funnel
+and retention: it holds only the install-wide quick scan counts.
+
+**Cost.** Each section reads its facts for the range and adds them up in
+code (`lib/app/insights/figures.ts`, pure, so each figure is tested against a
+hand-written population). That is one narrow row per review in the range. Move
+the adding up into SQL once a year's range holds more than about a million
+facts, or once a section takes more than a second or two.
+
 ## What is lost, and when
 
 - **A comparison whose original is purged before its draft's review ends**
@@ -256,6 +319,15 @@ seconds.
   same: `tests/unit/app/api/v1/scan/route.test.ts`,
   `tests/unit/app/api/v1/assessments/{routes,report-pdf}.test.ts`,
   `tests/unit/lib/app/usage/budget.test.ts`, and the batch upload's tests.
+- `tests/unit/lib/app/insights/figures.test.ts`: each section's figures
+  against a hand-written population, the small cells at the threshold (4
+  hidden, 5 shown), the days and UTC weeks, and that a total is hidden on its
+  own count.
+- `tests/unit/app/api/v1/admin/insights/routes.test.ts`: every route refuses a
+  signed-out caller, a USER, and an org admin or owner who is not a platform
+  admin, before any read. Each answers its schema, reads as system with its
+  reason logged, asks for no person or content, and answers none even when a
+  read returns some. It also checks the range's default, bounds and refusals.
 - `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before
   deleting, and a one-day window loses no day. A failed pass still purges.
 - `tests/unit/app/api/v1/{assessments,comparisons,batches}/routes.test.ts`:

@@ -38,6 +38,15 @@ import {
 } from '@/lib/app/calibration/validations';
 import { frameworkCalibrationSchema, startedRunSchema } from '@/lib/app/calibration/wire';
 import { orgIdParamSchema } from '@/lib/validations/tenancy';
+import {
+  insightsActivitySchema,
+  insightsFeedbackSchema,
+  insightsFrictionSchema,
+  insightsFunnelSchema,
+  insightsLiftSchema,
+  insightsQuerySchema,
+  insightsRetentionSchema,
+} from '@/lib/app/insights/wire';
 import { ORG_OWNER_ROLE, ORG_ROLES } from '@/lib/tenancy/roles';
 import { kindParam, slugParam, versionParam } from '@/lib/app/frameworks/api/validations';
 import { JUDGE_ROLES } from '@/lib/app/judges/approved-models';
@@ -1954,6 +1963,62 @@ export const APP_ROUTES: readonly RouteContract[] = [
       },
     ],
     response: { status: 200, data: adminFeedbackReportSchema },
+  },
+  // Product insights, for platform admins (t-122). Every count across
+  // workspaces is the number, or "<5" for 1 to 4. No person and no content.
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/activity',
+    summary:
+      'Each day of the range, and its totals: reviews by kind (`quick`, `full`, `focused`, `comparison`, `batch`) and by way in (`app`, `api`, `mcp`), free review codes redeemed, rewrites, comparisons, batches, shares, coaching conversations started, quick scans with and without an account (install-wide), reports opened and PDFs downloaded. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsActivitySchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/funnel',
+    summary:
+      'The activation funnel of the workspaces made in the range: how many have reached each step by now (signed up, first review with a report, second, first completed rewrite or comparison, first share), and the median hours from sign-up to it. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsFunnelSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/lift',
+    summary:
+      'The score lift from comparisons made in the range that had an original (Review this draft): the original’s mean score, the best new draft’s, their mean difference and how many improved; overall, by appeal and by framework version. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsLiftSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/friction',
+    summary:
+      'Where reviews and rewrites fail, are refused or are thrown away over the range: reviews by how they ended, judge failures, failures by code, requests refused for credits or budget, files and pages intake refused, reviews deleted (running, soon after the report, later), `store: false` reviews, and coaching started against coached rewrites. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsFrictionSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/retention',
+    summary:
+      'Active workspaces by UTC week (named by its Monday), and cohorts by the week a workspace was made with how many were active each week since, over every week the range touches. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsRetentionSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/admin/insights/feedback',
+    summary:
+      'Feedback reports sent in the range, by kind, by status and by report section (`none` for none). Read live; never their words. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
+    auth: { who: 'platform-admin' },
+    request: { query: insightsQuerySchema },
+    response: { status: 200, data: insightsFeedbackSchema },
   },
   {
     method: 'POST',
