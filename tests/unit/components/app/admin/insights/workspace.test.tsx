@@ -142,13 +142,13 @@ describe('the sections', () => {
       ],
     });
     render(<WorkspaceWeeksSection weeks={data.weeks} />);
-    const first = screen.getByRole('row', { name: /2026-11-02/ });
+    const first = screen.getByRole('row', { name: /2 Nov 2026/ });
     expect(
       within(first)
         .getAllByRole('cell')
         .map((c) => c.textContent)
     ).toEqual(['3', '2', '0', '1', '50 (2)']);
-    const second = screen.getByRole('row', { name: /2026-11-09/ });
+    const second = screen.getByRole('row', { name: /9 Nov 2026/ });
     expect(within(second).getByTitle('No review ended with a score that week')).toBeInTheDocument();
   });
 

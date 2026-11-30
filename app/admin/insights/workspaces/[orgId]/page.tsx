@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 import {
   formatDay,
   rangeFrom,
@@ -65,6 +66,7 @@ export default async function InsightsWorkspacePage({
 
   return (
     <div className="space-y-6">
+      <BreadcrumbLabel segment={orgId} label={ws.workspace.name} />
       <header className="space-y-1">
         <p className="text-sm">
           <Link href={`${ADMIN_INSIGHTS_PATH}${rangeQuery(range)}`} className="underline">

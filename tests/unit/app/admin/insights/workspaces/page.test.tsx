@@ -2,7 +2,8 @@
  * Tests: one workspace's Insights page (t-124). It reads the drill-down route
  * once, with the URL's range, asking for a 404 to be the not-found page; sets
  * aside a range the API would refuse; points its range form at itself; and
- * refuses an answer that is not what the route promises.
+ * refuses an answer that is not what the route promises. Its breadcrumb names
+ * the workspace, and the bare `/admin/insights/workspaces` leads to Insights.
  *
  * @see app/admin/insights/workspaces/[orgId]/page.tsx
  */
@@ -11,8 +12,16 @@ import type { ReactElement } from 'react';
 
 const mockRequire = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api/server-load', () => ({ requireServerData: mockRequire }));
+const mockRedirect = vi.hoisted(() =>
+  vi.fn((to: string) => {
+    throw new Error(`NEXT_REDIRECT ${to}`);
+  })
+);
+vi.mock('next/navigation', () => ({ redirect: mockRedirect }));
 
+import InsightsWorkspacesPage from '@/app/admin/insights/workspaces/page';
 import InsightsWorkspacePage from '@/app/admin/insights/workspaces/[orgId]/page';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 import { RangeForm } from '@/components/app/admin/insights/range-form';
 
 const RANGE = { from: '2026-11-02', to: '2026-11-15' };
@@ -80,6 +89,13 @@ describe('InsightsWorkspacePage', () => {
     });
   });
 
+  it('names the breadcrumb’s id segment after the workspace', async () => {
+    const tree = await page('cmorg1', {});
+    const children = (tree.props as { children: ReactElement[] }).children;
+    const label = children.find((child) => child.type === BreadcrumbLabel);
+    expect(label?.props).toEqual({ segment: 'cmorg1', label: 'Acme' });
+  });
+
   it('encodes the id it was given into the path it reads', async () => {
     await page('a/b', {});
     expect(mockRequire.mock.calls[0][0]).toBe('/api/v1/admin/insights/workspaces/a%2Fb');
@@ -94,5 +110,12 @@ describe('InsightsWorkspacePage', () => {
   it('refuses an answer that is not what the route promises', async () => {
     mockRequire.mockResolvedValue({ data: { ...ANSWER, userId: 'u1' }, meta: undefined });
     await expect(page('cmorg1', {})).rejects.toThrow();
+  });
+});
+
+describe('InsightsWorkspacesPage', () => {
+  it('sends the bare segment to Insights, where workspaces are chosen', () => {
+    expect(() => InsightsWorkspacesPage()).toThrow('NEXT_REDIRECT /admin/insights');
+    expect(mockRedirect).toHaveBeenCalledWith('/admin/insights');
   });
 });

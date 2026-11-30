@@ -344,7 +344,8 @@ the admin organisations list (`GET /api/v1/admin/orgs`, install org left out),
 read with the sections, so the main page still shows no figure per workspace.
 The drill-down has its own range form and four sections (activity, week by
 week, friction, score lift), with exact counts. Its header links to the
-workspace's organisation page, where support access shows.
+workspace's organisation page, where support access shows, and its breadcrumb
+names the workspace. `/admin/insights/workspaces` itself leads to Insights.
 
 **Feedback figures lead to the inbox**, filtered by that kind, status or
 section, and by the page's range. "No section" and a section the report no

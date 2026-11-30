@@ -15,6 +15,7 @@ import {
   allNought,
 } from '@/components/app/admin/insights/parts';
 import { LiftTable } from '@/components/app/admin/insights/lift-section';
+import { formatDay } from '@/components/app/admin/insights/range';
 import { REVIEW_KINDS, type InsightsWorkspace } from '@/lib/app/insights/wire';
 
 type Totals = InsightsWorkspace['totals'];
@@ -130,7 +131,7 @@ export function WorkspaceWeeksSection({ weeks }: { weeks: InsightsWorkspace['wee
           {weeks.map((w) => (
             <tr key={w.week} className="border-b last:border-0">
               <th scope="row" className="py-1 text-left font-normal tabular-nums">
-                {w.week}
+                {formatDay(w.week)}
               </th>
               <td className="py-1 text-right tabular-nums">{w.reviews}</td>
               <td className="py-1 text-right tabular-nums">{w.rewrites}</td>
