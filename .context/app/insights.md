@@ -8,8 +8,8 @@ the platform-admin page that answers them (f-insights).
 
 This page is the spec for the whole feature: what each figure means, and where
 it comes from. **The facts** (t-120), **the counted actions** (t-121), **the
-read API** (t-122) and **the page** (t-123) are the parts that exist so far.
-The per-workspace drill-down (t-124) adds its section when it lands.
+read API** (t-122), **the page** (t-123) and **one workspace** (t-124) are its
+parts.
 
 ## Why the figures need a store of their own
 
@@ -283,6 +283,28 @@ judge reply, a feedback message, a user id or a workspace's name, and no
 response carries a workspace id. The install org is left out of the funnel
 and retention: it holds only the install-wide quick scan counts.
 
+**One workspace** (t-124): `GET /api/v1/admin/insights/workspaces/{orgId}`,
+with the same range, for a workspace whose figures stand out. It gives its
+reviews by kind, way in and how they ended, judge failures, rewrites (failed
+and coached), comparisons, batches, shares and every counted action; each UTC
+week of the range with what was made and the mean overall score of its
+reviews that ended with a report and a score; the lift overall and **by
+project**; when the workspace was made; and its first and latest fact ever,
+not only in the range. It's read from the facts and counts alone, so a
+period's figures stay after the workspace's own purge.
+
+- **Exact counts.** Nothing is hidden within one workspace (owner ruling,
+  2026-11-29): hiding is for breakdowns across workspaces.
+- **Still no content.** No copy, no judge reply and no person. It names the
+  workspace and its projects (a project deleted since has a `null` name: the
+  facts keep only its id). Reading a review still needs the workspace to grant
+  support access.
+- **Platform admins only**, as the rest: an org admin is refused for their
+  own workspace too. It runs as system with a reason naming the workspace
+  (`app.insights: workspace <orgId>`).
+- **Not found** (404) for no such workspace, and for the install org, which
+  isn't one.
+
 **Cost.** Each section reads its facts for the range and adds them up in
 code (`lib/app/insights/figures.ts`, pure, so each figure is tested against a
 hand-written population). That is one narrow row per review in the range. Move
@@ -315,6 +337,14 @@ palette (light and dark). It has a legend, a hover tooltip and a table view,
 because some of its colours fall below 3:1 contrast on white. Everything else
 is one hue: meter lists (a name, a bar and a figure per row), the weekly
 columns, and the cohort table shaded by the share of a cohort still active.
+
+**One workspace** opens from the picker under the range form, at
+`/admin/insights/workspaces/{orgId}` with the same range. The picker's list is
+the admin organisations list (`GET /api/v1/admin/orgs`, install org left out),
+read with the sections, so the main page still shows no figure per workspace.
+The drill-down has its own range form and four sections (activity, week by
+week, friction, score lift), with exact counts. Its header links to the
+workspace's organisation page, where support access shows.
 
 **Feedback figures lead to the inbox**, filtered by that kind, status or
 section, and by the page's range. "No section" and a section the report no
@@ -387,7 +417,22 @@ seconds.
   navigation, and a refused one goes nowhere. `range.test.ts`: the URL's
   range, set aside when the API would refuse it.
 - `tests/unit/app/admin/insights/page.test.tsx`: the page reads each route
-  once, all at once, with the URL's range.
+  and the organisations list once, all at once, with the URL's range, and
+  offers the picker every workspace but the install org.
+- `tests/unit/app/api/v1/admin/insights/workspace-route.test.ts`: the
+  drill-down over a stateful fake of the rollup. A seeded workspace's exact
+  figures, the same after its period is purged (source rows gone, links set
+  null), nothing of another workspace's, and only its own facts and counts in
+  the range read. An org admin or owner is refused for their own workspace,
+  before any read; it reads as system with a reason naming the workspace; no
+  person, copy or reply in the response or the reads; 404 for an unknown
+  workspace and the install org; 400 for a bad id or range.
+- `tests/unit/lib/app/insights/figures.test.ts` (`workspaceFigures`): exact
+  counts, the range's edges, which reviews a week's mean is over, and the
+  lift by project's order. `tests/unit/components/app/admin/insights/workspace.test.tsx`:
+  the drill-down's sections and the picker.
+  `tests/unit/app/admin/insights/workspaces/page.test.tsx`: the drill-down
+  page reads its route once, with a 404 as not found.
 - `tests/unit/lib/app/admin-nav.test.ts`: the sidebar entry has no tier, and
   the page opens to a platform admin only.
 - `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before

@@ -3,6 +3,8 @@
  * section: the page reads each section's route once, all at once, with that
  * range; a range the API would refuse is set aside for the default rather
  * than failing the page; and a failed read throws to the error boundary.
+ * The workspace picker (t-124) is offered every workspace from the admin
+ * organisations list, read with the sections, and never the install org.
  *
  * @see app/admin/insights/page.tsx
  */
@@ -14,6 +16,7 @@ vi.mock('@/lib/api/server-load', () => ({ requireServerData: mockRequire }));
 
 import InsightsPage from '@/app/admin/insights/page';
 import { RangeForm } from '@/components/app/admin/insights/range-form';
+import { WorkspacePicker } from '@/components/app/admin/insights/workspace-picker';
 
 const RANGE = { from: '2026-11-01', to: '2026-11-30' };
 const figures = {
@@ -60,12 +63,27 @@ const ANSWERS: Record<string, unknown> = {
   feedback: { range: RANGE, total: 0, byKind: [], byStatus: [], bySection: [] },
 };
 
+const ORGS_PATH = '/api/v1/admin/orgs';
+
+/** The admin organisations list, as the API gives it: more than the picker reads. */
+const ORGS = {
+  orgs: [
+    { id: 'install', slug: 'install', name: 'Install', status: 'ACTIVE', memberCount: 1 },
+    { id: 'cmorg2', slug: 'zeta', name: 'Zeta', status: 'ACTIVE', memberCount: 3 },
+    { id: 'cmorg1', slug: 'acme', name: 'Acme', status: 'ACTIVE', memberCount: 2 },
+  ],
+};
+
+/** A route's answer by its path. */
+function answer(path: string) {
+  if (path === ORGS_PATH) return { data: ORGS, meta: undefined };
+  const section = /\/api\/v1\/admin\/insights\/(\w+)/.exec(path)?.[1] ?? '';
+  return { data: ANSWERS[section], meta: undefined };
+}
+
 beforeEach(() => {
   mockRequire.mockReset();
-  mockRequire.mockImplementation(async (path: string) => {
-    const section = /\/api\/v1\/admin\/insights\/(\w+)/.exec(path)?.[1] ?? '';
-    return { data: ANSWERS[section], meta: undefined };
-  });
+  mockRequire.mockImplementation(async (path: string) => answer(path));
 });
 
 const page = (params: Record<string, string>) =>
@@ -79,14 +97,23 @@ function rangeFormProps(tree: ReactElement): { range: unknown; problem: unknown 
   return form.props as { range: unknown; problem: unknown };
 }
 
+/** The props the page hands its workspace picker. */
+function pickerProps(tree: ReactElement): { workspaces: unknown; range: unknown } {
+  const children = (tree.props as { children: ReactElement[] }).children;
+  const picker = children.find((child) => child.type === WorkspacePicker);
+  if (!picker) throw new Error('No workspace picker');
+  return picker.props as { workspaces: unknown; range: unknown };
+}
+
 describe('InsightsPage', () => {
-  it('reads every section once, with the URL’s range', async () => {
+  it('reads every section once, with the URL’s range, and the organisations list once', async () => {
     const tree = await page({ from: '2026-11-01', to: '2026-11-30' });
-    expect(mockRequire.mock.calls.map(([path]) => path).sort()).toEqual(
-      ['activity', 'feedback', 'friction', 'funnel', 'lift', 'retention'].map(
+    expect(mockRequire.mock.calls.map(([path]) => path).sort()).toEqual([
+      ...['activity', 'feedback', 'friction', 'funnel', 'lift', 'retention'].map(
         (s) => `/api/v1/admin/insights/${s}?from=2026-11-01&to=2026-11-30`
-      )
-    );
+      ),
+      ORGS_PATH,
+    ]);
     expect(rangeFormProps(tree)).toEqual({ range: RANGE, problem: null });
   });
 
@@ -97,11 +124,10 @@ describe('InsightsPage', () => {
     mockRequire.mockImplementation(async (path: string) => {
       started += 1;
       await gate;
-      const section = /insights\/(\w+)/.exec(path)?.[1] ?? '';
-      return { data: ANSWERS[section], meta: undefined };
+      return answer(path);
     });
     const rendering = page({});
-    await vi.waitFor(() => expect(started).toBe(6));
+    await vi.waitFor(() => expect(started).toBe(7));
     release();
     await rendering;
   });
@@ -109,7 +135,28 @@ describe('InsightsPage', () => {
   it('sets aside a range the API would refuse, reads the default, and says why', async () => {
     const tree = await page({ from: '2024-01-01', to: '2026-11-30' });
     for (const [path] of mockRequire.mock.calls) expect(path).not.toContain('?');
+    // The picker opens a workspace for the range the page shows, not the one refused.
+    expect(pickerProps(tree).range).toEqual(rangeFormProps(tree).range);
     expect(rangeFormProps(tree).problem).toBe('A range is at most 366 days');
+  });
+
+  it('offers every workspace by name, with only its id, name and slug, and never the install org', async () => {
+    const tree = await page({ from: '2026-11-01', to: '2026-11-30' });
+    expect(pickerProps(tree)).toEqual({
+      range: RANGE,
+      workspaces: [
+        { id: 'cmorg1', slug: 'acme', name: 'Acme' },
+        { id: 'cmorg2', slug: 'zeta', name: 'Zeta' },
+      ],
+    });
+  });
+
+  it('throws a failed organisations read to the error boundary too', async () => {
+    mockRequire.mockImplementation(async (path: string) => {
+      if (path === ORGS_PATH) throw new Error('Server data load failed');
+      return answer(path);
+    });
+    await expect(page({})).rejects.toThrow('Server data load failed');
   });
 
   it('throws a failed read to the error boundary rather than drawing nothing', async () => {

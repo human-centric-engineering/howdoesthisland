@@ -21,12 +21,18 @@ import {
   reviewKind,
   weekStart,
   weeksOf,
+  workspaceFigures,
   type ActivityReview,
   type CountRow,
   type FunnelFact,
   type LiftFact,
+  type WorkspaceFact,
 } from '@/lib/app/insights/figures';
-import { insightsActivitySchema, insightsLiftSchema } from '@/lib/app/insights/wire';
+import {
+  insightsActivitySchema,
+  insightsLiftSchema,
+  insightsWorkspaceSchema,
+} from '@/lib/app/insights/wire';
 
 const at = (iso: string) => new Date(iso);
 const times = <T>(n: number, make: (i: number) => T): T[] =>
@@ -574,6 +580,112 @@ describe('feedbackFigures', () => {
     expect(result.bySection.slice(-2)).toEqual([
       { key: 'none', count: '<5' },
       { key: 'other', count: 5 },
+    ]);
+  });
+});
+
+describe('workspaceFigures (t-124)', () => {
+  const RANGE = { from: '2026-11-02', to: '2026-11-08' };
+  const WORKSPACE = { id: 'cmorg1', name: 'Acme', createdAt: new Date('2026-10-01T00:00:00Z') };
+  const fact = (overrides: Partial<WorkspaceFact>): WorkspaceFact => ({
+    kind: 'REVIEW',
+    occurredAt: new Date('2026-11-03T10:00:00Z'),
+    status: 'COMPLETED',
+    profile: 'full',
+    setKind: null,
+    via: 'APP',
+    judgeFailures: 0,
+    overall: null,
+    baseOverall: null,
+    projectId: null,
+    coached: null,
+    ...overrides,
+  });
+  const figures = (facts: WorkspaceFact[], counts: CountRow[] = [], projects = new Map()) =>
+    workspaceFigures(RANGE, {
+      workspace: WORKSPACE,
+      firstActivity: null,
+      lastActivity: null,
+      facts,
+      counts,
+      projects,
+    });
+
+  it('counts exactly, never hiding 1 to 4', () => {
+    const data = figures(
+      [fact({}), fact({ profile: 'quick' })],
+      [{ day: new Date('2026-11-04T00:00:00Z'), metric: 'INTAKE_REFUSED', count: 1 }]
+    );
+    expect(data.totals.reviews.full).toBe(1);
+    expect(data.totals.reviews.quick).toBe(1);
+    expect(data.totals.counted.intakeRefused).toBe(1);
+    expect(insightsWorkspaceSchema.parse(data)).toEqual(data);
+  });
+
+  it('ignores facts and counts outside the range, at both edges', () => {
+    const data = figures(
+      [
+        fact({ occurredAt: new Date('2026-11-01T23:59:59.999Z') }),
+        fact({ occurredAt: new Date('2026-11-02T00:00:00.000Z') }),
+        fact({ occurredAt: new Date('2026-11-08T23:59:59.999Z') }),
+        fact({ occurredAt: new Date('2026-11-09T00:00:00.000Z') }),
+      ],
+      [
+        { day: new Date('2026-11-01T00:00:00Z'), metric: 'REPORT_OPENED', count: 5 },
+        { day: new Date('2026-11-08T00:00:00Z'), metric: 'REPORT_OPENED', count: 2 },
+        { day: new Date('2026-11-09T00:00:00Z'), metric: 'REPORT_OPENED', count: 7 },
+      ]
+    );
+    expect(data.totals.reviews.full).toBe(2);
+    expect(data.totals.counted.reportsOpened).toBe(2);
+  });
+
+  it('means a week’s score over its reviews that ended with a report and a score', () => {
+    const data = figures([
+      fact({ overall: 40 }),
+      fact({ status: 'PARTIAL', overall: 61 }),
+      // Neither counts: no report, and no score.
+      fact({ status: 'CANCELLED', overall: 90 }),
+      fact({ overall: null }),
+    ]);
+    expect(data.weeks).toEqual([
+      {
+        week: '2026-11-02',
+        reviews: 4,
+        rewrites: 0,
+        comparisons: 0,
+        shares: 0,
+        scored: 2,
+        meanScore: 50.5,
+      },
+    ]);
+  });
+
+  it('lifts only comparisons with an original and a draft, and lists no project last', () => {
+    const cmp = (projectId: string | null, base: number | null, draft: number | null) =>
+      fact({ kind: 'COMPARISON', projectId, baseOverall: base, overall: draft });
+    const data = figures(
+      [
+        cmp(null, 10, 30),
+        cmp('p-b', 20, 25),
+        cmp('p-a', 30, 20),
+        cmp('p-gone', 10, 11),
+        cmp('p-a', null, 50),
+        cmp('p-a', 40, null),
+      ],
+      [],
+      new Map([
+        ['p-a', 'Alpha'],
+        ['p-b', 'Beta'],
+      ])
+    );
+    expect(data.totals.comparisons).toBe(6);
+    expect(data.lift.overall.comparisons).toBe(4);
+    expect(data.lift.byProject.map((r) => [r.project, r.comparisons, r.lift])).toEqual([
+      [{ id: 'p-a', name: 'Alpha' }, 1, -10],
+      [{ id: 'p-b', name: 'Beta' }, 1, 5],
+      [{ id: 'p-gone', name: null }, 1, 1],
+      [null, 1, 20],
     ]);
   });
 });
