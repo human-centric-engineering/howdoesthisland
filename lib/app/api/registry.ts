@@ -48,7 +48,6 @@ import {
   insightsRetentionSchema,
   insightsWorkspaceSchema,
 } from '@/lib/app/insights/wire';
-import { insightsWorkspaceParamsSchema } from '@/lib/app/insights/params';
 import { ORG_OWNER_ROLE, ORG_ROLES } from '@/lib/tenancy/roles';
 import { kindParam, slugParam, versionParam } from '@/lib/app/frameworks/api/validations';
 import { JUDGE_ROLES } from '@/lib/app/judges/approved-models';
@@ -2028,7 +2027,7 @@ export const APP_ROUTES: readonly RouteContract[] = [
     summary:
       'One workspace over the range (t-124), read from the facts and counts so its history outlives its own purge: reviews by kind, way in and how they ended, judge failures, rewrites, comparisons, batches, shares and the counted actions; each UTC week’s activity and mean score; and the score lift overall and by project. Exact counts: nothing is hidden within one workspace. No person and no content; reading a review still means asking for support access. `from` and `to` are UTC days, both included: the last 30 days by default, at most 366.',
     auth: { who: 'platform-admin' },
-    request: { params: insightsWorkspaceParamsSchema, query: insightsQuerySchema },
+    request: { params: orgIdParamSchema, query: insightsQuerySchema },
     errors: [
       {
         status: 404,

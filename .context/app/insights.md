@@ -289,8 +289,8 @@ reviews by kind, way in and how they ended, judge failures, rewrites (failed
 and coached), comparisons, batches, shares and every counted action; each UTC
 week of the range with what was made and the mean overall score of its
 reviews that ended with a report and a score; the lift overall and **by
-project**; when the workspace was made; and its first and latest fact ever,
-not only in the range. It's read from the facts and counts alone, so a
+project**; when the workspace was made; and its first and latest activity
+ever (any fact or counted action), not only in the range. It's read from the facts and counts alone, so a
 period's figures stay after the workspace's own purge.
 
 - **Exact counts.** Nothing is hidden within one workspace (owner ruling,

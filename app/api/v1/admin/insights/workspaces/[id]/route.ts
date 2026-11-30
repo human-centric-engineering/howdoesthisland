@@ -20,15 +20,12 @@ import { successResponse } from '@/lib/api/responses';
 import { validateQueryParams } from '@/lib/api/validation';
 import { withAdminAuth } from '@/lib/auth/guards';
 import { readWorkspace, resolveRange } from '@/lib/app/insights/read';
-import { insightsWorkspaceParamsSchema } from '@/lib/app/insights/params';
 import { INSIGHTS_WORKSPACE_OWNERSHIP } from '@/lib/app/insights/route-auth';
 import { insightsQuerySchema } from '@/lib/app/insights/wire';
+import { orgIdParamSchema } from '@/lib/validations/tenancy';
 
 export const GET = withAdminAuth<{ id: string }>(async (request, _session, { params }) => {
-  const { id } = validateQueryParams(
-    new URLSearchParams(await params),
-    insightsWorkspaceParamsSchema
-  );
+  const { id } = validateQueryParams(new URLSearchParams(await params), orgIdParamSchema);
   const query = validateQueryParams(new URL(request.url).searchParams, insightsQuerySchema);
   return successResponse(await readWorkspace(id, resolveRange(query)));
 }, INSIGHTS_WORKSPACE_OWNERSHIP);

@@ -176,7 +176,7 @@ describe('the sections', () => {
     render(<WorkspaceLiftSection lift={data.lift} />);
     const byProject = screen.getByRole('table', { name: 'By project' });
     expect(within(byProject).getByRole('row', { name: /Spring launch/ })).toHaveTextContent('+50');
-    expect(within(byProject).getByText('Deleted project (cmprojec)')).toBeInTheDocument();
+    expect(within(byProject).getByText('Deleted project (cmproject2deadbeef)')).toBeInTheDocument();
     expect(within(byProject).getByText('No project')).toBeInTheDocument();
   });
 

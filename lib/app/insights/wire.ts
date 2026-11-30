@@ -349,7 +349,10 @@ export const insightsWorkspaceSchema = z.strictObject({
     /** When it was made, ISO 8601. */
     createdAt: z.iso.datetime(),
   }),
-  /** Its first and latest fact of any kind, ever (not only in the range), ISO 8601; `null` with none. */
+  /**
+   * Its first and latest activity ever (not only in the range): any fact, or
+   * any counted action (by its UTC day). ISO 8601; `null` with none.
+   */
   firstActivity: z.iso.datetime().nullable(),
   lastActivity: z.iso.datetime().nullable(),
   totals: workspaceTotals,

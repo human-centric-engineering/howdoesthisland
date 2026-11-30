@@ -28,7 +28,7 @@ vi.mock('@/lib/db/client', () => ({
     orgMembership: { findUnique: vi.fn(), findMany: vi.fn() },
     aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
     insightFact: { findMany: vi.fn(), aggregate: vi.fn() },
-    insightCount: { findMany: vi.fn() },
+    insightCount: { findMany: vi.fn(), aggregate: vi.fn() },
     org: { findUnique: vi.fn() },
     project: { findMany: vi.fn() },
   },
@@ -125,6 +125,17 @@ function wireFake() {
     return {
       _min: { occurredAt: times.length ? new Date(Math.min(...times)) : null },
       _max: { occurredAt: times.length ? new Date(Math.max(...times)) : null },
+    };
+  }) as never);
+  vi.mocked(prisma.insightCount.aggregate).mockImplementation((async (args: {
+    where: { orgId: string };
+  }) => {
+    const days = store.counts
+      .filter((c) => c.orgId === args.where.orgId)
+      .map((c) => c.day.getTime());
+    return {
+      _min: { day: days.length ? new Date(Math.min(...days)) : null },
+      _max: { day: days.length ? new Date(Math.max(...days)) : null },
     };
   }) as never);
   vi.mocked(prisma.insightCount.findMany).mockImplementation((async (args: {
@@ -302,6 +313,7 @@ const READS = [
   prisma.insightFact.findMany,
   prisma.insightFact.aggregate,
   prisma.insightCount.findMany,
+  prisma.insightCount.aggregate,
   prisma.org.findUnique,
   prisma.project.findMany,
 ] as const;
@@ -362,9 +374,11 @@ describe('a platform admin', () => {
       name: 'Acme',
       createdAt: '2026-10-20T09:00:00.000Z',
     });
-    // First and last are over every fact the workspace has, not the range.
+    // First and last are over everything the workspace has, not the range:
+    // its first fact (the day before the range), and the report it opened on
+    // 16 Nov, after its last fact (12 Nov), by that count's UTC day.
     expect(data.firstActivity).toBe('2026-11-01T10:00:00.000Z');
-    expect(data.lastActivity).toBe('2026-11-12T10:00:00.000Z');
+    expect(data.lastActivity).toBe('2026-11-16T00:00:00.000Z');
 
     expect(data.totals.reviews).toEqual({ quick: 1, full: 2, focused: 0, comparison: 2, batch: 0 });
     expect(data.totals.waysIn).toEqual({ app: 2, api: 1, mcp: 2 });
@@ -423,6 +437,13 @@ describe('a platform admin', () => {
         improved: 0,
       },
     ]);
+  });
+
+  it('dates a workspace’s activity by its counted actions when it has no facts', async () => {
+    store.facts = store.facts.filter((f) => f.orgId !== ORG_ID);
+    const data = await read();
+    expect(data.firstActivity).toBe('2026-11-03T00:00:00.000Z');
+    expect(data.lastActivity).toBe('2026-11-16T00:00:00.000Z');
   });
 
   it('reads the same figures after the workspace’s period is purged', async () => {

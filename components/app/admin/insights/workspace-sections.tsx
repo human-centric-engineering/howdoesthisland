@@ -7,6 +7,7 @@
  * the route carries none.
  */
 import {
+  CellText,
   FigureText,
   InsightsSection,
   MeterList,
@@ -134,10 +135,18 @@ export function WorkspaceWeeksSection({ weeks }: { weeks: InsightsWorkspace['wee
               <th scope="row" className="py-1 text-left font-normal tabular-nums">
                 {formatDay(w.week)}
               </th>
-              <td className="py-1 text-right tabular-nums">{w.reviews}</td>
-              <td className="py-1 text-right tabular-nums">{w.rewrites}</td>
-              <td className="py-1 text-right tabular-nums">{w.comparisons}</td>
-              <td className="py-1 text-right tabular-nums">{w.shares}</td>
+              <td className="py-1 text-right tabular-nums">
+                <CellText cell={w.reviews} />
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                <CellText cell={w.rewrites} />
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                <CellText cell={w.comparisons} />
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                <CellText cell={w.shares} />
+              </td>
               <td className="py-1 text-right tabular-nums">
                 <FigureText value={w.meanScore} missing={NO_SCORE} />
                 {w.scored > 0 ? (
@@ -243,9 +252,7 @@ export function WorkspaceLiftSection({ lift }: { lift: InsightsWorkspace['lift']
           rows={lift.byProject.map(({ project, ...l }) => ({
             key: project?.id ?? 'none',
             name:
-              project === null
-                ? 'No project'
-                : (project.name ?? `Deleted project (${project.id.slice(0, 8)})`),
+              project === null ? 'No project' : (project.name ?? `Deleted project (${project.id})`),
             lift: l,
           }))}
         />

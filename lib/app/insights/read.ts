@@ -245,6 +245,15 @@ export function readFeedback(r: ResolvedRange): Promise<InsightsFeedback> {
   });
 }
 
+/** The earlier of two instants, either or both missing. */
+const earliest = (a: Date | null, b: Date | null) => (a && b ? (a < b ? a : b) : (a ?? b));
+
+/**
+ * The later of two instants, either or both missing. A counter's `day` is its
+ * UTC midnight, so a day counted after the latest fact reads as that day.
+ */
+const latest = (a: Date | null, b: Date | null) => (a && b ? (a > b ? a : b) : (a ?? b));
+
 /**
  * One workspace over the range (t-124): its facts and counts, read as system
  * with a reason naming it, which logs it. Exact counts; never a person or
@@ -262,7 +271,7 @@ export function readWorkspace(orgId: string, r: ResolvedRange): Promise<Insights
           });
     if (!org) throw new NotFoundError('Workspace not found');
 
-    const [facts, counts, bounds] = await Promise.all([
+    const [facts, counts, factBounds, countBounds] = await Promise.all([
       prisma.insightFact.findMany({
         where: { orgId, occurredAt: madeIn(r) },
         select: {
@@ -288,6 +297,11 @@ export function readWorkspace(orgId: string, r: ResolvedRange): Promise<Insights
         _min: { occurredAt: true },
         _max: { occurredAt: true },
       }),
+      prisma.insightCount.aggregate({
+        where: { orgId },
+        _min: { day: true },
+        _max: { day: true },
+      }),
     ]);
     const ids = [
       ...new Set(
@@ -305,8 +319,8 @@ export function readWorkspace(orgId: string, r: ResolvedRange): Promise<Insights
           });
     return workspaceFigures(r.range, {
       workspace: org,
-      firstActivity: bounds._min.occurredAt,
-      lastActivity: bounds._max.occurredAt,
+      firstActivity: earliest(factBounds._min.occurredAt, countBounds._min.day),
+      lastActivity: latest(factBounds._max.occurredAt, countBounds._max.day),
       facts,
       counts,
       projects: new Map(projects.map((p) => [p.id, p.name])),
