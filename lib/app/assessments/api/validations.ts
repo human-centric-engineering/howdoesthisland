@@ -142,3 +142,10 @@ export const listAssessmentsQuerySchema = z.object({
 
 /** `{id}` in `/api/v1/assessments/{id}`. */
 export const assessmentIdParamSchema = z.object({ id: z.string().min(1).max(64) });
+
+/**
+ * GET /api/v1/assessments/{id}. `view=report` says the read is someone
+ * opening its report, which is counted once it has a result (t-121); a read
+ * without it (polling, a rewrite reading the copy) is not.
+ */
+export const readAssessmentQuerySchema = z.object({ view: z.enum(['report']).optional() });

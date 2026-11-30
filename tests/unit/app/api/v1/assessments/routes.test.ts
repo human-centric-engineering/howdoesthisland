@@ -46,6 +46,8 @@ const mocks = vi.hoisted(() => ({
   projects: [] as Record<string, unknown>[],
   // Core's knowledge search (t-75), standing in for the embeddings.
   search: vi.fn(),
+  // The anonymous daily counters (t-121): the real counter runs, over this upsert.
+  countUpsert: vi.fn(),
 }));
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
@@ -66,6 +68,7 @@ vi.mock('@/lib/db/client', () => ({
       aiApiKey: { findFirst: mocks.apiKey, update: vi.fn(async () => ({})) },
       user: { findUnique: vi.fn(async () => null) },
       org: { findUnique: vi.fn(async () => null) },
+      insightCount: { upsert: mocks.countUpsert },
       // The month's spend, which the budget check (t-49) reads with the cap; a
       // review's own rows, which its charge sums (t-58), from the fake's.
       aiCostLog: {
@@ -325,6 +328,7 @@ beforeEach(() => {
   mocks.loadOrgQuotas.mockResolvedValue({});
   mocks.monthSpend.mockResolvedValue({ _sum: { totalCostUsd: 0 } });
   mocks.costRows.mockResolvedValue([]);
+  mocks.countUpsert.mockResolvedValue({});
   mocks.projects.length = 0;
   forgetSpendCaps();
   aiAssessmentLimiter.reset(`user:${ALICE}`);
@@ -2436,5 +2440,212 @@ describe('POST /api/v1/assessments — CopyCredits (t-58)', () => {
     });
     expect(mocks.runJudge).not.toHaveBeenCalled();
     expect(charges()).toEqual([]);
+  });
+});
+
+// --- Anonymous counters (t-121) ---------------------------------------------
+
+/** The metrics counted so far, in order. */
+const counted = () =>
+  mocks.countUpsert.mock.calls.map(
+    ([arg]) => (arg as { create: { metric: string } }).create.metric
+  );
+
+/** A count carries a workspace, a day, a metric and one: no person, no text. */
+function expectAnonymousCount(metric: string, ...secrets: string[]) {
+  const call = mocks.countUpsert.mock.calls.find(
+    ([arg]) => (arg as { create: { metric: string } }).create.metric === metric
+  );
+  const arg = call?.[0] as { where: unknown; create: unknown; update: unknown };
+  expect(arg).toEqual({
+    where: { orgId_day_metric: { orgId: WS_A, day: expect.any(Date), metric } },
+    create: { orgId: WS_A, day: expect.any(Date), metric, count: 1 },
+    update: { count: { increment: 1 } },
+  });
+  const written = JSON.stringify(arg);
+  for (const secret of [ALICE, TEXT, ...secrets]) expect(written).not.toContain(secret);
+}
+
+describe('GET /api/v1/assessments/{id}?view=report — counted (t-121)', () => {
+  const finished = () =>
+    fake.seed({ status: 'COMPLETED', completedAt: new Date(), result: { judged: [] } });
+  const view = (id: string, query: string) =>
+    read(new NextRequest(`${BASE}/${id}${query}`), params(id));
+
+  it('counts REPORT_OPENED once for a review with a result, anonymously', async () => {
+    const a = finished();
+    expect((await view(String(a.id), '?view=report')).status).toBe(200);
+    expect(counted()).toEqual(['REPORT_OPENED']);
+    expectAnonymousCount('REPORT_OPENED', String(a.id));
+  });
+
+  it('counts nothing for a read without view (polling)', async () => {
+    const a = finished();
+    expect((await view(String(a.id), '')).status).toBe(200);
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing while the review has no result yet', async () => {
+    const a = fake.seed({ status: 'RUNNING' });
+    expect((await view(String(a.id), '?view=report')).status).toBe(200);
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('400 VALIDATION_ERROR for an unknown view, counting nothing', async () => {
+    const a = finished();
+    expect(await code(await view(String(a.id), '?view=secret'))).toEqual({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('answers exactly as it does when the count is written, when the count fails', async () => {
+    const a = finished();
+    const ok = await view(String(a.id), '?view=report');
+    const okBody = await ok.json();
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+
+    const failed = await view(String(a.id), '?view=report');
+
+    expect(failed.status).toBe(ok.status);
+    expect(await failed.json()).toEqual(okBody);
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'REPORT_OPENED',
+      error: 'db down',
+    });
+  });
+});
+
+describe('DELETE /api/v1/assessments/{id} — counted (t-121)', () => {
+  const MIN = 60_000;
+
+  it.each([
+    ['REVIEW_DELETED_RUNNING', { status: 'RUNNING', completedAt: null }],
+    ['REVIEW_DELETED_SOON', { status: 'COMPLETED', completedAt: new Date(Date.now() - MIN) }],
+    ['REVIEW_DELETED_LATER', { status: 'COMPLETED', completedAt: new Date(Date.now() - 11 * MIN) }],
+    ['REVIEW_DELETED_LATER', { status: 'COMPLETED', completedAt: null }],
+  ])('counts %s', async (metric, over) => {
+    const a = fake.seed(over);
+    expect((await del(String(a.id))).status).toBe(200);
+    expect(counted()).toEqual([metric]);
+    expectAnonymousCount(metric, String(a.id));
+  });
+
+  it('counts nothing for a delete that finds no review', async () => {
+    expect(await code(await del('no-such-id'))).toEqual({ status: 404, code: 'NOT_FOUND' });
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing for a delete that lost a race, as it deleted nothing', async () => {
+    const a = fake.seed({ status: 'COMPLETED' });
+    fake.db.assessment.deleteMany.mockResolvedValueOnce({ count: 0 });
+    expect(await code(await del(String(a.id)))).toEqual({ status: 404, code: 'NOT_FOUND' });
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('answers as it does when the count is written, when the count fails', async () => {
+    const a = fake.seed({ status: 'COMPLETED' });
+    const ok = await del(String(a.id));
+    const okBody = await ok.json();
+    const b = fake.seed({ status: 'COMPLETED' });
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+
+    const failed = await del(String(b.id));
+
+    expect(failed.status).toBe(ok.status);
+    expect(await failed.json()).toEqual(okBody);
+    expect(fake.assessments).toEqual([]);
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'REVIEW_DELETED_LATER',
+      error: 'db down',
+    });
+  });
+});
+
+describe('POST /api/v1/assessments — counted (t-121)', () => {
+  it('counts REVIEW_KEPT_NOWHERE for a store: false review that ran, anonymously', async () => {
+    const res = await post({ source: { text: TEXT }, judges: TWO, store: false });
+    expect(res.status).toBe(200);
+    expect(counted()).toEqual(['REVIEW_KEPT_NOWHERE']);
+    expectAnonymousCount('REVIEW_KEPT_NOWHERE');
+  });
+
+  it('does not count a stored review as kept nowhere', async () => {
+    expect((await post({ source: { text: TEXT }, judges: TWO })).status).toBe(202);
+    await settle();
+    expect(counted()).not.toContain('REVIEW_KEPT_NOWHERE');
+  });
+
+  it('answers a kept-nowhere review as it does when the count is written, when the count fails', async () => {
+    const ok = await post({ source: { text: TEXT }, judges: TWO, store: false });
+    const okBody = await json(ok);
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+
+    const failed = await post({ source: { text: TEXT }, judges: TWO, store: false });
+    const failedBody = await json(failed);
+
+    expect(failed.status).toBe(ok.status);
+    expect(failedBody.data).toMatchObject({
+      stored: false,
+      status: okBody.data?.status,
+      result: okBody.data?.result,
+    });
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'REVIEW_KEPT_NOWHERE',
+      error: 'db down',
+    });
+  });
+
+  it('counts INTAKE_REFUSED for a page intake refuses, answering the same 422', async () => {
+    mocks.fetchPage.mockRejectedValue(
+      new IntakeError(IntakeErrorCodes.URL_NOT_ALLOWED, 'That address is not public.')
+    );
+    const ok = await post({ source: { url: 'https://10.example' } });
+    expect(await code(ok)).toEqual({ status: 422, code: 'URL_NOT_ALLOWED' });
+    expect(counted()).toEqual(['INTAKE_REFUSED']);
+    expectAnonymousCount('INTAKE_REFUSED', '10.example');
+
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+    const failed = await post({ source: { url: 'https://10.example' } });
+    expect(await code(failed)).toEqual({ status: 422, code: 'URL_NOT_ALLOWED' });
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'INTAKE_REFUSED',
+      error: 'db down',
+    });
+  });
+
+  it('counts INTAKE_REFUSED for a file whose text cannot be read', async () => {
+    const res = await upload('broken.pdf', 'not a pdf at all', { profile: 'quick' });
+    expect(res.status).toBe(422);
+    expect(counted()).toEqual(['INTAKE_REFUSED']);
+  });
+
+  it('counts INTAKE_REFUSED for an upload refused as too large, answering the same 413', async () => {
+    const big = Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1, 0x61);
+    expect(await code(await upload('big.txt', big, { profile: 'quick' }))).toEqual({
+      status: 413,
+      code: 'FILE_TOO_LARGE',
+    });
+    expect(counted()).toEqual(['INTAKE_REFUSED']);
+    expectAnonymousCount('INTAKE_REFUSED', 'big.txt');
+
+    mocks.countUpsert.mockRejectedValue(new Error('db down'));
+    expect(await code(await upload('big.txt', big, { profile: 'quick' }))).toEqual({
+      status: 413,
+      code: 'FILE_TOO_LARGE',
+    });
+  });
+
+  it('counts nothing for a request refused as invalid', async () => {
+    expect(
+      await code(await post({ source: { text: TEXT }, profile: 'full', judges: TWO }))
+    ).toEqual({ status: 400, code: 'VALIDATION_ERROR' });
+    const form = new FormData();
+    form.append('options', '{}');
+    expect(await code(await create(new NextRequest(BASE, { method: 'POST', body: form })))).toEqual(
+      { status: 400, code: 'VALIDATION_ERROR' }
+    );
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
   });
 });

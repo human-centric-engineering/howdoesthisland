@@ -42,7 +42,13 @@ vi.mock('@/lib/env', () => ({ env: mockEnv }));
 const touched = vi.hoisted(() => [] as string[]);
 /** Review code rows by their canonical code, for `checkCode`. */
 const CODES = vi.hoisted(() => new Map<string, Record<string, unknown>>());
-const mocks = vi.hoisted(() => ({ getSession: vi.fn(), membership: vi.fn(), apiKey: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  membership: vi.fn(),
+  apiKey: vi.fn(),
+  /** The day's count (t-121): the one write a scan makes. */
+  countUpsert: vi.fn(async (_args: unknown) => ({})),
+}));
 vi.mock('@/lib/db/client', () => {
   // The reads the guard makes, and the code `checkCode` reads; any other
   // model is recorded and answers nothing.
@@ -57,6 +63,7 @@ vi.mock('@/lib/db/client', () => {
     aiApiKey: { findFirst: mocks.apiKey, update: vi.fn(async () => ({})) },
     user: { findUnique: vi.fn(async () => null) },
     org: { findUnique: vi.fn(async () => null) },
+    insightCount: { upsert: mocks.countUpsert },
   };
   return {
     prisma: new Proxy(
@@ -231,6 +238,8 @@ beforeEach(() => {
   mocks.getSession.mockResolvedValue(null);
   mocks.apiKey.mockReset();
   mocks.apiKey.mockResolvedValue(null);
+  mocks.countUpsert.mockReset();
+  mocks.countUpsert.mockResolvedValue({});
   // Alice is a member of workspace A, which is active, and of one that is suspended.
   mocks.membership.mockReset();
   mocks.membership.mockImplementation(
@@ -269,8 +278,8 @@ describe('POST /api/v1/scan signed out, at multi (t-68)', () => {
     expect(body.data).not.toHaveProperty('result');
     expect(body.data).not.toHaveProperty('context');
     expect(JSON.stringify(body.data)).not.toContain('"highlights"');
-    // Nothing stored, and nothing read outside the framework store.
-    expect(touched).toEqual([]);
+    // Nothing stored but the day's count (t-121), and nothing read outside the framework store.
+    expect(touched).toEqual(['insightCount']);
   });
 
   it('is deterministic: the same text and context score the same', async () => {
@@ -301,7 +310,61 @@ describe('POST /api/v1/scan signed out, at multi (t-68)', () => {
     const withCode = await read(await scanAs({ text: TEXT, code }));
     const without = await read(await scanAs({ text: TEXT }));
     expect(withCode.data).toEqual(without.data);
-    expect(touched).toEqual([]);
+    expect(touched).toEqual(['insightCount', 'insightCount']);
+  });
+});
+
+describe('counting the quick scan (t-121)', () => {
+  /** The one count write a scan made: its unique key and its create. */
+  function countWritten() {
+    expect(mocks.countUpsert).toHaveBeenCalledTimes(1);
+    return mocks.countUpsert.mock.calls[0]?.[0] as {
+      where: { orgId_day_metric: Record<string, unknown> };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    };
+  }
+
+  it('adds one to the install’s signed-out scans for the day, naming nobody and keeping no text', async () => {
+    expect((await scanAs({ text: TEXT })).status).toBe(200);
+    const write = countWritten();
+    expect(write.where.orgId_day_metric).toEqual({
+      orgId: 'install',
+      day: expect.any(Date),
+      metric: 'QUICK_SCAN_SIGNED_OUT',
+    });
+    // Only the key and the count: no user, no text.
+    expect(write.create).toEqual({ ...write.where.orgId_day_metric, count: 1 });
+    expect(write.update).toEqual({ count: { increment: 1 } });
+    expect(JSON.stringify(write)).not.toContain('onboarding');
+  });
+
+  it('counts a member’s scan as signed in, on the install, not their workspace', async () => {
+    signedIn();
+    expect((await scan({ text: TEXT })).status).toBe(200);
+    expect(countWritten().where.orgId_day_metric).toMatchObject({
+      orgId: 'install',
+      metric: 'QUICK_SCAN_SIGNED_IN',
+    });
+    expect(JSON.stringify(countWritten())).not.toContain(ALICE);
+  });
+
+  it('answers the same scan when the count cannot be written', async () => {
+    const counted = await read(await scanAs({ text: TEXT }));
+    mocks.countUpsert.mockRejectedValue(new Error('database down'));
+    const res = await scanAs({ text: TEXT });
+    expect(res.status).toBe(200);
+    expect((await read(res)).data).toEqual(counted.data);
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'QUICK_SCAN_SIGNED_OUT',
+      error: 'database down',
+    });
+  });
+
+  it('counts nothing for a scan it refuses', async () => {
+    await scan({ text: '  ' });
+    await scan({ url: 'https://example.com' });
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
   });
 });
 

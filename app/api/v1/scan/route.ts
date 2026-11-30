@@ -24,6 +24,10 @@
  * `version` to its latest published one. `context` is checked against that
  * version's ids.
  *
+ * **Counted** (t-121): each scan answered adds one to the install's count for
+ * the day, signed in (the full result) or signed out, with no person and no
+ * text (`countInstallAction`). A failed count changes nothing here.
+ *
  * Rate limiting: `SCANS_PER_MINUTE` per IP, by the `scan` rule in
  * `lib/app/rate-limit.ts`, whoever is calling.
  *
@@ -54,6 +58,7 @@ import { scanRequestSchema } from '@/lib/app/assessments/api/validations';
 import { presentsAccount, presentsApiKey } from '@/lib/app/quick-scan/access';
 import { summariseQuickScan } from '@/lib/app/quick-scan/summary';
 import { isQuickScanEnabled } from '@/lib/app/quick-scan/switch';
+import { countInstallAction } from '@/lib/app/insights/counts';
 
 async function readJson(request: Request): Promise<unknown> {
   return request.json().catch(() => {
@@ -86,6 +91,7 @@ async function scanBody(raw: unknown, full: boolean): Promise<Response> {
   // A free review code is for a full review; the quick scan ignores it.
   const { code: _code, ...scan } = parsed.data;
   const view = await runQuickScan(scan);
+  await countInstallAction(full ? 'QUICK_SCAN_SIGNED_IN' : 'QUICK_SCAN_SIGNED_OUT');
   return successResponse(full ? view : summariseQuickScan(view));
 }
 

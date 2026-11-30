@@ -56,6 +56,7 @@ import { APP_EVENT_TYPES } from '@/lib/app/events/types';
 import {
   ASSESSMENT_STATES,
   assessmentIdParamSchema,
+  readAssessmentQuerySchema,
   assessmentUploadOptionsSchema,
   createAssessmentSchema,
   listAssessmentsQuerySchema,
@@ -1044,9 +1045,10 @@ export const APP_ROUTES: readonly RouteContract[] = [
   {
     method: 'GET',
     path: '/api/v1/assessments/{id}',
-    summary: 'Get one assessment, its judges and, once final, its result.',
+    summary:
+      'Get one assessment, its judges and, once final, its result. Send `view=report` when the read is someone opening its report: it is counted, anonymously, in the workspace’s reports opened that day once there is a result.',
     auth: ASSESS,
-    request: { params: assessmentParams },
+    request: { params: assessmentParams, query: readAssessmentQuerySchema },
     response: { status: 200, data: assessmentDetailSchema },
   },
   {

@@ -71,3 +71,13 @@ export function unreadableFile(kind: string, cause: unknown): IntakeError {
   });
   return new IntakeError(IntakeErrorCodes.UNREADABLE, `This file could not be read as ${kind}.`);
 }
+
+/**
+ * Whether `err` is intake refusing a file or page: an {@link IntakeError}, or
+ * an upload refused as too large before it is read (`readUpload`'s 413). The
+ * Insights page counts these (t-121); a malformed request is not one.
+ */
+export function isIntakeRefusal(err: unknown): err is APIError {
+  if (err instanceof IntakeError) return true;
+  return err instanceof APIError && err.code === IntakeErrorCodes.TOO_LARGE;
+}

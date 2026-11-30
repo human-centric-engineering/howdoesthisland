@@ -133,6 +133,7 @@ import {
 } from '@/lib/tenancy/entitlements';
 import { allMeters } from '@/lib/tenancy/meters';
 import { appLocaleTags, catalogueFor, __resetAppMessagesForTests } from '@/lib/i18n/registry';
+import { PRIVACY_USAGE_LINE } from '@/lib/app/messages';
 import { supportedLocales } from '@/lib/i18n/locales';
 import enMessages from '@/lib/i18n/messages/en.json';
 import { ORG_TIER_ADMIN_PAGES, adminPageTier } from '@/lib/auth/admin-tier';
@@ -414,7 +415,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // The read triggers the lazy init, so this exercises the REAL seam.
       expect(appLocaleTags()).toEqual([]);
       expect(supportedLocales()).toEqual(['en', 'en-XA']);
-      expect(catalogueFor('en')).toEqual(enMessages);
+      // FORK (HowDoesThisLand): pinned to its one override, the privacy
+      // notice's usage line (t-121). Ledger: .context/app/platform-divergences.md row 2.
+      const en = structuredClone(enMessages);
+      en.legal.privacy.sections.informationWeCollect.items.usage = PRIVACY_USAGE_LINE;
+      expect(catalogueFor('en')).toEqual(en);
     },
   },
   {
@@ -551,6 +556,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'AssessmentSetMember',
         // FORK (HowDoesThisLand): what finished rows leave for Insights, no person in it (t-120).
         'InsightFact',
+        // FORK (HowDoesThisLand): the actions that leave no row, counted, no person (t-121).
+        'InsightCount',
       ]);
     },
   },
@@ -586,6 +593,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         ['AssessmentSetMember', 'comparisonDrafts'],
         // FORK (HowDoesThisLand): what finished rows leave for Insights (t-120).
         ['InsightFact', 'insightFacts'],
+        // FORK (HowDoesThisLand): the actions that leave no row, counted (t-121).
+        ['InsightCount', 'insightCounts'],
       ]);
       // FORK (HowDoesThisLand): the running places (t-28) and the budget holds
       // (t-50), leases. Ledger row 2.

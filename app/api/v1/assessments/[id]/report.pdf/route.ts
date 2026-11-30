@@ -13,6 +13,9 @@
  * (`lib/app/reports/pdf/limiter.ts`) renders per caller per minute. A download served from the cache does not
  * count.
  *
+ * Counted (t-121): each PDF sent adds one to the workspace's downloads for
+ * the day, with no person and no review named.
+ *
  * Errors:
  * - 401 `UNAUTHORIZED` — no session or key.
  * - 403 `FORBIDDEN` — an API key without the `reports` scope.
@@ -37,6 +40,7 @@ import { assessmentIdParamSchema } from '@/lib/app/assessments/api/validations';
 import { reportPdfLimiter } from '@/lib/app/reports/pdf/limiter';
 import { PdfRenderError } from '@/lib/app/reports/pdf/render';
 import { getReportPdf } from '@/lib/app/reports/pdf/service';
+import { countAction } from '@/lib/app/insights/counts';
 
 /** A render launches a browser; give it room beyond the default. */
 export const maxDuration = 60;
@@ -55,6 +59,8 @@ export const GET = withAuth<{ id: string }>(async (_request: NextRequest, sessio
   }
   if ('limited' in result) return createRateLimitResponse(result.limited);
 
+  // Counted once there is a PDF to send (t-121); a failed count sends it anyway.
+  await countAction('REPORT_PDF_DOWNLOADED');
   const day = result.completedAt.toISOString().slice(0, 10);
   return new Response(new Uint8Array(result.pdf), {
     status: 200,

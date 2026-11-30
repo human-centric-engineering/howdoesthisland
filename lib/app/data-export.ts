@@ -241,6 +241,11 @@ export function initAppSubjectSources(): void {
         reason:
           'What a finished review, rewrite, comparison or share left for the platform’s usage figures (t-120): counts and scores with no user column and no copy; it is in the workspace’s export.',
       },
+      {
+        model: 'InsightCount',
+        reason:
+          'How many times an action that leaves no row (a quick scan, a refused file or request, a delete, a report opened) happened in a workspace on a day (t-121): a metric and a count, with no user column; it is in the workspace’s export.',
+      },
     ],
   });
 }

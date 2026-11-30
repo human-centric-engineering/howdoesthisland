@@ -56,6 +56,8 @@ const mocks = vi.hoisted(() => ({
   orgSettings: vi.fn(),
   // Core's durable emit, recording each finished event (t-99).
   emit: vi.fn(),
+  // The Insights counter's write (t-121): the real `countAction` runs against it.
+  countUpsert: vi.fn(),
 }));
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mocks.getSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
@@ -75,6 +77,7 @@ vi.mock('@/lib/db/client', () => ({
       orgSupportGrant: { findFirst: vi.fn(async () => null) },
       aiApiKey: { findFirst: mocks.apiKey, update: vi.fn(async () => ({})) },
       user: { findUnique: vi.fn(async () => null) },
+      insightCount: { upsert: mocks.countUpsert },
       org: { findUnique: mocks.orgSettings },
       // The purge's reply window, which these tests do not measure.
       judgeReply: { deleteMany: vi.fn(async () => ({ count: 0 })) },
@@ -386,6 +389,8 @@ beforeEach(() => {
   mocks.costRows.mockResolvedValue([]);
   mocks.orgSettings.mockResolvedValue(null);
   mocks.emit.mockResolvedValue(undefined);
+  mocks.countUpsert.mockReset();
+  mocks.countUpsert.mockResolvedValue({});
   mocks.projects.length = 0;
   servePages();
   forgetSpendCaps();
@@ -653,6 +658,118 @@ describe('POST /api/v1/contents (t-102)', () => {
     expect((await postFile('launch.txt', DRAFT_A)).status).toBe(201);
     expect((await postFile('pricing.txt', DRAFT_B)).status).toBe(429);
     expect(fake.contents).toHaveLength(1);
+  });
+});
+
+describe('POST /api/v1/contents: refused files are counted, anonymously (t-121)', () => {
+  /** The metric each counter write was for, with its whole argument checked. */
+  const counted = () =>
+    mocks.countUpsert.mock.calls.map(
+      (call: unknown[]) => call[0] as { create: { metric: string } }
+    );
+
+  /** What a refusal shows its caller. */
+  async function shown(res: Response) {
+    const env = await json(res);
+    return { status: res.status, error: env.error };
+  }
+
+  /** A body over the proxy limit: `readUpload` refuses it before reading, as 413 FILE_TOO_LARGE. */
+  const tooLarge = () =>
+    uploadFile(
+      new NextRequest(UPLOADS, {
+        method: 'POST',
+        body: (() => {
+          const form = new FormData();
+          form.append('file', new File([DRAFT_A], 'launch.txt'));
+          return form;
+        })(),
+        headers: { 'content-length': String(MAX_UPLOAD_BODY_BYTES + 1) },
+      })
+    );
+
+  it('counts INTAKE_REFUSED once for a file refused as too large, with the key and the count alone', async () => {
+    const res = await tooLarge();
+
+    expect(res.status).toBe(413);
+    expect(counted()).toEqual([
+      {
+        where: {
+          orgId_day_metric: { orgId: WS_A, day: expect.any(Date), metric: 'INTAKE_REFUSED' },
+        },
+        create: { orgId: WS_A, day: expect.any(Date), metric: 'INTAKE_REFUSED', count: 1 },
+        update: { count: { increment: 1 } },
+      },
+    ]);
+    // No person, no file, no name: the write carries nothing of the request.
+    const written = JSON.stringify(counted());
+    expect(written).not.toContain(ALICE);
+    expect(written).not.toContain('launch');
+  });
+
+  it('answers a too-large file exactly as it does when the count cannot be written', async () => {
+    const counts = await shown(await tooLarge());
+    mocks.countUpsert.mockReset();
+    mocks.countUpsert.mockRejectedValue(new Error('counter unwritable'));
+
+    const without = await shown(await tooLarge());
+
+    expect(mocks.countUpsert).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith('Insight count not written', {
+      metric: 'INTAKE_REFUSED',
+      error: 'counter unwritable',
+    });
+    expect(without).toEqual(counts);
+    expect(without.status).toBe(413);
+  });
+
+  it('counts INTAKE_REFUSED for a file intake refuses to read (storeUpload), and answers as it does uncounted', async () => {
+    const res = await postFile('draft.exe', 'MZ');
+    expect(res.status).toBe(415);
+    expect(counted().map((c) => c.create.metric)).toEqual(['INTAKE_REFUSED']);
+    const counts = await shown(res);
+
+    mocks.countUpsert.mockReset();
+    mocks.countUpsert.mockRejectedValue(new Error('counter unwritable'));
+    const without = await shown(await postFile('draft.exe', 'MZ'));
+
+    expect(mocks.countUpsert).toHaveBeenCalledTimes(1);
+    expect(without).toEqual(counts);
+    expect(fake.contents).toEqual([]);
+  });
+
+  it('counts INTAKE_REFUSED for a file with no text, which intake refuses', async () => {
+    const res = await postFile('empty.txt', '   \n  ');
+    expect((await json(res)).error?.code).toBe('NO_TEXT');
+    expect(counted().map((c) => c.create.metric)).toEqual(['INTAKE_REFUSED']);
+  });
+
+  it('counts nothing for text a review would refuse once read, which is a text refusal, not intake', async () => {
+    // NUL is dropped by `assessableText`, leaving nothing: intake read it, the text check refused it.
+    const res = await postFile('nul.txt', '\u0000\u0000\u0000');
+    const env = await json(res);
+    expect(res.status).toBe(400);
+    expect(env.error?.code).toBe('CONTENT_EMPTY');
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+    expect(fake.contents).toEqual([]);
+  });
+
+  it('counts nothing for a request that is not a multipart upload (a validation error)', async () => {
+    const res = await uploadFile(
+      new NextRequest(UPLOADS, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: DRAFT_A }),
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await json(res)).error?.code).toBe('VALIDATION_ERROR');
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing for an upload that is stored', async () => {
+    expect((await postFile('launch.txt', DRAFT_A)).status).toBe(201);
+    expect(mocks.countUpsert).not.toHaveBeenCalled();
   });
 });
 

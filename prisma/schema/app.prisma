@@ -1122,3 +1122,50 @@ enum InsightFactKind {
   BATCH
   SHARE
 }
+
+/// How many times something that leaves no row happened in a workspace on
+/// one day (t-121, `.context/app/insights.md`): a quick scan, a file intake
+/// refused, a request refused for credits or budget, a review deleted, a
+/// review kept nowhere, a report opened, a PDF downloaded. A metric and a
+/// count, and nothing else: no person, no content and no record of any one
+/// action. Added to by `lib/app/insights/counts.ts`, which never lets a
+/// failed write change the action's answer.
+///
+/// The quick scan has no workspace: it is counted on the install org.
+/// Tenant-owned (`orgId`, cascade, `org_isolation`): erasing the workspace
+/// takes its counts.
+model InsightCount {
+  id        String        @id @default(cuid())
+  orgId     String?
+  org       Org?          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// The UTC day it happened on.
+  day       DateTime      @db.Date
+  metric    InsightMetric
+  count     Int
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  /// One row per workspace, day and metric: what the upsert adds to.
+  @@unique([orgId, day, metric])
+  /// The page's reads across workspaces: one metric over a date range.
+  @@index([metric, day])
+  @@map("app_insight_count")
+}
+
+/// What an `InsightCount` counts (t-121). Each is defined in `.context/app/insights.md`.
+enum InsightMetric {
+  QUICK_SCAN_SIGNED_IN
+  QUICK_SCAN_SIGNED_OUT
+  INTAKE_REFUSED
+  REVIEW_REFUSED_CREDITS
+  REVIEW_REFUSED_BUDGET
+  REWRITE_REFUSED_CREDITS
+  REWRITE_REFUSED_BUDGET
+  REVIEW_DELETED_RUNNING
+  REVIEW_DELETED_SOON
+  REVIEW_DELETED_LATER
+  REVIEW_KEPT_NOWHERE
+  REPORT_OPENED
+  REPORT_PDF_DOWNLOADED
+  COACHING_STARTED
+}

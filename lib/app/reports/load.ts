@@ -52,6 +52,9 @@ export type ReportLoad =
 export const assessmentPath = (id: string): string =>
   `/api/v1/assessments/${encodeURIComponent(id)}`;
 
+/** The report page's read of a review: {@link assessmentPath} saying it is the report being opened (t-121). */
+export const reportReadPath = (id: string): string => `${assessmentPath(id)}?view=report`;
+
 /**
  * Where a report's two answers come from, each as the API would send it.
  *
@@ -73,10 +76,13 @@ export interface ReportSource {
  * caller (scoped to their workspace), and the model in process. The model is
  * shared config, the same for every caller, so it needs no caller scope; it
  * is read only for an assessment the caller could already read.
+ *
+ * The read says it is the report being opened (`view=report`), which the API
+ * counts once there is a result (t-121).
  */
 export const apiReportSource: ReportSource = {
   async assessment(id) {
-    const { data } = await requireServerData<unknown>(assessmentPath(id), { notFound: true });
+    const { data } = await requireServerData<unknown>(reportReadPath(id), { notFound: true });
     return data;
   },
   // In process, as the PDF and a share link read it (t-67): the whole model
