@@ -51,6 +51,7 @@ describe('RangeForm', () => {
   it.each([
     ['the last day before the first', '2026-12-01', 'The last day comes on or after the first.'],
     ['more than 366 days', '2025-11-01', 'A range is at most 366 days.'],
+    ['no first day', '', 'Choose a first and a last day.'],
   ])('says so, and goes nowhere, for %s', async (_label, from, message) => {
     render(<RangeForm range={RANGE} problem={null} />);
     fireEvent.change(screen.getByLabelText(/From/, { selector: 'input' }), {

@@ -27,6 +27,7 @@ export function RangeForm({ range, problem }: { range: InsightsRange; problem: s
   const [error, setError] = useState<string | null>(null);
 
   const go = (next: InsightsRange) => {
+    if (!next.from || !next.to) return setError('Choose a first and a last day.');
     if (next.from > next.to) return setError('The last day comes on or after the first.');
     if (spanDays(next.from, next.to) > MAX_RANGE_DAYS) {
       return setError(`A range is at most ${MAX_RANGE_DAYS} days.`);
@@ -41,8 +42,12 @@ export function RangeForm({ range, problem }: { range: InsightsRange; problem: s
   };
 
   return (
+    // Its own checks below hold every limit the inputs declare (a real day,
+    // the last on or after the first, at most 366 days), so a refused range
+    // says why in one place rather than in the browser's bubble.
     <form
       method="post"
+      noValidate
       onSubmit={submit}
       className="flex flex-wrap items-end gap-3"
       aria-label="Date range"
