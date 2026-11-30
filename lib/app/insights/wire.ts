@@ -271,3 +271,120 @@ export const insightsFeedbackSchema = z.strictObject({
 });
 
 export type InsightsFeedback = z.infer<typeof insightsFeedbackSchema>;
+
+// ─── One workspace (t-124) ───────────────────────────────────────────────────
+
+/** The drill-down page: `/admin/insights/workspaces/{orgId}`. */
+export const adminInsightsWorkspacePath = (orgId: string): string =>
+  `${ADMIN_INSIGHTS_PATH}/workspaces/${encodeURIComponent(orgId)}`;
+
+/** The drill-down route: `GET /api/v1/admin/insights/workspaces/{id}`. */
+export const insightsWorkspaceEndpoint = (orgId: string): string =>
+  `/api/v1/admin/insights/workspaces/${encodeURIComponent(orgId)}`;
+
+/** An exact count: within one workspace nothing is hidden (owner ruling, 2026-11-29). */
+const count = z.number().int().nonnegative();
+
+/** A mean, to one decimal place, or `null` with nothing to go on. Never hidden within one workspace. */
+const mean = z.number().nullable();
+
+const workspaceLift = z.strictObject({
+  comparisons: count,
+  base: mean,
+  draft: mean,
+  lift: mean,
+  improved: count,
+});
+
+export type WorkspaceLift = z.infer<typeof workspaceLift>;
+
+const workspaceTotals = z.strictObject({
+  reviews: z.strictObject({
+    quick: count,
+    full: count,
+    focused: count,
+    comparison: count,
+    batch: count,
+  } satisfies Record<ReviewKind, typeof count>),
+  waysIn: z.strictObject({ app: count, api: count, mcp: count }),
+  /** Reviews by how they ended. */
+  ended: z.strictObject({ completed: count, partial: count, failed: count, cancelled: count }),
+  /** Failed judges, across every review. */
+  judgeFailures: count,
+  rewrites: z.strictObject({ total: count, failed: count, coached: count }),
+  comparisons: count,
+  batches: count,
+  shares: count,
+  /** The counted actions (`InsightCount`): what leaves no row behind. */
+  counted: z.strictObject({
+    reportsOpened: count,
+    pdfsDownloaded: count,
+    coachingStarted: count,
+    intakeRefused: count,
+    refusals: z.strictObject({
+      reviewCredits: count,
+      reviewBudget: count,
+      rewriteCredits: count,
+      rewriteBudget: count,
+    }),
+    deleted: z.strictObject({ running: count, soon: count, later: count }),
+    keptNowhere: count,
+  }),
+});
+
+export type WorkspaceTotals = z.infer<typeof workspaceTotals>;
+
+/**
+ * `GET /api/v1/admin/insights/workspaces/{id}`: one workspace over the
+ * range, read from the facts and counts, so its history outlives its own
+ * purge. Exact counts, no person and no content: kinds, days, scores and the
+ * names of the workspace and its projects. Reading a review still means
+ * asking for support access.
+ */
+export const insightsWorkspaceSchema = z.strictObject({
+  range: insightsRangeSchema,
+  workspace: z.strictObject({
+    id: z.string(),
+    name: z.string(),
+    /** When it was made, ISO 8601. */
+    createdAt: z.iso.datetime(),
+  }),
+  /**
+   * Its first and latest activity ever (not only in the range): any fact, or
+   * any counted action (by its UTC day). ISO 8601; `null` with none.
+   */
+  firstActivity: z.iso.datetime().nullable(),
+  lastActivity: z.iso.datetime().nullable(),
+  totals: workspaceTotals,
+  /**
+   * Each UTC week the range touches (named by its Monday): reviews, rewrites,
+   * comparisons and shares made that week, and the mean overall score of its
+   * reviews that ended with one.
+   */
+  weeks: z.array(
+    z.strictObject({
+      week: day,
+      reviews: count,
+      rewrites: count,
+      comparisons: count,
+      shares: count,
+      scored: count,
+      meanScore: mean,
+    })
+  ),
+  /** The score lift from its comparisons with an original: overall, and by project. */
+  lift: z.strictObject({
+    overall: workspaceLift,
+    byProject: z.array(
+      workspaceLift.extend({
+        /**
+         * The project, or `null` for comparisons made outside one. Its `name`
+         * is `null` once the project is deleted: the facts keep only its id.
+         */
+        project: z.strictObject({ id: z.string(), name: z.string().nullable() }).nullable(),
+      })
+    ),
+  }),
+});
+
+export type InsightsWorkspace = z.infer<typeof insightsWorkspaceSchema>;

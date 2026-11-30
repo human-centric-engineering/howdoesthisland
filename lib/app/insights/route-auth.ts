@@ -21,6 +21,16 @@ export const INSIGHTS_OWNERSHIP = {
   },
 } as const;
 
+/** The drill-down route's guard options (t-124): platform admins, one workspace's figures. */
+export const INSIGHTS_WORKSPACE_OWNERSHIP = {
+  // Ownership: no ownership decision — a vendor surface, platform admin only. See RouteOwnership in lib/auth/guards.ts.
+  ownership: {
+    decidedBy: 'nothing',
+    because:
+      'The HowDoesThisLand team’s read of one workspace’s figures, with no person and no content in them; the guard limits it to platform admins, and an org admin is refused, for their own workspace too.',
+  },
+} as const;
+
 /** A handler that validates `from` and `to`, resolves the range and answers `read`'s figures. */
 export function insightsHandler<T>(
   read: (range: ResolvedRange) => Promise<T>

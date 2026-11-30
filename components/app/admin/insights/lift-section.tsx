@@ -32,7 +32,8 @@ function LiftRow({ name, lift }: { name: string; lift: Lift }) {
   );
 }
 
-function LiftTable({
+/** A lift table: one row per group. Shared with the workspace drill-down (t-124). */
+export function LiftTable({
   caption,
   rows,
 }: {

@@ -44,10 +44,19 @@ export function CellText({ cell }: { cell: Cell }) {
 }
 
 /** A score, mean or lift to one decimal place, or a dash with why when there is none. */
-export function FigureText({ value, signed = false }: { value: number | null; signed?: boolean }) {
+export function FigureText({
+  value,
+  signed = false,
+  missing = 'Not shown: too few to go on',
+}: {
+  value: number | null;
+  signed?: boolean;
+  /** Why there is no figure, for its tooltip. */
+  missing?: string;
+}) {
   if (value === null) {
     return (
-      <abbr title="Not shown: too few to go on" className="cursor-help no-underline">
+      <abbr title={missing} className="cursor-help no-underline">
         —
       </abbr>
     );

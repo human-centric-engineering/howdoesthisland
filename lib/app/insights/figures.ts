@@ -25,8 +25,10 @@ import {
   type InsightsLift,
   type InsightsRange,
   type InsightsRetention,
+  type InsightsWorkspace,
   type ReviewKind,
   SMALL_CELL,
+  type WorkspaceLift,
 } from '@/lib/app/insights/wire';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -634,5 +636,191 @@ export function feedbackFigures(
       lower(grouped.byStatus.map((r) => ({ key: r.status, count: r.count })))
     ),
     bySection: list([...REPORT_SECTIONS, 'none', 'other'], sectionCounts(grouped.bySection)),
+  };
+}
+
+// ─── One workspace (t-124) ───────────────────────────────────────────────────
+
+/** A fact as the drill-down reads it: one workspace's, made in the range. */
+export interface WorkspaceFact {
+  kind: 'REVIEW' | 'REWRITE' | 'COMPARISON' | 'BATCH' | 'SHARE';
+  occurredAt: Date;
+  status: string | null;
+  profile: string | null;
+  setKind: AssessmentSetKind | null;
+  via: AssessmentVia | null;
+  judgeFailures: number | null;
+  overall: number | null;
+  baseOverall: number | null;
+  projectId: string | null;
+  coached: boolean | null;
+}
+
+/** The mean to one decimal place, exact (within one workspace nothing is hidden), or `null` with nothing to go on. */
+function exactMean(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return round1(values.reduce((sum, v) => sum + v, 0) / values.length);
+}
+
+function exactLift(pairs: { base: number; draft: number }[]): WorkspaceLift {
+  return {
+    comparisons: pairs.length,
+    base: exactMean(pairs.map((p) => p.base)),
+    draft: exactMean(pairs.map((p) => p.draft)),
+    lift: exactMean(pairs.map((p) => p.draft - p.base)),
+    improved: pairs.filter((p) => p.draft > p.base).length,
+  };
+}
+
+/** The sum of one metric's counts. */
+const metricSum = (counts: CountRow[], metric: InsightMetric) =>
+  counts.filter((c) => c.metric === metric).reduce((sum, c) => sum + c.count, 0);
+
+/**
+ * One workspace over the range, from its facts and counts (which outlive the
+ * rows its purge deletes): totals, each week's activity and mean score, and
+ * the lift by project. Exact counts: hiding is for figures across
+ * workspaces (owner ruling, 2026-11-29). Facts and counts outside the range
+ * are ignored. A project is named by `projects`, or `null` once deleted.
+ */
+export function workspaceFigures(
+  range: InsightsRange,
+  rows: {
+    workspace: { id: string; name: string; createdAt: Date };
+    firstActivity: Date | null;
+    lastActivity: Date | null;
+    facts: WorkspaceFact[];
+    counts: CountRow[];
+    projects: Map<string, string>;
+  }
+): InsightsWorkspace {
+  const start = startOfDay(range.from).getTime();
+  const end = startOfDay(range.to).getTime() + DAY_MS;
+  const inRange = (at: Date) => at.getTime() >= start && at.getTime() < end;
+  const facts = rows.facts.filter((f) => inRange(f.occurredAt));
+  const counts = rows.counts.filter((c) => inRange(c.day));
+  const of = (kind: WorkspaceFact['kind']) => facts.filter((f) => f.kind === kind);
+  const reviews = of('REVIEW');
+  const rewrites = of('REWRITE');
+  const ended = (s: string) => reviews.filter((r) => r.status === s).length;
+  const metric = (m: InsightMetric) => metricSum(counts, m);
+
+  const byKind: Record<ReviewKind, number> = {
+    quick: 0,
+    full: 0,
+    focused: 0,
+    comparison: 0,
+    batch: 0,
+  };
+  const waysIn = { app: 0, api: 0, mcp: 0 };
+  for (const review of reviews) {
+    byKind[reviewKind(review)] += 1;
+    if (review.via) waysIn[VIA_FIELD[review.via]] += 1;
+  }
+
+  const weeks = weeksOf(range);
+  const index = new Map(weeks.map((w, i) => [w.getTime(), i]));
+  const perWeek = weeks.map(() => ({
+    reviews: 0,
+    rewrites: 0,
+    comparisons: 0,
+    shares: 0,
+    scores: [] as number[],
+  }));
+  for (const fact of facts) {
+    const i = index.get(weekStart(fact.occurredAt).getTime());
+    if (i === undefined) continue;
+    const week = perWeek[i];
+    if (fact.kind === 'REVIEW') {
+      week.reviews += 1;
+      if (fact.overall !== null && fact.status !== null && WITH_REPORT.has(fact.status)) {
+        week.scores.push(fact.overall);
+      }
+    } else if (fact.kind === 'REWRITE') week.rewrites += 1;
+    else if (fact.kind === 'COMPARISON') week.comparisons += 1;
+    else if (fact.kind === 'SHARE') week.shares += 1;
+  }
+
+  const lifted = of('COMPARISON').filter(
+    (f): f is WorkspaceFact & { overall: number; baseOverall: number } =>
+      f.overall !== null && f.baseOverall !== null
+  );
+  const byProject = new Map<string | null, { base: number; draft: number }[]>();
+  for (const fact of lifted) {
+    const list = byProject.get(fact.projectId) ?? [];
+    list.push({ base: fact.baseOverall, draft: fact.overall });
+    byProject.set(fact.projectId, list);
+  }
+
+  return {
+    range,
+    workspace: {
+      id: rows.workspace.id,
+      name: rows.workspace.name,
+      createdAt: rows.workspace.createdAt.toISOString(),
+    },
+    firstActivity: rows.firstActivity?.toISOString() ?? null,
+    lastActivity: rows.lastActivity?.toISOString() ?? null,
+    totals: {
+      reviews: byKind,
+      waysIn,
+      ended: {
+        completed: ended('COMPLETED'),
+        partial: ended('PARTIAL'),
+        failed: ended('FAILED'),
+        cancelled: ended('CANCELLED'),
+      },
+      judgeFailures: reviews.reduce((sum, r) => sum + (r.judgeFailures ?? 0), 0),
+      rewrites: {
+        total: rewrites.length,
+        failed: rewrites.filter((r) => r.status === 'FAILED').length,
+        coached: rewrites.filter((r) => r.coached === true).length,
+      },
+      comparisons: of('COMPARISON').length,
+      batches: of('BATCH').length,
+      shares: of('SHARE').length,
+      counted: {
+        reportsOpened: metric('REPORT_OPENED'),
+        pdfsDownloaded: metric('REPORT_PDF_DOWNLOADED'),
+        coachingStarted: metric('COACHING_STARTED'),
+        intakeRefused: metric('INTAKE_REFUSED'),
+        refusals: {
+          reviewCredits: metric('REVIEW_REFUSED_CREDITS'),
+          reviewBudget: metric('REVIEW_REFUSED_BUDGET'),
+          rewriteCredits: metric('REWRITE_REFUSED_CREDITS'),
+          rewriteBudget: metric('REWRITE_REFUSED_BUDGET'),
+        },
+        deleted: {
+          running: metric('REVIEW_DELETED_RUNNING'),
+          soon: metric('REVIEW_DELETED_SOON'),
+          later: metric('REVIEW_DELETED_LATER'),
+        },
+        keptNowhere: metric('REVIEW_KEPT_NOWHERE'),
+      },
+    },
+    weeks: weeks.map((w, i) => {
+      const { scores, ...week } = perWeek[i];
+      return { week: dayKey(w), ...week, scored: scores.length, meanScore: exactMean(scores) };
+    }),
+    lift: {
+      overall: exactLift(lifted.map((f) => ({ base: f.baseOverall, draft: f.overall }))),
+      // Named projects in name order, then deleted ones by id, then none.
+      byProject: [...byProject.entries()]
+        .map(([id, pairs]) => ({
+          project: id === null ? null : { id, name: rows.projects.get(id) ?? null },
+          ...exactLift(pairs),
+        }))
+        .sort((a, b) => {
+          const rank = (p: typeof a.project) => (p === null ? 2 : p.name === null ? 1 : 0);
+          return (
+            rank(a.project) - rank(b.project) ||
+            (a.project?.name ?? a.project?.id ?? '').localeCompare(
+              b.project?.name ?? b.project?.id ?? '',
+              undefined,
+              { numeric: true }
+            )
+          );
+        }),
+    },
   };
 }
