@@ -261,6 +261,15 @@ export function initAppOrgSources(): void {
             orderBy: [{ setId: 'asc' }, { position: 'asc' }],
           }),
       },
+      {
+        model: 'InsightFact',
+        section: 'insightFacts',
+        disposition: 'export',
+        description:
+          'What each finished review, rewrite, comparison, batch and share left for the platform’s usage figures (t-120): its kind, when, how it was asked for, its scores and model version. No copy and no person; kept after the review itself is deleted or purged.',
+        fetch: ({ orgId }) =>
+          prisma.insightFact.findMany({ where: ownedBy(orgId), orderBy: { occurredAt: 'asc' } }),
+      },
     ],
     excluded: [
       {

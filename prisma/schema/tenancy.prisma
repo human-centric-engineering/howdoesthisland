@@ -115,6 +115,7 @@ model Org {
   assessmentSets       AssessmentSet[]
   assessmentSetMembers AssessmentSetMember[]
   coachingFacts        CoachingFact[]
+  insightFacts         InsightFact[]
 
   @@map("org")
 }

@@ -236,6 +236,11 @@ export function initAppSubjectSources(): void {
         reason:
           'One draft’s place in a comparison, with no user column; it is exported within the comparison it belongs to.',
       },
+      {
+        model: 'InsightFact',
+        reason:
+          'What a finished review, rewrite, comparison or share left for the platform’s usage figures (t-120): counts and scores with no user column and no copy; it is in the workspace’s export.',
+      },
     ],
   });
 }

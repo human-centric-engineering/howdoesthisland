@@ -75,6 +75,8 @@ const db = vi.hoisted(() => ({
   sets: [] as SetRow[],
   members: [] as MemberRow[],
   orgId: '',
+  /** Rows the Insights pass (mocked below) has recorded (t-120). The fake has no shares. */
+  recorded: new Set<string>(),
 }));
 
 const fakePrisma = vi.hoisted(() => {
@@ -117,11 +119,34 @@ const fakePrisma = vi.hoisted(() => {
    * in one org, and (on the delete) among the ids whose PDFs were cleared.
    */
   const expired = (where: Record<string, unknown>) => {
-    allowed(where, ['orgId', 'createdAt', 'status', 'OR', 'id', 'rewrites']);
-    const { orgId, createdAt, id, rewrites, ...rest } = where;
-    // The one rewrite filter the purge sends: none of its rewrites running.
-    if (JSON.stringify(rewrites) !== JSON.stringify({ none: { status: 'RUNNING' } })) {
-      throw new Error("fake models only `rewrites: { none: { status: 'RUNNING' } }`");
+    allowed(where, [
+      'orgId',
+      'createdAt',
+      'status',
+      'OR',
+      'id',
+      'rewrites',
+      'insightFact',
+      'shares',
+    ]);
+    const { orgId, createdAt, id, rewrites, insightFact, shares, ...rest } = where;
+    // The two rewrite filters the purge sends: none running; and, once the
+    // Insights pass has run (t-120), none running or with no fact.
+    const plain = JSON.stringify({ none: { status: 'RUNNING' } });
+    const guarded = JSON.stringify({
+      none: { OR: [{ status: 'RUNNING' }, { insightFact: null }] },
+    });
+    const rw = JSON.stringify(rewrites);
+    if (rw !== plain && rw !== guarded) throw new Error('fake does not model this rewrites filter');
+    const guard = rw === guarded;
+    // The fact guard is all or nothing: the review's, its rewrites' and its shares'.
+    if (
+      guard !== (insightFact !== undefined) ||
+      (guard &&
+        (JSON.stringify(insightFact) !== JSON.stringify({ isNot: null }) ||
+          JSON.stringify(shares) !== JSON.stringify({ none: { insightFact: null } })))
+    ) {
+      throw new Error('fake models only the whole fact guard');
     }
     const idCond = (id ?? {}) as { in?: string[]; notIn?: string[] };
     return db.assessments.filter(
@@ -129,7 +154,11 @@ const fakePrisma = vi.hoisted(() => {
         a.orgId === orgId &&
         before(a.createdAt, createdAt) &&
         settled(a, rest) &&
-        !db.rewrites.some((r) => r.assessmentId === a.id && r.status === 'RUNNING') &&
+        (!guard || db.recorded.has(a.id)) &&
+        !db.rewrites.some(
+          (r) =>
+            r.assessmentId === a.id && (r.status === 'RUNNING' || (guard && !db.recorded.has(r.id)))
+        ) &&
         (idCond.in === undefined || idCond.in.includes(a.id)) &&
         (idCond.notIn === undefined || !idCond.notIn.includes(a.id))
     );
@@ -283,7 +312,32 @@ vi.mock('@/lib/tenancy/context', () => ({
   },
 }));
 
+/**
+ * The Insights pass (t-120) is its own module, tested in
+ * `tests/unit/lib/app/insights/facts.test.ts`. Here it records which
+ * assessments existed when it ran, so a test can show it ran before the purge
+ * took any.
+ */
+const facts = vi.hoisted(() => ({
+  seen: [] as string[][],
+  fail: false,
+  /** Runs after the pass has recorded: something that happens between it and the delete. */
+  after: null as (() => void) | null,
+}));
+vi.mock('@/lib/app/insights/facts', () => ({
+  recordInsightFacts: vi.fn(() => {
+    if (facts.fail) return Promise.reject(new Error('database is down'));
+    facts.seen.push(db.assessments.map((a) => a.id).sort());
+    for (const a of db.assessments) db.recorded.add(a.id);
+    for (const r of db.rewrites) db.recorded.add(r.id);
+    facts.after?.();
+    return Promise.resolve({ reviews: 0, rewrites: 0, sets: 0, shares: 0 });
+  }),
+}));
+
 import { purgeExpiredContent, PURGE_BATCH } from '@/lib/app/retention/purge';
+import { logger } from '@/lib/logging';
+import { recordInsightFacts } from '@/lib/app/insights/facts';
 
 const WS = 'cmorg000000000000000team1';
 const OTHER = 'cmorg0000000000000000org2';
@@ -344,6 +398,10 @@ beforeEach(() => {
   pdfs.refuse.clear();
   pdfs.deletes = [];
   pdfs.caching = true;
+  facts.seen = [];
+  facts.fail = false;
+  facts.after = null;
+  db.recorded = new Set();
 });
 
 describe('with a content window', () => {
@@ -714,5 +772,62 @@ describe('comparisons (t-87)', () => {
 
     expect(await purgeExpiredContent(NOW)).toMatchObject({ comparisons: 0 });
     expect(db.sets).toEqual([set]);
+  });
+});
+
+describe('insight facts first (t-120)', () => {
+  beforeEach(() => {
+    db.settings.set(WS, { app: { retention: { days: 1 } } });
+  });
+
+  it('records the facts of every row before deleting any, so a one-day window loses no day', async () => {
+    const old = piece(WS, 2);
+    const today = piece(WS, 0);
+
+    await purgeExpiredContent(NOW);
+
+    // The pass saw the expired review, which the purge then took.
+    expect(facts.seen).toEqual([ids([old.assessment, today.assessment])]);
+    // At the purge's own time, so the two agree on which reviews have settled.
+    expect(recordInsightFacts).toHaveBeenCalledWith(undefined, NOW);
+    expect(ids(db.assessments)).toEqual(ids([today.assessment]));
+  });
+
+  it('keeps a review that settled after the pass, for the next one, rather than deleting it with no fact', async () => {
+    const recorded = piece(WS, 2);
+    // Between the pass and the delete, another expired review settles (its
+    // last judge lands), and a recorded one gets a rewrite that finishes.
+    let late: ReturnType<typeof piece> | undefined;
+    facts.after = () => {
+      late = piece(WS, 2);
+      db.rewrites.push({ id: 'w-late', assessmentId: recorded.assessment.id, status: 'COMPLETED' });
+    };
+
+    expect(await purgeExpiredContent(NOW)).toMatchObject({ assessments: 0 });
+
+    expect(ids(db.assessments)).toEqual(ids([recorded.assessment, late!.assessment]));
+    // The next day, the pass records them, and they go.
+    facts.after = null;
+    expect(await purgeExpiredContent(NOW)).toMatchObject({ assessments: 2 });
+  });
+
+  it('purges anyway when the pass fails, and says so', async () => {
+    piece(WS, 2);
+    facts.fail = true;
+
+    expect(await purgeExpiredContent(NOW)).toMatchObject({ assessments: 1 });
+    expect(logger.error).toHaveBeenCalledWith(
+      'Retention purge: could not record insight facts first; purging anyway',
+      expect.objectContaining({ orgId: WS })
+    );
+  });
+
+  it('does not run without a content window, where nothing is deleted that it would need', async () => {
+    db.settings.set(WS, null);
+    piece(WS, 400);
+
+    await purgeExpiredContent(NOW);
+
+    expect(facts.seen).toEqual([]);
   });
 });

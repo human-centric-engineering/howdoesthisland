@@ -254,6 +254,10 @@ model Assessment {
   leaseToken         String?
   leaseExpiresAt     DateTime?
   requestedVia       AssessmentVia
+  /// The kind of set it was run for (t-120): a comparison's new draft, or a
+  /// batch's item. Null for a review on its own, and for a review that joined
+  /// a set as it was. Kept here so Insights still counts it after the set goes.
+  madeFor            AssessmentSetKind?
   /// The API key it came through. FK → ai_api_key, ON DELETE SET NULL.
   apiKeyId           String?
   /// Who asked for it. FK → user, ON DELETE SET NULL.
@@ -272,6 +276,7 @@ model Assessment {
   setMembers         AssessmentSetMember[]
   coachingFacts      CoachingFact[]
   feedbackReports    FeedbackReport[]
+  insightFact        InsightFact?
 
   /// The budget check's history and in-flight reads (t-54, lib/app/usage/budget.ts).
   @@index([orgId, status, createdAt])
@@ -413,21 +418,22 @@ model JudgeReply {
 /// it is made. Tenant-owned (`orgId`, cascade, `org_isolation`); the FK to the
 /// assessment cascades, so a delete or the retention purge takes its links.
 model ReportShare {
-  id              String     @id @default(cuid())
+  id              String       @id @default(cuid())
   orgId           String?
-  org             Org?       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org             Org?         @relation(fields: [orgId], references: [id], onDelete: Cascade)
   assessmentId    String
-  assessment      Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  assessment      Assessment   @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   /// SHA-256 of the token, hex. The token itself is never stored.
-  tokenHash       String     @unique
+  tokenHash       String       @unique
   expiresAt       DateTime
   revokedAt       DateTime?
   /// Times the link was opened, page or API.
-  viewCount       Int        @default(0)
+  viewCount       Int          @default(0)
   /// Who made it. FK → user, ON DELETE SET NULL (the workspace keeps the link).
   createdByUserId String?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  insightFact     InsightFact?
 
   @@index([assessmentId, createdAt])
   @@index([orgId])
@@ -745,6 +751,7 @@ model Rewrite {
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
   feedbackReports FeedbackReport[]
+  insightFact     InsightFact?
 
   @@index([assessmentId, createdAt])
   /// The budget check's in-flight and history reads, and recovery's sweep.
@@ -813,6 +820,7 @@ model AssessmentSet {
   /// `lib/app/events/notify.ts`): null until every member and the verdict
   /// have ended and the event is sent.
   notifiedAt            DateTime?
+  insightFact           InsightFact?
 
   @@index([orgId, kind, createdAt])
   @@index([projectId])
@@ -857,6 +865,10 @@ model AssessmentSetMember {
   position     Int
   /// What the writer called the draft ("Subject line A"), or none.
   label        String?
+  /// A review that already existed and joined the set as it was (Review this
+  /// draft's original, t-84), rather than one run for it (t-120: the score
+  /// lift reads it). Set by `createComparison`.
+  reused       Boolean       @default(false)
   createdAt    DateTime      @default(now())
 
   @@unique([setId, position])
@@ -1026,4 +1038,87 @@ enum FeedbackStatus {
   TRIAGED
   ACTIONED
   WONT_DO
+}
+
+// ─── Product insights (t-120, f-insights) ────────────────────────────────────
+
+/// What one finished review, rewrite, comparison, batch or share leaves
+/// behind for the Insights page (`.context/app/insights.md`): its kind, when,
+/// the way in, the scores and the model version. No copy, no judge reply and
+/// no person. Written once per source row by `lib/app/insights/facts.ts`, and
+/// never updated: the retention purge and a writer's delete record a row's
+/// fact before deleting it, and the source FK is then SET NULL, so the
+/// figures for a period stay the same after its reviews are gone.
+///
+/// Exactly one source column is set at write, matching `kind`; each is unique,
+/// so a source row has at most one fact however many passes run at once.
+/// Tenant-owned (`orgId`, cascade, `org_isolation`): erasing the workspace
+/// takes its facts.
+model InsightFact {
+  id                 String             @id @default(cuid())
+  orgId              String?
+  org                Org?               @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  kind               InsightFactKind
+  /// The review (`REVIEW`). SET NULL once it is deleted or purged.
+  assessmentId       String?            @unique
+  assessment         Assessment?        @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  /// The rewrite (`REWRITE`).
+  rewriteId          String?            @unique
+  rewrite            Rewrite?           @relation(fields: [rewriteId], references: [id], onDelete: SetNull)
+  /// The comparison or batch (`COMPARISON`, `BATCH`).
+  setId              String?            @unique
+  set                AssessmentSet?     @relation(fields: [setId], references: [id], onDelete: SetNull)
+  /// The share link (`SHARE`).
+  shareId            String?            @unique
+  share              ReportShare?       @relation(fields: [shareId], references: [id], onDelete: SetNull)
+  /// When the source row was made: the day every figure counts it on.
+  occurredAt         DateTime
+  /// When it ended (a review's or rewrite's `completedAt`), or none.
+  finishedAt         DateTime?
+  /// The source row's final status, as its own enum names it.
+  status             String?
+  /// `REVIEW`: the way in.
+  via                AssessmentVia?
+  /// `REVIEW`: `quick`, `full`, a catalogue group or `custom`, as asked for.
+  profile            String?
+  /// `REVIEW`: the kind of set it was made for, or none for a review on its own.
+  setKind            AssessmentSetKind?
+  /// `REVIEW`, `COMPARISON`, `BATCH`: the model version (plain string: versions are never deleted).
+  frameworkVersionId String?
+  /// `REVIEW`, `COMPARISON`, `BATCH`: the project, or none (plain string, no FK).
+  projectId          String?
+  /// `REVIEW`: its overall score. `COMPARISON`: the draft's (the best-scoring
+  /// draft that was not the original).
+  overall            Float?
+  /// `REVIEW`, `COMPARISON`: the four appeal scores, `{ ethos, pathos, logos, kairos }`.
+  appeals            Json?
+  /// `COMPARISON`: the original review's overall, when one joined (Review this draft).
+  baseOverall        Float?
+  /// `COMPARISON`: the original's appeal scores.
+  baseAppeals        Json?
+  /// `REVIEW`: how many of its judges failed.
+  judgeFailures      Int?
+  /// `REVIEW`, `REWRITE`: the failure's code, when it has one.
+  errorCode          String?
+  /// `COMPARISON`, `BATCH`: how many drafts or items.
+  members            Int?
+  /// `REWRITE`: `balanced`, or the appeal it raised.
+  focus              String?
+  /// `REWRITE`: made after a coaching fact was saved from its review.
+  coached            Boolean?
+  createdAt          DateTime           @default(now())
+
+  /// The page's reads: one kind over a date range, across workspaces or in one.
+  @@index([kind, occurredAt])
+  @@index([orgId, kind, occurredAt])
+  @@map("app_insight_fact")
+}
+
+/// What an `InsightFact` records (t-120).
+enum InsightFactKind {
+  REVIEW
+  REWRITE
+  COMPARISON
+  BATCH
+  SHARE
 }

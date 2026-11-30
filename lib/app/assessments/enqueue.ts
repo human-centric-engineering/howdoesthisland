@@ -16,7 +16,7 @@
 import type { JudgeProfile } from '@/lib/app/frameworks/engine';
 import { JudgeProfileError } from '@/lib/app/frameworks/engine';
 import { sha256 } from '@/lib/app/frameworks/store';
-import type { AssessmentVia, Prisma } from '@prisma/client';
+import type { AssessmentSetKind, AssessmentVia, Prisma } from '@prisma/client';
 import { engineForVersion } from '@/lib/app/assessments/engine';
 import { AssessmentInputError } from '@/lib/app/assessments/errors';
 import { assessableText } from '@/lib/app/assessments/text';
@@ -61,6 +61,12 @@ export interface EnqueueAssessmentInput {
    */
   overlay?: Prisma.InputJsonObject | null;
   requestedVia: AssessmentVia;
+  /**
+   * The kind of set this review is run for (t-120): a comparison's new draft
+   * or a batch's item. Kept on the review, so Insights still counts it as one
+   * after the set is deleted. Nothing for a review on its own.
+   */
+  madeFor?: AssessmentSetKind | null;
   apiKeyId?: string | null;
   /** A real `User.id`, or nothing. */
   userId?: string | null;
@@ -245,6 +251,7 @@ export async function enqueueAssessments<T>(
             context: input.context,
             ...(input.overlay ? { overlay: input.overlay } : {}),
             requestedVia: input.requestedVia,
+            madeFor: input.madeFor ?? null,
             apiKeyId: input.apiKeyId ?? null,
             createdByUserId: userId,
           },

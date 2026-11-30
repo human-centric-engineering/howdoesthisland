@@ -80,6 +80,7 @@ import {
 } from '@/lib/app/batches/validations';
 import { readBatch, type BatchDetail } from '@/lib/app/batches/views';
 import { UPLOAD_CLAIM_WINDOW_MS } from '@/lib/app/batches/limits';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 
 /** A request checked as far as it can be without writing anything. */
 export interface PreparedBatch extends ResolvedReviewOptions {
@@ -249,6 +250,7 @@ export async function createBatch(
           context,
           overlay: prepared.overlay,
           requestedVia: requestedViaOf(caller),
+          madeFor: 'BATCH' as const,
           apiKeyId: caller.apiKeyId,
           userId: caller.userId,
         })),
@@ -327,6 +329,8 @@ export async function removeBatch(id: string): Promise<{ deleted: true }> {
     where: { orgId, setId: id, set: { kind: 'BATCH' } },
     select: { assessmentId: true },
   });
+  // Its Insights fact first (t-120): the set goes, its reviews stay.
+  await recordFactsBeforeDelete({ setIds: [id], setKind: 'BATCH' });
   const { count } = await prisma.assessmentSet.deleteMany({
     where: { id, orgId, kind: 'BATCH' },
   });

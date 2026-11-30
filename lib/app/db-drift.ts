@@ -180,6 +180,14 @@ export function registerAppDriftProbes(): void {
     table: 'app_coaching_fact',
     probe: constraintExists('app_coaching_fact_reach_project', '"projectId" IS NOT NULL'),
   });
+  // t-120: an insight fact names at most one source row, so each source's
+  // unique column is what makes a second pass write nothing.
+  registerAppDriftProbe({
+    name: 'app_insight_fact_one_source (at most one source column set)',
+    kind: 'CHECK constraint',
+    table: 'app_insight_fact',
+    probe: constraintExists('app_insight_fact_one_source', 'num_nonnulls'),
+  });
   // t-114: a feedback report's hand-written FKs. SET NULL, all three: the
   // report outlives its writer (scrubbed), its workspace and its conversation.
   // The target in words, not its table name: core's conversation table named

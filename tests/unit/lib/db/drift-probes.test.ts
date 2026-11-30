@@ -462,6 +462,8 @@ describe('shipped lib/app/db-drift.ts scaffold', () => {
       // FORK (HowDoesThisLand): a coaching fact's saver, and its reach CHECK (t-109).
       'app_coaching_fact_createdByUserId_fkey (hand-written FK → user)',
       'app_coaching_fact_reach_project (projectId set exactly for project reach)',
+      // FORK (HowDoesThisLand): an insight fact names at most one source (t-120).
+      'app_insight_fact_one_source (at most one source column set)',
       // FORK (HowDoesThisLand): a feedback report's writer, workspace and conversation (t-114).
       'app_feedback_report_userId_fkey (hand-written FK → user)',
       'app_feedback_report_workspaceId_fkey (hand-written FK → org)',

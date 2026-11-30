@@ -20,6 +20,8 @@ vi.mock('@/lib/db/client', () => ({
     rewrite: { findMany: vi.fn() },
     assessmentSet: { findMany: vi.fn() },
     assessmentSetMember: { findMany: vi.fn() },
+    coachingFact: { findMany: vi.fn() },
+    insightFact: { findMany: vi.fn() },
   },
 }));
 
@@ -70,6 +72,7 @@ describe('initAppOrgSources', () => {
     ],
     ['CalibrationRun', 'calibrationRuns', () => prisma.calibrationRun.findMany, {}],
     ['CreditEntry', 'creditEntries', () => prisma.creditEntry.findMany, {}],
+    ['CoachingFact', 'facts', () => prisma.coachingFact.findMany, {}],
     ['ReviewCodeRedemption', 'codeRedemptions', () => prisma.reviewCodeRedemption.findMany, {}],
     [
       'Rewrite',
@@ -102,6 +105,20 @@ describe('initAppOrgSources', () => {
       where: ownedBy('org-1'),
       ...extra,
       orderBy: { createdAt: 'asc' },
+    });
+  });
+
+  it('declares the insight facts, fetched for the exported org oldest first (t-120)', async () => {
+    const rows = [{ id: 'fact-1', orgId: 'org-1' }];
+    vi.mocked(prisma.insightFact.findMany).mockResolvedValue(rows as never);
+
+    const source = getAppOrgSources().find((s) => s.model === 'InsightFact');
+    expect(source).toMatchObject({ section: 'insightFacts', disposition: 'export' });
+
+    expect(await source?.fetch({ orgId: 'org-1' })).toEqual(rows);
+    expect(prisma.insightFact.findMany).toHaveBeenCalledWith({
+      where: ownedBy('org-1'),
+      orderBy: { occurredAt: 'asc' },
     });
   });
 

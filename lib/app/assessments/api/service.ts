@@ -64,6 +64,7 @@ import {
   uncharged,
 } from '@/lib/app/credits/charge';
 import { logger } from '@/lib/logging';
+import { recordFactsBeforeDelete } from '@/lib/app/insights/facts';
 import { createPrivacyScope, runInPrivacyScope } from '@/lib/orchestration/privacy/scope';
 import { assessableText } from '@/lib/app/assessments/text';
 import { CANCEL_GRACE_MS, POLL_MS, WAIT_BOUND_MS } from '@/lib/app/assessments/limits';
@@ -745,6 +746,8 @@ export async function remove(id: string): Promise<{ deleted: true }> {
     throw new NotFoundError('Assessment not found');
   }
   await deleteReportPdfs(orgId, id);
+  // Its Insights facts first (t-120): the row, its rewrites and shares go.
+  await recordFactsBeforeDelete({ assessmentIds: [id] });
   await prisma.$transaction(async (tx) => {
     const row = await tx.assessment.findUnique({
       where: { id, orgId },

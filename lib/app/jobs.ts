@@ -41,6 +41,7 @@ import { recoverRewrites } from '@/lib/app/rewrites/recover';
 import { recoverVerdicts } from '@/lib/app/comparisons/verdict';
 import { sweepFinishedEvents } from '@/lib/app/events/notify';
 import { purgeUnclaimedUploads } from '@/lib/app/batches/uploads';
+import { recordInsightFacts } from '@/lib/app/insights/facts';
 
 /** The assessment recovery job's name, as the tick logs it. */
 export const ASSESSMENT_RECOVERY_JOB = 'app:assessment-recovery';
@@ -59,6 +60,9 @@ export const RETENTION_PURGE_JOB = 'app:retention-purge';
 
 /** The unclaimed-upload purge's name, as the tick logs it. */
 export const UNCLAIMED_UPLOADS_JOB = 'app:unclaimed-uploads';
+
+/** The insight-facts pass's name, as the tick logs it. */
+export const INSIGHT_FACTS_JOB = 'app:insight-facts';
 
 export function initAppJobs(): void {
   // Re-drive assessments whose run died or never started, and give up on
@@ -127,5 +131,17 @@ export function initAppJobs(): void {
     intervalMs: 60 * 60 * 1000,
     scope: 'per-org',
     run: () => purgeUnclaimedUploads(),
+  });
+
+  // Record what finished reviews, rewrites, comparisons, batches and shares
+  // leave for the Insights page (t-120, `lib/app/insights/facts.ts`); the
+  // first pass over a workspace is its backfill. Per workspace; hourly, since
+  // the page reads days, and the purge and the deletes record a row's fact
+  // themselves before it goes.
+  registerAppJob({
+    name: INSIGHT_FACTS_JOB,
+    intervalMs: 60 * 60 * 1000,
+    scope: 'per-org',
+    run: () => recordInsightFacts(),
   });
 }

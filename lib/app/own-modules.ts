@@ -101,4 +101,6 @@ export const appOwnModules: readonly string[] = [
   'lib/app/coaching/',
   // Feedback a writer sends the team, and its erasure scrub (t-114).
   'lib/app/feedback/',
+  // What finished rows leave for the Insights page (t-120).
+  'lib/app/insights/',
 ];

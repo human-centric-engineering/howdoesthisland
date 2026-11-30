@@ -25,7 +25,7 @@
  * that ran out is no guide, because a renewal can fail while the run lives
  * (the run renews a cancelled one until its judges land, `run.ts`). One is taken once its judges have all landed
  * (`freePlace` clears the lease, as does the recovery job's charge of one
- * whose run died, t-58) or {@link CHARGE_SWEEP_MS} after the cancel, past any
+ * whose run died, t-58) or `CHARGE_SWEEP_MS` after the cancel, past any
  * judge's timeout and retries and the recovery job's charge. The recovery job
  * finishes or fails the live ones, and a later pass takes them. So is one
  * with a rewrite still `RUNNING` (t-81): the cascade would take the rewrite
@@ -46,38 +46,25 @@
  * {@link PURGE_BATCH}, and only where storage can cache PDFs at all;
  * elsewhere expired assessments go in one `deleteMany`, as before.
  *
+ * Before deleting anything under the content window it records the Insights
+ * facts of what it is about to take (t-120, `lib/app/insights/facts.ts`), so
+ * the figures for a period stay the same once its reviews are gone.
+ *
  * An unreadable stored window purges nothing on it (`./settings.ts`).
  *
  * Idempotent: a second pass finds nothing older than either window, and
  * changes nothing.
  */
-import { CHARGE_SWEEP_MS } from '@/lib/app/assessments/limits';
+import { settled } from '@/lib/app/assessments/settled';
 import { prisma } from '@/lib/db/client';
 import { requireOrgId } from '@/lib/tenancy/context';
 import { logger } from '@/lib/logging';
 import { readWorkspaceSettings } from '@/lib/app/retention/settings';
 import type { Prisma } from '@prisma/client';
 import { deleteReportPdfs, reportPdfStore, sweepReportPdfs } from '@/lib/app/reports/pdf/cache';
+import { recordInsightFacts } from '@/lib/app/insights/facts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Statuses whose rows a run may still be reading or writing. */
-const LIVE = ['QUEUED', 'RUNNING'] as const;
-
-/**
- * An assessment no run can still write to: not live, and either holding no
- * lease (every final state but a cancel with judges out clears it) or ended
- * (`completedAt`, which a cancel sets) more than {@link CHARGE_SWEEP_MS} ago.
- */
-const settled = (now: Date) => ({
-  status: { notIn: [...LIVE] },
-  OR: [
-    { leaseExpiresAt: null },
-    // A cancel whose lease is still set is not charged yet: the recovery job
-    // charges it and clears the lease (t-58). A day on, it never will.
-    { completedAt: { lt: new Date(now.getTime() - CHARGE_SWEEP_MS) } },
-  ],
-});
 
 export interface PurgeResult {
   /** Assessments deleted past the content window (their judge runs went with them). */
@@ -101,13 +88,19 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
   let contents = 0;
   let comparisons = 0;
   if (windows.retention) {
+    const recorded = await recordFactsFirst(orgId, now);
     const cutoff = before(windows.retention.days);
     const expired = {
       orgId,
       createdAt: { lt: cutoff },
       ...settled(now),
-      // Its rewrites go with it (FK cascade): not while one runs (t-81).
-      rewrites: { none: { status: 'RUNNING' as const } },
+      // Its rewrites go with it (FK cascade): not while one runs (t-81),
+      // and (below) not one whose fact is not written yet.
+      rewrites: recorded ? REWRITES_RECORDED : { none: { status: 'RUNNING' as const } },
+      // Once the facts pass has run, only what it recorded (t-120): a review,
+      // rewrite or share that settled or was made after it is kept for the
+      // next pass, rather than deleted with no fact.
+      ...(recorded ? FACT_RECORDED : {}),
     };
     assessments = reportPdfStore(orgId)
       ? await purgeWithReportPdfs(orgId, expired)
@@ -143,6 +136,40 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
 
   return { assessments, contents, comparisons, replies };
 }
+
+/**
+ * Record the Insights facts of every final row before any goes (t-120), so a
+ * review cannot age out between two of the tick's passes unrecorded: with a
+ * one-day window it would, and that day's figures would be lost. A pass that
+ * fails is logged and the purge goes ahead: the workspace's retention is a
+ * promise to it, and the figures are ours.
+ */
+async function recordFactsFirst(orgId: string, now: Date): Promise<boolean> {
+  try {
+    await recordInsightFacts(undefined, now);
+    return true;
+  } catch (err) {
+    logger.error('Retention purge: could not record insight facts first; purging anyway', {
+      orgId,
+      err,
+    });
+    return false;
+  }
+}
+
+/**
+ * An assessment whose Insights facts are all written: its own, and those of
+ * the rewrites and shares that go with it. Checked in the delete itself, so
+ * nothing recorded-or-not can change between the check and the delete.
+ */
+const REWRITES_RECORDED = {
+  none: { OR: [{ status: 'RUNNING' as const }, { insightFact: null }] },
+} satisfies Prisma.RewriteListRelationFilter;
+
+const FACT_RECORDED = {
+  insightFact: { isNot: null },
+  shares: { none: { insightFact: null } },
+} satisfies Prisma.AssessmentWhereInput;
 
 /** Expired assessments taken per round when their PDFs go first. */
 export const PURGE_BATCH = 500;
