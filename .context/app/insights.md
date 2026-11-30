@@ -253,11 +253,15 @@ catalogue group or the writer's own judges.
 **The funnel's steps** are signed up (the workspace made), first review,
 second review, first completed rewrite or comparison with a scored draft
 (whichever came first; a comparison whose drafts all failed, or that was
-deleted running, has none), and first share. **A review** here is a review run
+deleted running before any was scored, has none), and first share. **A review** here is a review run
 on its own that ended with a report (`COMPLETED` or `PARTIAL`), or one
 comparison or batch, however many drafts or items it had (owner, 2026-11-30):
 "second review" is about coming back, so three drafts sent at once are one. A
-batch counts once it has finished, a comparison once a draft was scored. Each counts
+comparison counts once a draft was scored (one deleted while running counts
+if a draft had been scored by then). A batch counts once one of its items'
+reviews ended with a report: a batch's fact holds no outcome, so its items are
+the reviews made for a batch in the minute before it (they are written in one
+transaction, the reviews first). Each counts
 the workspaces that have done it by now, in any order. The time is the median
 hours from sign-up to the step, not from the step before: steps aren't always
 taken in order (a writer can compare before a second review), and a

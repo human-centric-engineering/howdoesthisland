@@ -263,9 +263,9 @@ describe('funnelFigures', () => {
         ...times(3, () => fact(o.id, 'REVIEW', 1, 'COMPLETED', 50, 'COMPARISON')),
         fact(o.id, 'COMPARISON', 1),
       ]),
-      // Then a batch at hour 5 (its items' reviews are not counted on their own).
+      // Then a batch at hour 5, its items made just before it (counted with it, not on their own).
       ...five.flatMap((o) => [
-        ...times(4, () => fact(o.id, 'REVIEW', 5, 'COMPLETED', 50, 'BATCH')),
+        ...times(4, () => fact(o.id, 'REVIEW', 5 - 1 / 3600, 'COMPLETED', 50, 'BATCH')),
         fact(o.id, 'BATCH', 5, null, null),
       ]),
     ]);
@@ -274,6 +274,49 @@ describe('funnelFigures', () => {
       { step: 'second_review', workspaces: 5, medianHoursFromSignUp: 5 },
       { step: 'rewrite_or_comparison', workspaces: 5, medianHoursFromSignUp: 1 },
     ]);
+  });
+
+  it('counts a batch only when one of its items got a report', () => {
+    const five = times(5, (i) => ({ id: `new_${i}`, createdAt: MADE }));
+    const batchAt = (orgId: string, h: number) => fact(orgId, 'BATCH', h, null, null);
+    const item = (orgId: string, h: number, status: string) =>
+      fact(orgId, 'REVIEW', h, status, null, 'BATCH');
+    const result = funnelFigures(RANGE, five, [
+      // new_0: deleted while running, no item recorded.
+      batchAt('new_0', 1),
+      // new_1: every item failed.
+      item('new_1', 1 - 1 / 3600, 'FAILED'),
+      batchAt('new_1', 1),
+      // new_2: a reported item, but made two minutes before: another batch's.
+      item('new_2', 1 - 2 / 60, 'COMPLETED'),
+      batchAt('new_2', 1),
+      // new_3 and new_4: an item reported, made just before.
+      item('new_3', 1 - 1 / 3600, 'PARTIAL'),
+      batchAt('new_3', 1),
+      item('new_4', 1, 'COMPLETED'),
+      batchAt('new_4', 1),
+    ]);
+    expect(result.steps[1].workspaces).toBe('<5');
+    // With new_0..2 dropped, exactly two workspaces reached it: add three more to show the count.
+    const shown = funnelFigures(
+      RANGE,
+      [...five, ...times(3, (i) => ({ id: `more_${i}`, createdAt: MADE }))],
+      [
+        item('new_3', 1, 'PARTIAL'),
+        batchAt('new_3', 1),
+        item('new_4', 1, 'COMPLETED'),
+        batchAt('new_4', 1),
+        ...times(3, (i) => [item(`more_${i}`, 2, 'COMPLETED'), batchAt(`more_${i}`, 2)]).flat(),
+        batchAt('new_0', 1),
+        item('new_1', 1, 'FAILED'),
+        batchAt('new_1', 1),
+      ]
+    );
+    expect(shown.steps[1]).toEqual({
+      step: 'first_review',
+      workspaces: 5,
+      medianHoursFromSignUp: 2,
+    });
   });
 
   it('counts no review for a comparison with no scored draft, nor for its members', () => {

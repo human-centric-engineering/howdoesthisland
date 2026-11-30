@@ -268,6 +268,16 @@ describe('the range', () => {
     });
   });
 
+  it.each([
+    ['from', '?from=2024-01-01'],
+    ['from', '?from=2026-12-01'],
+    ['to', '?from=2026-11-30&to=2026-11-01'],
+  ])('names %s as the bad field for %s', async (path, query) => {
+    const res = await call(activity, 'activity', query);
+    const { error } = (await res.json()) as { error: { details: { errors: { path: string }[] } } };
+    expect(error.details.errors[0].path).toBe(path);
+  });
+
   it('takes 366 days, both ends included', async () => {
     expect((await call(activity, 'activity', '?from=2025-12-01&to=2026-12-01')).status).toBe(200);
   });
@@ -358,9 +368,9 @@ describe('what each read asks for', () => {
     const steps = (await (await call(funnel, 'funnel')).json()) as {
       data: { steps: { step: string; workspaces: unknown }[] };
     };
-    // The review and the batch are two reviews; the rewrite is the next step;
-    // the unscored comparison moves none.
-    expect(steps.data.steps.map((s) => s.workspaces)).toEqual(['<5', '<5', '<5', '<5', 0]);
+    // The review is one; the batch, with no item reported, is none; the rewrite
+    // is the next step; the unscored comparison moves none.
+    expect(steps.data.steps.map((s) => s.workspaces)).toEqual(['<5', '<5', 0, '<5', 0]);
   });
 
   it('names no version for a lift with none, and reads no versions with no comparisons', async () => {

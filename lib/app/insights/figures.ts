@@ -271,21 +271,37 @@ export interface FunnelFact {
 const WITH_REPORT = new Set(['COMPLETED', 'PARTIAL']);
 
 /**
+ * How long before its batch an item's review is made: they are written in one
+ * transaction, the reviews first (`lib/app/batches/service.ts`). The minute
+ * t-120's backfill tells a comparison's own drafts from a review that joined
+ * it by.
+ */
+export const BATCH_ITEM_WINDOW_MS = 60 * 1000;
+
+/** Whether a review ended with a report. */
+const reported = (fact: FunnelFact) => fact.status !== null && WITH_REPORT.has(fact.status);
+
+/**
  * Which steps a fact moves a workspace towards (none for a review with no
- * report, a failed rewrite, or a comparison with no scored draft).
+ * report, a failed rewrite, a comparison with no scored draft, or a batch none
+ * of whose items got a report).
  *
  * **A comparison or batch is one review**, however many drafts or items it
  * has (owner, 2026-11-30): "second review" is about coming back, not about
  * three drafts sent at once. So a member review is counted with its set, not
- * on its own: a batch once it has finished, and a comparison once a draft was
- * scored, which is also when it counts as a comparison.
+ * on its own: a comparison once a draft was scored (also when it counts as a
+ * comparison), and a batch once an item's review ended with a report.
+ * `batchReported` says the last, since a batch's fact holds no outcome.
  */
-function funnelStepsOf(fact: FunnelFact): ('review' | 'rewrite_or_comparison' | 'shared')[] {
+function funnelStepsOf(
+  fact: FunnelFact,
+  batchReported: (batch: FunnelFact) => boolean
+): ('review' | 'rewrite_or_comparison' | 'shared')[] {
   switch (fact.kind) {
     case 'REVIEW':
-      return fact.setKind === null && fact.status && WITH_REPORT.has(fact.status) ? ['review'] : [];
+      return fact.setKind === null && reported(fact) ? ['review'] : [];
     case 'BATCH':
-      return ['review'];
+      return batchReported(fact) ? ['review'] : [];
     case 'REWRITE':
       return fact.status === 'COMPLETED' ? ['rewrite_or_comparison'] : [];
     case 'COMPARISON':
@@ -313,12 +329,28 @@ export function funnelFigures(
     firsts.set(org.id, {});
   }
 
+  // Each workspace's batch items that got a report, by when they were made.
+  const reportedItems = new Map<string, number[]>();
+  for (const fact of facts) {
+    if (fact.orgId && fact.kind === 'REVIEW' && fact.setKind === 'BATCH' && reported(fact)) {
+      const list = reportedItems.get(fact.orgId) ?? [];
+      list.push(fact.occurredAt.getTime());
+      reportedItems.set(fact.orgId, list);
+    }
+  }
+  const batchReported = (batch: FunnelFact) => {
+    const at = batch.occurredAt.getTime();
+    return (reportedItems.get(batch.orgId ?? '') ?? []).some(
+      (item) => item <= at && at - item <= BATCH_ITEM_WINDOW_MS
+    );
+  };
+
   for (const fact of facts) {
     if (!fact.orgId) continue;
     const mine = firsts.get(fact.orgId);
     if (!mine) continue;
     const at = fact.occurredAt.getTime();
-    for (const step of funnelStepsOf(fact)) {
+    for (const step of funnelStepsOf(fact, batchReported)) {
       if (step === 'review') {
         reviews.get(fact.orgId)?.push(at);
       } else if (mine[step] === undefined || at < (mine[step] ?? at)) {
@@ -423,7 +455,11 @@ export function liftFigures(
         frameworkVersion: { id, label: labels.get(id) ?? id },
         ...liftOf(pairs(list)),
       }))
-      .sort((a, b) => a.frameworkVersion.label.localeCompare(b.frameworkVersion.label)),
+      .sort((a, b) =>
+        a.frameworkVersion.label.localeCompare(b.frameworkVersion.label, undefined, {
+          numeric: true,
+        })
+      ),
   };
 }
 

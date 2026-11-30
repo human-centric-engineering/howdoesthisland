@@ -55,8 +55,8 @@ export interface ResolvedRange {
 }
 
 /** A 400 for the range, in the shape `validateQueryParams` refuses a query param with. */
-function refuseRange(message: string): never {
-  throw new ValidationError('Invalid query parameters', { errors: [{ path: 'to', message }] });
+function refuseRange(path: 'from' | 'to', message: string): never {
+  throw new ValidationError('Invalid query parameters', { errors: [{ path, message }] });
 }
 
 /**
@@ -71,9 +71,9 @@ export function resolveRange(query: InsightsQuery, now = new Date()): ResolvedRa
   const start = startOfDay(from);
   const end = new Date(startOfDay(to).getTime() + DAY_MS);
   // Checked as resolved: `from` alone may still come after today, `to`'s default.
-  if (from > to) refuseRange('The last day comes on or after the first');
+  if (from > to) refuseRange(query.to ? 'to' : 'from', 'The last day comes on or after the first');
   if ((end.getTime() - start.getTime()) / DAY_MS > MAX_RANGE_DAYS) {
-    refuseRange(`A range is at most ${MAX_RANGE_DAYS} days`);
+    refuseRange(query.from ? 'from' : 'to', `A range is at most ${MAX_RANGE_DAYS} days`);
   }
   return { range: { from, to }, start, end };
 }
