@@ -330,6 +330,42 @@ describe('what each read asks for', () => {
     expect(data.byVersion[0].frameworkVersion.label).toBe('Persuasion 0.6.0');
   });
 
+  it('counts only the kinds of fact each section reads, whatever a read returns', async () => {
+    const row = { orgId: ORG_ID, occurredAt: DAY, status: 'COMPLETED' };
+    vi.mocked(prisma.insightFact.findMany).mockResolvedValue([
+      { ...row, kind: 'REVIEW', profile: 'full', setKind: null, via: 'APP' },
+      { ...row, kind: 'REWRITE' },
+      { ...row, kind: 'BATCH' },
+    ] as never);
+    const res = await call(activity, 'activity', '?from=2026-11-29&to=2026-11-29');
+    const { data } = (await res.json()) as {
+      data: { totals: { reviews: { full: unknown }; rewrites: unknown; batches: unknown } };
+    };
+    // The review read and the other-facts read each answered all three rows:
+    // the review read counts every row as a review; the other read drops the REVIEW.
+    expect(data.totals.rewrites).toBe('<5');
+    expect(data.totals.batches).toBe('<5');
+    const steps = (await (await call(funnel, 'funnel')).json()) as {
+      data: { steps: { step: string; workspaces: unknown }[] };
+    };
+    // The BATCH row moves no step; the review and rewrite do.
+    expect(steps.data.steps.map((s) => s.workspaces)).toEqual(['<5', '<5', 0, '<5', 0]);
+  });
+
+  it('names no version for a lift with none, and reads no versions with no comparisons', async () => {
+    vi.mocked(prisma.insightFact.findMany).mockResolvedValue([
+      { frameworkVersionId: null, overall: 60, baseOverall: 20, appeals: null, baseAppeals: null },
+    ] as never);
+    const res = await call(lift, 'lift');
+    const { data } = (await res.json()) as { data: { byVersion: unknown[] } };
+    expect(data.byVersion).toEqual([]);
+    expect(prisma.frameworkVersion.findMany).not.toHaveBeenCalled();
+
+    vi.mocked(prisma.insightFact.findMany).mockResolvedValue([]);
+    await call(lift, 'lift');
+    expect(prisma.frameworkVersion.findMany).not.toHaveBeenCalled();
+  });
+
   it('answers a seeded population’s figures through the route', async () => {
     const res = await call(friction, 'friction', '?from=2026-11-29&to=2026-11-29');
     const { data } = (await res.json()) as { data: { reviews: { total: unknown } } };
