@@ -12,6 +12,7 @@ import { render, screen, within } from '@testing-library/react';
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 
+import { KindTooltip } from '@/components/app/admin/insights/activity-chart';
 import { ActivitySection } from '@/components/app/admin/insights/activity-section';
 import { FeedbackSection } from '@/components/app/admin/insights/feedback-section';
 import { FrictionSection } from '@/components/app/admin/insights/friction-section';
@@ -64,6 +65,11 @@ describe('FunnelSection', () => {
     expect(
       within(screen.getByRole('row', { name: /Second review/ })).getByTitle(/Too few/)
     ).toBeInTheDocument();
+  });
+
+  it('reads a response with no steps as no workspaces made', () => {
+    render(<FunnelSection funnel={insightsFunnelSchema.parse({ range: RANGE, steps: [] })} />);
+    expect(screen.getByText('No workspaces were made in this range.')).toBeInTheDocument();
   });
 
   it('says so when no workspace was made', () => {
@@ -120,6 +126,35 @@ describe('ActivitySection', () => {
         .map((li) => li.textContent)
     ).toEqual(['Quick', 'Full', 'Focused', 'In a comparison', 'In a batch']);
     expect(screen.getByText(/A kind with fewer than 5 on a day is not drawn/)).toBeInTheDocument();
+  });
+
+  it('adds no note about hidden kinds when nothing is hidden', () => {
+    const activity = insightsActivitySchema.parse({
+      range: RANGE,
+      days: [{ day: '2026-11-29', ...figures({ full: 6 }) }],
+      totals: figures({ full: 6 }),
+    });
+    render(<ActivitySection activity={activity} />);
+    expect(screen.queryByText(/A kind with fewer than 5 on a day/)).not.toBeInTheDocument();
+  });
+
+  it('gives each kind’s count for the day hovered, "<5" for a hidden one', () => {
+    const day = { day: '2026-11-29', ...figures({ full: 6, quick: '<5' }) };
+    const props = (over: object) =>
+      ({
+        active: true,
+        label: '2026-11-29',
+        payload: [{ payload: { source: day } }],
+        ...over,
+      }) as unknown as Parameters<typeof KindTooltip>[0];
+    const { container, rerender } = render(<KindTooltip {...props({})} />);
+    expect(container).toHaveTextContent('29 Nov 2026');
+    expect(container).toHaveTextContent('Full6');
+    expect(container).toHaveTextContent('Quick<5');
+    rerender(<KindTooltip {...props({ active: false })} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<KindTooltip {...props({ payload: [{ payload: {} }] })} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('says there is nothing to draw when no day has 5 of a kind, and keeps the totals', () => {
@@ -185,6 +220,17 @@ describe('LiftSection', () => {
     const version = screen.getByRole('row', { name: /Persuasion 0.6.0/ });
     expect(version).toHaveTextContent('<5');
     expect(within(version).getAllByTitle('Not shown: too few to go on')).toHaveLength(3);
+  });
+
+  it('leaves out the version table when no version has a comparison, and names an appeal it doesn’t know by its key', () => {
+    const shown = lift(8);
+    render(
+      <LiftSection
+        lift={{ ...shown, byVersion: [], byAppeal: [{ ...shown.overall, appeal: 'eunoia' }] }}
+      />
+    );
+    expect(screen.queryByText('By framework version')).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /eunoia/ })).toBeInTheDocument();
   });
 
   it('says so when no draft was reviewed against its original', () => {
@@ -309,15 +355,18 @@ describe('FeedbackSection', () => {
     const feedback = insightsFeedbackSchema.parse({
       range: RANGE,
       total: 7,
-      byKind: keys(['review', 'rewrite', 'request', 'bug', 'praise', 'other'], {
+      byKind: keys(['review', 'rewrite', 'request', 'bug', 'praise', 'other', 'novel'], {
         review: 5,
         bug: '<5',
+        novel: 5,
       }),
-      byStatus: keys(['new', 'triaged', 'actioned', 'wont_do'], { new: 7 }),
-      bySection: keys(['verdict', 'lands', 'none', 'other'], { verdict: 5, none: '<5' }),
+      byStatus: keys(['new', 'triaged', 'actioned', 'wont_do', 'parked'], { new: 7, parked: 5 }),
+      bySection: keys(['verdict', 'lands', 'none', 'other'], { verdict: 5, none: '<5', other: 5 }),
     });
     render(<FeedbackSection feedback={feedback} />);
     expect(meterRow('Feedback by kind', 'About a review')).toHaveTextContent('5');
+    // A kind or status the page has no name for yet is shown by its key.
+    expect(meterRow('Feedback by kind', 'novel')).toHaveTextContent('5');
     expect(screen.getByRole('link', { name: 'About a review' })).toHaveAttribute(
       'href',
       '/admin/feedback?kind=review&from=2026-11-29&to=2026-11-30'
@@ -334,6 +383,9 @@ describe('FeedbackSection', () => {
     expect(meterRow('Feedback by report section', 'No section')).toHaveTextContent('<5');
     expect(screen.queryByRole('link', { name: 'No section' })).not.toBeInTheDocument();
     expect(screen.queryByText('Lands')).not.toBeInTheDocument();
+    expect(meterRow('Feedback by report section', 'A section no longer shown')).toHaveTextContent(
+      '5'
+    );
   });
 
   it('says so when no feedback was sent, and still leads to the inbox', () => {

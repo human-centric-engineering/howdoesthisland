@@ -39,7 +39,7 @@ const PALETTE_VARS =
 
 type Day = InsightsActivity['days'][number];
 
-function KindTooltip({
+export function KindTooltip({
   active,
   payload,
   label,

@@ -21,7 +21,7 @@ export const FUNNEL_STEP_LABELS: Record<FunnelStep, string> = {
 };
 
 export function FunnelSection({ funnel }: { funnel: InsightsFunnel }) {
-  const signedUp = funnel.steps.find((s) => s.step === 'signed_up');
+  const signedUp = funnel.steps.find((s) => s.step === 'signed_up')?.workspaces ?? 0;
   const rows: MeterRow[] = funnel.steps.map((s) => ({
     label: FUNNEL_STEP_LABELS[s.step],
     cell: s.workspaces,
@@ -44,7 +44,7 @@ export function FunnelSection({ funnel }: { funnel: InsightsFunnel }) {
           </p>
         </>
       }
-      empty={signedUp?.workspaces === 0}
+      empty={signedUp === 0}
       emptyText="No workspaces were made in this range."
     >
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
@@ -74,7 +74,7 @@ export function FunnelSection({ funnel }: { funnel: InsightsFunnel }) {
         </table>
       </div>
       <p className="text-muted-foreground mt-3 text-xs">
-        Workspaces made: <CellText cell={signedUp?.workspaces ?? 0} />
+        Workspaces made: <CellText cell={signedUp} />
       </p>
     </InsightsSection>
   );
