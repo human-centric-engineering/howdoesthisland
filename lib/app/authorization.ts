@@ -261,6 +261,8 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
       // workspace owner's key would be refused. So that one question gets the
       // default's answer, our mint route's rule; core's admin routes still
       // see the narrowed one, since they never enter with this source.
+      // Upstream: sunrise#1403 asks for a way to say this without matching
+      // the question's shape; delete this branch once it ships.
       if (resource === null && isMcpKeyStandingCheck(scope)) {
         return base.canAdminister(viewer, resource, scope);
       }
