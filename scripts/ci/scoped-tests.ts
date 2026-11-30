@@ -48,11 +48,11 @@
  * list that is one entry short costs a local run that misses something CI then
  * catches; it does not ship the miss.
  *
- * On a fork that sets `CI_TEST_SCOPE=changed` the net has a hole: `test-full`
- * is skipped on PRs, and the `test-changed` job that replaces it runs a bare
- * `vitest --changed` with no always-run union, so the whole suite lands only
- * after merge. `.context/testing/scoped-runs.md` carries the one-line workflow
- * change that closes it.
+ * On a fork that sets `CI_TEST_SCOPE=changed`, `test-full` is skipped on PRs
+ * and the `test-changed` job runs this same scoped runner instead, so the
+ * always-run union applies there too (#1351). The whole suite still runs on
+ * push to `main`, so for such a fork a list that is one entry short ships the
+ * miss to `main` rather than to a PR.
  *
  * @see scripts/ci/run-scoped-tests.ts — the CLI that reads git and spawns vitest
  * @see .context/testing/scoped-runs.md — the operator-facing version of this
@@ -233,6 +233,15 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'fails naming any but `lib/tenancy/lifecycle.ts`. A new caller is a file no import chain connects to this test (t-1084).',
   },
   {
+    path: 'tests/unit/lib/tenancy/request-org-readers.test.ts',
+    reason:
+      'scans every non-test source file in the checkout, root files included, with the ' +
+      'TypeScript scanner for code that names `TENANT_HEADER_NAME` or the `x-sunrise-org` ' +
+      'literal, and fails naming any file but the proxy, the resolver and `requestOrg()`; and ' +
+      'holds the files that read a session’s `activeOrgId` to a pinned list. A new reader is a ' +
+      'file no import chain connects to this test (§140 t-1138).',
+  },
+  {
     path: 'tests/unit/scripts/ci/shared-settings-writes.test.ts',
     reason:
       'parses every route and module under app/ and lib/ and fails naming any route ' +
@@ -342,6 +351,13 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'asserts `tests/setup.ts` still replaces each pinned `lib/app/*` init. ' +
       'The edit that drops a pin is to the setup file, which no test imports, ' +
       'and Sunrise cannot see the loss any other way: it fails only in a fork.',
+  },
+  {
+    path: 'tests/unit/emails/pseudo-locale.test.tsx',
+    reason:
+      'lists the templates in `emails/` off disk and fails for one it has no ' +
+      'case for. A branch that only adds a template reaches this test through ' +
+      'no import, so a scoped run passed and full CI failed (#1367).',
   },
   {
     path: 'tests/unit/auth-role-literals.test.ts',
@@ -491,6 +507,21 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'flags equal to `lint` and `format:check`. A step added to `validate` ' +
       'alone is a `package.json`-only edit that no import chain connects to ' +
       'this test, and it would leave `/pre-pr` silently skipping that step.',
+  },
+  {
+    path: 'tests/unit/scripts/run-capped.test.ts',
+    reason:
+      'reads `package.json` as text to hold the `lint` and `type-check` ' +
+      'scripts routed through `scripts/run-capped.mjs` (#693). A script edit ' +
+      'is a `package.json`-only change, and `package.json` is no longer a ' +
+      'vitest rerun trigger (#1331), so no import chain reaches this test.',
+  },
+  {
+    path: 'tests/unit/vitest-rerun-triggers.test.ts',
+    reason:
+      'reads `.github/workflows/ci.yml` as text to hold the `test-changed` job ' +
+      'on the scoped runner, so CI keeps running this list (#1351). A ' +
+      'workflow-only edit reaches it through no import chain.',
   },
   {
     path: 'tests/unit/app/app-icons.test.ts',

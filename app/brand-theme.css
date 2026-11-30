@@ -17,7 +17,7 @@
  *   beat every `font-*` utility on every heading.
  *
  * The fonts are loaded by `components/app/brand/fonts.ts`, whose variables sit
- * on `<html>` (ledger row 5).
+ * on `<html>` through Sunrise's `app/brand-root.ts` scaffold.
  */
 
 /* ---------------------------------------------------------------- tokens */

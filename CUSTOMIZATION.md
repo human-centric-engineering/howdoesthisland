@@ -299,6 +299,61 @@ sync-safe.
   (It lives in `components/`, not `lib/app/`, because the `lib/app/**` boundary
   bans runtime `next/*` imports and a logo commonly needs `next/image`.)
 
+**Web fonts and root metadata — `app/brand-root.ts`:**
+
+- Load your web fonts with `next/font` in **`app/brand-root.ts`**, a fork-owned
+  scaffold, and export their `variable` classes as `brandFontClassName`. The
+  root layout puts them on `<html>`, so you never edit `app/layout.tsx`; map
+  the variables onto the font tokens per surface in `app/brand-theme.css`.
+  `brandRootMetadata` adds root metadata such as `manifest`, merged over
+  Sunrise's; leave `title` and `description` to `lib/app/brand.ts`, and change
+  the tab icon by replacing `app/favicon.ico` and `app/icon.svg`, which take
+  priority over `icons` in metadata. Both
+  ship empty, and `tests/unit/app/brand-root.test.tsx` pins that: pin your
+  values there rather than deleting the cases. See
+  `.context/ui/surface-theming.md#web-fonts-appbrand-rootts`.
+
+**Sign-in brand — the `<AuthBand>` and `<AuthBrand>` slots:**
+
+- The auth pages (sign-in, sign-up, password reset, email verification,
+  invitations) have no header, so `<BrandMark>` does not appear on them. They
+  get two slots of their own in **`components/brand/auth-brand.tsx`**, a
+  fork-owned scaffold like `brand-mark.tsx`: **`AuthBand`** renders full width
+  across the top of the page, and **`AuthBrand`** renders inside the centred
+  column directly above the form. Both ship rendering nothing. Fill one, both
+  or neither; `app/(auth)/layout.tsx` renders them, so you do not edit the
+  layout. To show your mark above the form, return
+  `<BrandMark />` in a wrapper from `AuthBrand`. The theme toggle sits in the
+  page's top-right corner, over the band, so leave room for it there.
+- `tests/unit/components/brand/auth-brand.test.tsx` pins both slots as empty.
+  Filling one fails its case: pin what it now renders rather than deleting the
+  case, so the slot you have not filled keeps its guard.
+
+**Admin band — the `<AdminBand>` slot:**
+
+- **`components/brand/admin-band.tsx`** is a fork-owned scaffold for a band
+  across the top of the admin console, full width above the sidebar and the
+  page. **`AdminBand`** ships rendering nothing. The layout hands it `orgName`
+  (the org being acted in, at `TENANCY_MODE=multi` only) and `orgTierPages`
+  (the org-tier page patterns), the values the admin header gets.
+- **`adminBandCarriesHeaderActions`** (off by default): set it to `true` when
+  your band shows the user actions and the acting org. The admin header then
+  leaves both out, so they are not shown twice; its `#admin-header-slot`,
+  breadcrumbs and title stay. A band that sets it must render both, with the
+  header's own components: `<HeaderActions />` (theme toggle and account menu)
+  and `<ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />`
+  (`components/admin/acting-org-label.tsx`), which names the org on org-tier
+  pages only, as the header does.
+- **Keep `admin-band.tsx` a server module** (no `'use client'`): the server
+  layout reads the switch from it. Put anything that needs hooks in a client
+  component of your own and render that from the band. If the file does become
+  a client module, the layout treats the switch as off and the header keeps
+  its actions.
+- The band's height comes out of the screen; the sidebar and page scroll in
+  what is left. `tests/unit/components/brand/admin-band.test.tsx` pins the
+  band as empty and the switch as off; pin your values rather than deleting
+  the cases.
+
 **Public nav & footer links — replace-with-fallback:**
 
 - Forks **own** the marketing nav (remove/rename/reorder), so the model is
@@ -462,67 +517,69 @@ the export name and signature; everything inside is free to change. (Detailed
 examples live here in this guide, not in the files, precisely so the files stay
 small and conflict-free.)
 
-| Edit this file                             | To register                                                                   | Auto-wired by (runtime)                                                                                               |
-| ------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `lib/app/env.ts`                           | server env vars (`appEnvSchema`)                                              | `lib/env.ts` startup parse (server)                                                                                   |
-| `lib/app/rate-limit.ts`                    | rate-limit tiers / rules                                                      | rate-limit middleware (middleware runtime)                                                                            |
-| `lib/app/protected-routes.ts`              | extra authed route prefixes (append)                                          | `proxy.ts` edge redirect-to-login (proxy runtime)                                                                     |
-| `lib/app/credential-paths.ts`              | route patterns whose segments are credentials (`[param]` in logs)             | `collapseDynamicSegments()` → proxy, guards, error reports, Sentry, analytics (every runtime)                         |
-| `lib/app/capabilities.ts`                  | agent capabilities (tools)                                                    | the capability registry (server route-handler)                                                                        |
-| `lib/app/context-contributors.ts`          | prompt-context loaders (`buildContext` types)                                 | the chat context builder (server route-handler)                                                                       |
-| `lib/app/admin-nav.ts`                     | admin sidebar sections                                                        | `admin-sidebar.tsx` (client)                                                                                          |
-| `lib/app/admin-breadcrumbs.ts`             | names for your admin URL segments in the breadcrumb and page title            | `admin-header.tsx` (client)                                                                                           |
-| `lib/app/config-health.ts`                 | settings your app needs that the env schema leaves optional                   | `runConfigHealthChecks()` → the admin overview card and critical banner (server)                                      |
-| `lib/app/admin-tier.ts`                    | the fork's admin pages an org admin may open                                  | `orgTierAdminPages()` → the admin layout (server), which hands the list to `<AdminTierGate>`                          |
-| `lib/app/admin-tier-routes.ts`             | the fork's admin API routes an org admin may call (`path#NAME`)               | `tests/unit/scripts/ci/admin-tier-roster.test.ts` (CI / `/pre-pr`); the guard reads the call site                     |
-| `lib/app/admin-landing.ts`                 | where an org admin lands at `/admin`                                          | `orgAdminLanding()` → `app/admin/page.tsx` (server)                                                                   |
-| `lib/app/db-drift.ts`                      | Prisma-unmodelled DB objects                                                  | `scripts/db/check-drift.ts` (CI / `/pre-pr`)                                                                          |
-| `lib/app/ci.ts`                            | coverage exclusions / always-run tests / ownerless-surface exceptions         | `vitest.config.ts` + `scripts/ci/scoped-tests.ts` + `lib/orchestration/access/ownerless-surfaces.ts` (CI / `/pre-pr`) |
-| `lib/app/llm-providers.ts`                 | which LLM providers may be used                                               | `resolveEligibleProviders` on first use (server)                                                                      |
-| `lib/app/public-nav.ts`                    | public nav / footer link lists                                                | `public-nav.tsx`, `public-footer.tsx` (client)                                                                        |
-| `lib/app/protected-nav.ts`                 | authenticated nav link list                                                   | `protected-nav.tsx` (client)                                                                                          |
-| `lib/app/footer.ts`                        | the footer's attribution / copyright line (`footerCopyright`)                 | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                  |
-| `lib/app/auth-landing.ts`                  | where a signed-in user lands, and its label                                   | `lib/auth-landing/route.ts` → a dozen sites (proxy + server + client)                                                 |
-| `lib/app/welcome.ts`                       | where an OWNER or ADMIN of an org with unfinished onboarding lands            | `lib/auth-landing/route.ts` → `welcomeRedirectFor()` in `proxy.ts` (proxy)                                            |
-| `lib/app/emails.ts`                        | auth email template overrides                                                 | `lib/email/registry.ts` (server)                                                                                      |
-| `lib/app/waitlist-config.ts`               | whether the app has a waitlist, and its fields, lists and screening           | `getWaitlistConfig()` → the waitlist routes, page and erasure step (server)                                           |
-| `lib/app/bootstrap.ts`                     | one-time server boot work (`initApp`)                                         | `instrumentation.ts` `register()` (server, all envs)                                                                  |
-| `lib/app/user-created.ts`                  | react to a new account (`initAppUserCreatedHooks`)                            | better-auth `user.create.after` (server)                                                                              |
-| `lib/app/org-created.ts`                   | set up every new org (`initAppOrgCreatedHooks`)                               | `createOrg()`, then the `orgCreatedHooks` maintenance job until it succeeds (server)                                  |
-| `lib/app/signup-org.ts`                    | where a self-serve signup lands (`initAppSignupOrgResolver`)                  | `userCreateBeforeHook`, before the membership is written (server)                                                     |
-| `lib/app/erasure.ts`                       | erasure cleanup for your data (`initAppErasureHooks`)                         | `eraseUser()` via `getErasureCleanupHooks()` (server)                                                                 |
-| `lib/app/jobs.ts`                          | recurring background work (`initAppJobs`)                                     | the maintenance tick (server)                                                                                         |
-| `lib/app/eslint.config.mjs`                | ESLint import-boundary blocks (fork tiers)                                    | root `eslint.config.mjs` spread (lint)                                                                                |
-| `lib/app/knowledge-access-contributors.ts` | extra docs for a restricted agent                                             | `resolveAgentDocumentAccess()` (server route-handler)                                                                 |
-| `lib/app/guard-floor-contributors.ts`      | per-turn minimum for inline chat guards                                       | the chat handler's `collectGuardFloors()` (server route-handler)                                                      |
-| `lib/app/guard-event-contributors.ts`      | observe an inline chat guard firing                                           | the chat handler's `emitGuardEvent()` (server route-handler)                                                          |
-| `lib/app/csp.ts`                           | extra CSP frame, script, connect and media origins                            | `lib/security/headers.ts` → `proxy.ts` (middleware runtime)                                                           |
-| `lib/app/frame-ancestors.ts`               | sites allowed to frame a page, per request                                    | `proxy.ts` → `setSecurityHeaders()` (middleware runtime)                                                              |
-| `lib/app/frameable-paths.json`             | path prefixes left out of the static `DENY`                                   | `next.config.js` `headers()` (build/config)                                                                           |
-| `lib/app/agent-fields.ts`                  | extra `AiAgent` config fields                                                 | the agent field registry (server + agent form)                                                                        |
-| `lib/app/surface.ts`                       | which URLs count as `admin` vs `consumer`                                     | `proxy.ts` classification + `<SurfaceSync>` (proxy + client)                                                          |
-| `lib/app/data-export.ts`                   | subject-access export: tables + declarations                                  | `exportUserData()` + the coverage guard (server + test)                                                               |
-| `lib/app/org-export.ts`                    | a fork's own `orgId` tables in the org export (`initAppOrgSources`)           | `exportOrgData()` + the org-manifest coverage guard (server + test)                                                   |
-| `lib/app/owner-classification.ts`          | which of a fork's models are private to one person                            | `enforcedModels()` → the owner layer + the classification coverage guard (server + test)                              |
-| `lib/app/tenancy-classification.ts`        | a fork's models with no `orgId`: system, shared settings or user-owned        | `classifyModels()` → the chokepoint, the scanners + the coverage guard (server + test)                                |
-| `lib/app/mcp-resources.ts`                 | app-owned MCP resource types + URI scheme                                     | the MCP resource registry (server route-handler)                                                                      |
-| `lib/app/evaluations.ts`                   | app evaluation graders (`initAppGraders`)                                     | the grader registry (server route-handler)                                                                            |
-| `lib/app/model-pins.ts`                    | models your app names, its check on a move and its mover (`initAppModelPins`) | a model's uses, its delete check, config health, and the model move (server)                                          |
-| `lib/app/account-sections.ts`              | extra sections on `/profile` + `/settings`                                    | `<AccountSections/>` on both account pages (server)                                                                   |
-| `lib/app/access-explainer.ts`              | words and grouping for the access explainer (`initAppAccessExplainer`)        | `GET /api/v1/admin/access` → the access explainer (server)                                                            |
-| `lib/app/entitlements.ts`                  | the switches and meters an org can have (`initAppEntitlements`)               | the entitlements registry → `/admin/orgs/[id]`, `orgHasSwitch()` and `checkMeterQuota()` (server)                     |
-| `lib/app/messages.ts`                      | an app's own strings, its languages, replaced platform strings                | the catalogue registry → every translated screen and email, and `supportedLocales()` (server only)                    |
-| `lib/app/api-key-scopes.ts`                | extra API-key scopes (`APP_API_KEY_SCOPES`)                                   | `lib/auth/api-key-scopes.ts` + `createApiKeySchema` (server + client)                                                 |
-| `lib/app/brand.ts`                         | product name, legal entity, meta description                                  | `lib/brand.ts` → metadata, footers, `<BrandMark>`, emails (server + client)                                           |
-| `lib/app/reserved-tiers.ts`                | which reserved tiers THIS checkout occupies                                   | `tests/unit/reserved-fork-tiers.test.ts` + the metadata guard (test)                                                  |
-| `lib/app/own-modules.ts`                   | a leaf fork's own `lib/app/` modules, which are not seams                     | `tests/helpers/app-scaffolds.ts` → the seam-coverage guards (test)                                                    |
-| `lib/app/capability-seed-pairs.ts`         | capability class per seeded slug; seeds the parity mock cannot run            | `tests/unit/prisma/seeds/capability-class-seed-parity.test.ts` (test)                                                 |
-| `lib/app/authorization.ts`                 | who may administer, and over whose data                                       | `withAuth` / `withAdminAuth` / the admin layout (server)                                                              |
-| `lib/app/tenant-resolver.ts`               | which org a request is acting in (`registerAppTenantResolver`)                | `proxy.ts` at module load → the `x-sunrise-org` header (proxy runtime)                                                |
-| `lib/app/platform-agents.ts`               | agents every org gets its own instance of (`initAppPlatformAgents`)           | the platform-agent registry → its reconcile (org creation, seed, maintenance tick)                                    |
-| `lib/app/privacy-adapters.ts`              | how the LLM privacy layer finds and replaces personal data                    | `getPrivacyAdapters()` → the privacy stage, before every protected provider call (server)                             |
-| `lib/app/provider-credentials.ts`          | where a provider's API key comes from (`initAppProviderCredentials`)          | the provider manager, every time a provider is fetched (server)                                                       |
-| `lib/app/sealed-stores.ts`                 | where the app keeps sealed secrets (`initAppSealedStores`)                    | `npm run secrets:reseal`, before it moves values onto a new master key (CLI)                                          |
+| Edit this file                             | To register                                                                                            | Auto-wired by (runtime)                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `lib/app/env.ts`                           | server env vars (`appEnvSchema`)                                                                       | `lib/env.ts` startup parse (server)                                                                                           |
+| `lib/app/rate-limit.ts`                    | rate-limit tiers / rules                                                                               | rate-limit middleware (middleware runtime)                                                                                    |
+| `lib/app/protected-routes.ts`              | extra authed route prefixes (append)                                                                   | `proxy.ts` edge redirect-to-login (proxy runtime)                                                                             |
+| `lib/app/credential-paths.ts`              | route patterns whose segments are credentials (`[param]` in logs)                                      | `collapseDynamicSegments()` → proxy, guards, error reports, Sentry, analytics (every runtime)                                 |
+| `lib/app/capabilities.ts`                  | agent capabilities (tools)                                                                             | the capability registry (server route-handler)                                                                                |
+| `lib/app/context-contributors.ts`          | prompt-context loaders (`buildContext` types)                                                          | the chat context builder (server route-handler)                                                                               |
+| `lib/app/admin-nav.ts`                     | admin sidebar sections                                                                                 | `admin-sidebar.tsx` (client)                                                                                                  |
+| `lib/app/admin-breadcrumbs.ts`             | names for your admin URL segments in the breadcrumb and page title                                     | `admin-header.tsx` (client)                                                                                                   |
+| `lib/app/config-health.ts`                 | settings your app needs that the env schema leaves optional                                            | `runConfigHealthChecks()` → the admin overview card and critical banner (server)                                              |
+| `lib/app/admin-tier.ts`                    | the fork's admin pages an org admin may open                                                           | `orgTierAdminPages()` → the admin layout (server), which hands the list to `<AdminTierGate>`                                  |
+| `lib/app/admin-tier-routes.ts`             | the fork's admin API routes an org admin may call (`path#NAME`)                                        | `tests/unit/scripts/ci/admin-tier-roster.test.ts` (CI / `/pre-pr`); the guard reads the call site                             |
+| `lib/app/admin-landing.ts`                 | where an org admin lands at `/admin`                                                                   | `orgAdminLanding()` → `app/admin/page.tsx` (server)                                                                           |
+| `lib/app/db-drift.ts`                      | Prisma-unmodelled DB objects                                                                           | `scripts/db/check-drift.ts` (CI / `/pre-pr`)                                                                                  |
+| `lib/app/ci.ts`                            | coverage exclusions / always-run tests / ownerless-surface exceptions                                  | `vitest.config.ts` + `scripts/ci/scoped-tests.ts` + `lib/orchestration/access/ownerless-surfaces.ts` (CI / `/pre-pr`)         |
+| `lib/app/llm-providers.ts`                 | which LLM providers may be used                                                                        | `resolveEligibleProviders` on first use (server)                                                                              |
+| `lib/app/public-nav.ts`                    | public nav / footer link lists                                                                         | `public-nav.tsx`, `public-footer.tsx` (client)                                                                                |
+| `lib/app/protected-nav.ts`                 | authenticated nav link list                                                                            | `protected-nav.tsx` (client)                                                                                                  |
+| `lib/app/footer.ts`                        | the footer's attribution / copyright line (`footerCopyright`)                                          | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                          |
+| `lib/app/auth-landing.ts`                  | where a signed-in user lands, and its label                                                            | `lib/auth-landing/route.ts` → a dozen sites (proxy + server + client)                                                         |
+| `lib/app/welcome.ts`                       | where an OWNER or ADMIN of an org with unfinished onboarding lands                                     | `lib/auth-landing/route.ts` → `welcomeRedirectFor()` in `proxy.ts` (proxy)                                                    |
+| `lib/app/emails.ts`                        | auth email template overrides                                                                          | `lib/email/registry.ts` (server)                                                                                              |
+| `lib/app/waitlist-config.ts`               | whether the app has a waitlist, and its fields, lists and screening                                    | `getWaitlistConfig()` → the waitlist routes, page and erasure step (server)                                                   |
+| `lib/app/bootstrap.ts`                     | one-time server boot work (`initApp`)                                                                  | `instrumentation.ts` `register()` (server, all envs)                                                                          |
+| `lib/app/user-created.ts`                  | react to a new account (`initAppUserCreatedHooks`)                                                     | better-auth `user.create.after` (server)                                                                                      |
+| `lib/app/org-created.ts`                   | set up every new org (`initAppOrgCreatedHooks`)                                                        | `createOrg()`, then the `orgCreatedHooks` maintenance job until it succeeds (server)                                          |
+| `lib/app/signup-org.ts`                    | where a self-serve signup lands (`initAppSignupOrgResolver`)                                           | `userCreateBeforeHook`, before the membership is written (server)                                                             |
+| `lib/app/erasure.ts`                       | erasure cleanup for your data (`initAppErasureHooks`)                                                  | `eraseUser()` via `getErasureCleanupHooks()` (server)                                                                         |
+| `lib/app/jobs.ts`                          | recurring background work (`initAppJobs`)                                                              | the maintenance tick (server)                                                                                                 |
+| `lib/app/eslint.config.mjs`                | ESLint import-boundary blocks (fork tiers)                                                             | root `eslint.config.mjs` spread (lint)                                                                                        |
+| `lib/app/knowledge-access-contributors.ts` | extra docs for a restricted agent                                                                      | `resolveAgentDocumentAccess()` (server route-handler)                                                                         |
+| `lib/app/guard-floor-contributors.ts`      | per-turn minimum for inline chat guards                                                                | the chat handler's `collectGuardFloors()` (server route-handler)                                                              |
+| `lib/app/guard-event-contributors.ts`      | observe an inline chat guard firing                                                                    | the chat handler's `emitGuardEvent()` (server route-handler)                                                                  |
+| `lib/app/csp.ts`                           | extra CSP frame, script, connect and media origins                                                     | `lib/security/headers.ts` → `proxy.ts` (middleware runtime)                                                                   |
+| `lib/app/frame-ancestors.ts`               | sites allowed to frame a page, per request                                                             | `proxy.ts` → `setSecurityHeaders()` (middleware runtime)                                                                      |
+| `lib/app/frameable-paths.json`             | path prefixes left out of the static `DENY`                                                            | `next.config.js` `headers()` (build/config)                                                                                   |
+| `lib/app/agent-fields.ts`                  | extra `AiAgent` config fields                                                                          | the agent field registry (server + agent form)                                                                                |
+| `lib/app/surface.ts`                       | which URLs count as `admin` vs `consumer`                                                              | `proxy.ts` classification + `<SurfaceSync>` (proxy + client)                                                                  |
+| `lib/app/data-export.ts`                   | subject-access export: tables + declarations                                                           | `exportUserData()` + the coverage guard (server + test)                                                                       |
+| `lib/app/org-export.ts`                    | a fork's own `orgId` tables in the org export (`initAppOrgSources`)                                    | `exportOrgData()` + the org-manifest coverage guard (server + test)                                                           |
+| `lib/app/owner-classification.ts`          | which of a fork's models are private to one person                                                     | `enforcedModels()` → the owner layer + the classification coverage guard (server + test)                                      |
+| `lib/app/tenancy-classification.ts`        | a fork's models with no `orgId`: system, shared settings or user-owned                                 | `classifyModels()` → the chokepoint, the scanners + the coverage guard (server + test)                                        |
+| `lib/app/mcp-resources.ts`                 | app-owned MCP resource types + URI scheme                                                              | the MCP resource registry (server route-handler)                                                                              |
+| `lib/app/evaluations.ts`                   | app evaluation graders (`initAppGraders`)                                                              | the grader registry (server route-handler)                                                                                    |
+| `lib/app/model-pins.ts`                    | models your app names, its check on a move and its mover (`initAppModelPins`)                          | a model's uses, its delete check, config health, and the model move (server)                                                  |
+| `lib/app/account-sections.ts`              | extra sections on `/profile` + `/settings`                                                             | `<AccountSections/>` on both account pages (server)                                                                           |
+| `lib/app/access-explainer.ts`              | words and grouping for the access explainer (`initAppAccessExplainer`)                                 | `GET /api/v1/admin/access` → the access explainer (server)                                                                    |
+| `lib/app/entitlements.ts`                  | the switches and meters an org can have (`initAppEntitlements`)                                        | the entitlements registry → `/admin/orgs/[id]`, `orgHasSwitch()` and `checkMeterQuota()` (server)                             |
+| `lib/app/billing.ts`                       | plans as bundles of switches, limits and budget, and a payment provider of your own (`initAppBilling`) | the plan registry → `/admin/orgs/[id]`, `assignPlan()` and `applyPlan()`; the provider registry → `BILLING_PROVIDER` (server) |
+| `lib/app/subdomains.ts`                    | names no org may claim, and a check on each name an org claims (`initAppSubdomains`)                   | the name rules → `POST /api/v1/orgs/[id]/subdomains`, `registerSubdomainNameCheck()` (server)                                 |
+| `lib/app/messages.ts`                      | an app's own strings, its languages, replaced platform strings                                         | the catalogue registry → every translated screen and email, and `supportedLocales()` (server only)                            |
+| `lib/app/api-key-scopes.ts`                | extra API-key scopes (`APP_API_KEY_SCOPES`)                                                            | `lib/auth/api-key-scopes.ts` + `createApiKeySchema` (server + client)                                                         |
+| `lib/app/brand.ts`                         | product name, legal entity, meta description                                                           | `lib/brand.ts` → metadata, footers, `<BrandMark>`, emails (server + client)                                                   |
+| `lib/app/reserved-tiers.ts`                | which reserved tiers THIS checkout occupies                                                            | `tests/unit/reserved-fork-tiers.test.ts` + the metadata guard (test)                                                          |
+| `lib/app/own-modules.ts`                   | a leaf fork's own `lib/app/` modules, which are not seams                                              | `tests/helpers/app-scaffolds.ts` → the seam-coverage guards (test)                                                            |
+| `lib/app/capability-seed-pairs.ts`         | capability class per seeded slug; seeds the parity mock cannot run                                     | `tests/unit/prisma/seeds/capability-class-seed-parity.test.ts` (test)                                                         |
+| `lib/app/authorization.ts`                 | who may administer, and over whose data                                                                | `withAuth` / `withAdminAuth` / the admin layout (server)                                                                      |
+| `lib/app/tenant-resolver.ts`               | which org a request is acting in (`registerAppTenantResolver`)                                         | `proxy.ts` at module load → the `x-sunrise-org` header (proxy runtime)                                                        |
+| `lib/app/platform-agents.ts`               | agents every org gets its own instance of (`initAppPlatformAgents`)                                    | the platform-agent registry → its reconcile (org creation, seed, maintenance tick)                                            |
+| `lib/app/privacy-adapters.ts`              | how the LLM privacy layer finds and replaces personal data                                             | `getPrivacyAdapters()` → the privacy stage, before every protected provider call (server)                                     |
+| `lib/app/provider-credentials.ts`          | where a provider's API key comes from (`initAppProviderCredentials`)                                   | the provider manager, every time a provider is fetched (server)                                                               |
+| `lib/app/sealed-stores.ts`                 | where the app keeps sealed secrets (`initAppSealedStores`)                                             | `npm run secrets:reseal`, before it moves values onto a new master key (CLI)                                                  |
 
 > **Filling a seam is expected to fail one row of a core test.**
 > `tests/unit/lib/app/defaults.test.ts` asserts every seam ships empty — that
@@ -1390,7 +1447,10 @@ under a listed prefix, and `next.config.js` leaves those prefixes out of its
 static `DENY`; a listed prefix frames nothing until the resolver names a site.
 Return exact `https://` origins (no wildcard, no path) and cache any lookup — it
 runs on every request under a listed prefix. A framed page on another site gets
-no session cookie, so frame pages that work signed out. See
+no session cookie, so frame pages that work signed out. To answer per org, add a
+second parameter, `context: ResolvedRequestOrg` (`{ orgId, hostKind }`, from
+`lib/tenancy/host-routing.ts`), and read the org from it, never from the request's
+headers. See
 [`.context/security/overview.md`](./.context/security/overview.md#letting-named-sites-frame-a-page--the-frame-ancestors-seam).
 
 **Database drift probes — `lib/app/db-drift.ts`.** Register the Prisma-_unmodelled_

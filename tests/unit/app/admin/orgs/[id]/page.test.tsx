@@ -33,10 +33,18 @@ vi.mock('@/lib/api/client', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
   unstable_rethrow: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
+}));
+
+// At `single` unless a test turns it on, as before §140 t-1137.
+const multi = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tenancy/context')>()),
+  isMultiTenant: () => multi.on,
 }));
 
 vi.mock('next/link', () => ({
@@ -60,6 +68,7 @@ const USAGE_PATH = `/api/v1/admin/orchestration/costs/orgs?orgId=${ID}`;
 const PRIVACY_PATH = `/api/v1/admin/orgs/${ID}/privacy`;
 const ENTITLEMENTS_PATH = `/api/v1/admin/orgs/${ID}/entitlements`;
 const METERS_PATH = `/api/v1/admin/orgs/${ID}/meters`;
+const PLAN_PATH = `/api/v1/admin/orgs/${ID}/plan`;
 
 /** An org that has never saved its privacy settings (§127 t-1010). */
 const PRIVACY = {
@@ -103,11 +112,24 @@ const SEATS_ONLY = {
   unregistered: {},
 };
 
+/** An install whose app registers no plan, as vanilla Sunrise (§139 t-1093). */
+const NO_PLANS = {
+  orgId: ID,
+  enabled: false,
+  multiTenant: false,
+  registrationFailed: false,
+  mayChange: true,
+  plans: [],
+  fallbackPlanKey: null,
+  subscription: null,
+};
+
 /** What each path answers when a test does not name it. */
 const DEFAULTS: Record<string, unknown> = {
   [PRIVACY_PATH]: PRIVACY,
   [ENTITLEMENTS_PATH]: NO_SWITCHES,
   [METERS_PATH]: SEATS_ONLY,
+  [PLAN_PATH]: NO_PLANS,
 };
 
 /**
@@ -151,6 +173,7 @@ const params = Promise.resolve({ id: ID });
 describe('OrgPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    multi.on = false;
   });
 
   it('renders the org and its approved providers for editing', async () => {
@@ -542,6 +565,223 @@ describe('OrgPage', () => {
         screen.getByText('The limits could not be loaded. Reload the page to try again.')
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Save limits' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Plan (§139 t-1093)', () => {
+    const PLANS = {
+      ...NO_PLANS,
+      enabled: true,
+      multiTenant: true,
+      plans: [
+        {
+          key: 'pro',
+          label: 'Pro',
+          description: 'Reports, and room for a team.',
+          priced: false,
+          switches: { reports: true },
+          meterLimits: { seats: 25 },
+          aiBudgetUsd: 100,
+          decidesAiBudget: true,
+        },
+      ],
+    };
+
+    it('shows nothing new when plans do not apply', async () => {
+      serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
+
+      render(await OrgPage({ params }));
+
+      // Asked the API rather than reading the registry from the page.
+      expect(vi.mocked(serverFetch).mock.calls.map((call) => call[0])).toContain(PLAN_PATH);
+      expect(screen.queryByRole('heading', { name: 'Plan' })).not.toBeInTheDocument();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('offers the plans, and what each decides, when they apply', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PLAN_PATH]: PLANS,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: /Pro/ })).not.toBeChecked();
+      expect(screen.getByRole('radio', { name: /No plan/ })).toBeChecked();
+      expect(screen.getByTestId('plan-summary-pro')).toHaveTextContent(
+        'reports on · seats 25 · AI budget $100'
+      );
+    });
+
+    it('shows the switches a plan wrote once the page refreshes, not what the form first loaded', async () => {
+      const SWITCH = { key: 'reports', label: 'Reports', description: '', whenNothingSet: false };
+      const switchesWith = (on: boolean) => ({
+        ...NO_SWITCHES,
+        nothingSet: false,
+        switches: [{ ...SWITCH, on, atDefault: false }],
+      });
+      const onPro = (updatedAt: string) => ({
+        ...PLANS,
+        subscription: {
+          planKey: 'pro',
+          provider: null,
+          providerManaged: false,
+          status: 'ACTIVE',
+          planAppliedAt: updatedAt,
+          updatedAt,
+        },
+      });
+      const base = { [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS };
+      serve({ ...base, [ENTITLEMENTS_PATH]: switchesWith(false), [PLAN_PATH]: PLANS });
+      const { rerender } = render(await OrgPage({ params }));
+      expect(screen.getByRole('checkbox', { name: /Reports/ })).not.toBeChecked();
+
+      // The plan form saved and refreshed the page: the server now reports
+      // the plan's switches, and the record has moved on.
+      serve({
+        ...base,
+        [ENTITLEMENTS_PATH]: switchesWith(true),
+        [PLAN_PATH]: onPro('2026-11-26T10:00:00.000Z'),
+      });
+      rerender(await OrgPage({ params }));
+
+      expect(screen.getByRole('checkbox', { name: /Reports/ })).toBeChecked();
+    });
+
+    it('says why registered plans do not apply at single, rather than hide them', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PLAN_PATH]: { ...PLANS, enabled: false, multiTenant: false },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
+      expect(screen.getByText(/Plans apply only when the install runs with/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save plan' })).not.toBeInTheDocument();
+    });
+
+    it("says the app's plans failed to register, rather than show nothing", async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PLAN_PATH]: { ...NO_PLANS, registrationFailed: true },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
+      expect(screen.getByText(/plans could not be registered/)).toBeInTheDocument();
+    });
+
+    it('says the plan could not be loaded rather than offer a form to save over it', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PLAN_PATH]: 500,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(
+        screen.getByText('The plan could not be loaded. Reload the page to try again.')
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save plan' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('its subdomains (§140 t-1137)', () => {
+    const LIVE_PATH = `/api/v1/admin/subdomains?orgId=${ID}&status=LIVE&page=1&limit=100`;
+    const HELD_PATH = `/api/v1/admin/subdomains?orgId=${ID}&status=HELD_FOR_REVIEW&page=1&limit=100`;
+    const sub = (name: string, status: string, primary: boolean) => ({
+      id: `sub-${name}`,
+      name,
+      status,
+      primary,
+      liveAt: null,
+      createdAt: '2026-11-01T12:00:00.000Z',
+      claimedBy: null,
+      org: { id: ID, name: 'Acme', slug: 'acme' },
+    });
+
+    beforeEach(() => {
+      multi.on = true;
+    });
+
+    it('lists them at multi, the primary first and those awaiting review last', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [LIVE_PATH]: [sub('acme-shop', 'LIVE', false), sub('acme', 'LIVE', true)],
+        [HELD_PATH]: [sub('acme-bank', 'HELD_FOR_REVIEW', false)],
+      });
+
+      render(await OrgPage({ params }));
+
+      const section = screen.getByRole('heading', { name: 'Subdomains' }).closest('section')!;
+      const names = Array.from(section.querySelectorAll('tbody tr td:first-child')).map(
+        (cell) => cell.textContent
+      );
+      expect(names).toEqual(['acme', 'acme-shop', 'acme-bank']);
+      expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(2);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    });
+
+    it('reads every page of a status', async () => {
+      const page2 = LIVE_PATH.replace('page=1', 'page=2');
+      serve(
+        {
+          [ORG_PATH]: ORG,
+          [POLICY_PATH]: POLICY,
+          [PROVIDERS_PATH]: PROVIDERS,
+          [LIVE_PATH]: [sub('acme', 'LIVE', true)],
+          [page2]: [sub('acme-two', 'LIVE', false)],
+          [HELD_PATH]: [],
+        },
+        {
+          [LIVE_PATH]: { page: 1, limit: 100, total: 101, totalPages: 2 },
+          [page2]: { page: 2, limit: 100, total: 101, totalPages: 2 },
+        }
+      );
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText('acme-two')).toBeInTheDocument();
+    });
+
+    it('says they could not be loaded rather than showing part of them', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [LIVE_PATH]: [sub('acme', 'LIVE', true)],
+        [HELD_PATH]: 500,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText(/subdomains could not be loaded/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    });
+
+    it('shows no section, and asks for nothing, at single', async () => {
+      multi.on = false;
+      serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.queryByRole('heading', { name: 'Subdomains' })).toBeNull();
+      expect(vi.mocked(serverFetch).mock.calls.map(([path]) => path)).not.toContainEqual(
+        expect.stringContaining('/api/v1/admin/subdomains')
+      );
     });
   });
 });

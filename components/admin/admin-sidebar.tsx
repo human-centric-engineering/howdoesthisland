@@ -41,16 +41,19 @@ import {
   UsersRound,
   KeySquare,
   LifeBuoy,
+  CreditCard,
   Hourglass,
   Lock,
   SlidersHorizontal,
   UserCheck,
+  Globe,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { UpgradeLink } from '@/components/admin/locked-admin-page';
 import { API } from '@/lib/api/endpoints';
 import { executionCountsResponseSchema } from '@/lib/validations/orchestration';
+import { parsePaginationMeta } from '@/lib/validations/common';
 import {
   getRegisteredNavSections,
   type NavItem,
@@ -133,6 +136,20 @@ export const coreNavSections: NavSection[] = [
         description: 'Let platform support into this organisation',
       },
       {
+        href: '/admin/domains',
+        tier: 'org',
+        label: 'Domains',
+        icon: Globe,
+        description: 'The web addresses this organisation opens on',
+      },
+      {
+        href: '/admin/billing',
+        tier: 'org',
+        label: 'Billing',
+        icon: CreditCard,
+        description: 'Your plan, what you have used, and paying for it',
+      },
+      {
         href: '/admin/waitlist',
         tier: 'org',
         label: 'Waitlist',
@@ -144,6 +161,12 @@ export const coreNavSections: NavSection[] = [
         label: 'Organisations',
         icon: Building2,
         description: 'Organisations and their approved providers',
+      },
+      {
+        href: '/admin/subdomains',
+        label: 'Subdomains',
+        icon: Globe,
+        description: 'Names awaiting review, and blocked names',
       },
       {
         href: '/admin/features',
@@ -580,6 +603,11 @@ interface AdminSidebarProps {
    * Its item is hidden otherwise, as its routes answer 404.
    */
   waitlistEnabled?: boolean;
+  /**
+   * Billing is on (`billingEnabled()`, §139 t-1095). Its item is hidden
+   * otherwise, as its page does not exist and its routes answer `billing_off`.
+   */
+  billingEnabled?: boolean;
 }
 
 /**
@@ -588,12 +616,15 @@ interface AdminSidebarProps {
  * platform role and are managed on Users. Support access (§121 t-823) is
  * one org consenting to the vendor, and at `single` there is no other org.
  * AI keys (§137 t-1045) are an org's own vendor accounts, and at `single` the
- * one org's keys are the install's.
+ * one org's keys are the install's. Subdomains (§140 t-1137), the org's
+ * Domains and the staff's review of them, name one org among several.
  */
 const MULTI_TENANT_ONLY: ReadonlySet<string> = new Set([
   '/admin/members',
   '/admin/provider-keys',
   '/admin/support-access',
+  '/admin/domains',
+  '/admin/subdomains',
 ]);
 
 /** The sections without the `multi`-only items, when the install is not `multi`. */
@@ -615,14 +646,24 @@ export function sectionsForMode(sections: NavSection[], multiTenant: boolean): N
  * which every install has, whether or not the app registers an org-set switch.
  */
 const WAITLIST_ITEM = '/admin/waitlist';
+const BILLING_ITEM = '/admin/billing';
 
-/** The sections without the waitlist item when the app has no waitlist. */
+/**
+ * The sections without the waitlist item when the app has no waitlist, and
+ * without the billing item when billing is off.
+ */
 export function sectionsForCapabilities(
   sections: NavSection[],
-  { waitlistEnabled }: { waitlistEnabled: boolean }
+  {
+    waitlistEnabled,
+    billingEnabled = false,
+  }: { waitlistEnabled: boolean; billingEnabled?: boolean }
 ): NavSection[] {
-  if (waitlistEnabled) return sections;
-  const kept = (items: NavItem[]) => items.filter((item) => item.href !== WAITLIST_ITEM);
+  if (waitlistEnabled && billingEnabled) return sections;
+  const off = new Set<string>();
+  if (!waitlistEnabled) off.add(WAITLIST_ITEM);
+  if (!billingEnabled) off.add(BILLING_ITEM);
+  const kept = (items: NavItem[]) => items.filter((item) => !off.has(item.href));
   return sections.map((section) => ({
     ...section,
     ...(section.items ? { items: kept(section.items) } : {}),
@@ -642,6 +683,10 @@ export function sectionsForCapabilities(
 type NavKey =
   | 'access'
   | 'accessDescription'
+  | 'billing'
+  | 'billingDescription'
+  | 'domains'
+  | 'domainsDescription'
   | 'management'
   | 'members'
   | 'membersDescription'
@@ -660,6 +705,8 @@ const CATALOGUE_ITEMS: Readonly<Record<string, { label: NavKey; description: Nav
   '/admin/org-options': { label: 'orgOptions', description: 'orgOptionsDescription' },
   '/admin/provider-keys': { label: 'providerKeys', description: 'providerKeysDescription' },
   '/admin/support-access': { label: 'supportAccess', description: 'supportAccessDescription' },
+  '/admin/domains': { label: 'domains', description: 'domainsDescription' },
+  '/admin/billing': { label: 'billing', description: 'billingDescription' },
   '/admin/waitlist': { label: 'waitlist', description: 'waitlistDescription' },
 };
 const CATALOGUE_SECTIONS: Readonly<Record<string, NavKey>> = { Management: 'management' };
@@ -772,19 +819,76 @@ function injectBadges(
   sections: NavSection[],
   badges: Record<string, number | undefined>
 ): NavSection[] {
-  return sections.map((section) => {
-    if (!section.subgroups) return section;
-    return {
-      ...section,
-      subgroups: section.subgroups.map((group) => ({
-        ...group,
-        items: group.items.map((item) => {
-          const badge = badges[item.href];
-          return badge != null ? { ...item, badge } : item;
-        }),
-      })),
+  const withBadge = (item: NavItem): NavItem => {
+    const badge = badges[item.href];
+    return badge != null ? { ...item, badge } : item;
+  };
+  return sections.map((section) => ({
+    ...section,
+    ...(section.items ? { items: section.items.map(withBadge) } : {}),
+    ...(section.subgroups
+      ? {
+          subgroups: section.subgroups.map((group) => ({
+            ...group,
+            items: group.items.map(withBadge),
+          })),
+        }
+      : {}),
+  }));
+}
+
+/**
+ * How many subdomain names await review (§140 t-1137), for the Subdomains
+ * badge: the review queue's `meta.total`, polled as the execution counts
+ * are. Platform viewers at `multi` only, since the route refuses anyone
+ * else and the item is not shown at `single`.
+ */
+function useSubdomainReviewCount(enabled: boolean): number | undefined {
+  const [count, setCount] = useState<number | undefined>();
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let controller: AbortController | null = null;
+
+    const fetchCount = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      try {
+        const res = await fetch(`${API.ADMIN.SUBDOMAINS}?status=HELD_FOR_REVIEW&limit=1`, {
+          credentials: 'same-origin',
+          signal,
+        });
+        if (!res.ok) return;
+        const envelope: unknown = await res.json();
+        const meta =
+          envelope && typeof envelope === 'object' && 'meta' in envelope ? envelope.meta : null;
+        const parsed = parsePaginationMeta(meta);
+        if (!parsed) return;
+        if (!cancelled && !signal.aborted) setCount(parsed.total);
+      } catch {
+        // ignored — aborts and transient failures should not blank the badge
+      }
     };
-  });
+
+    void fetchCount();
+    const intervalId = setInterval(() => void fetchCount(), EXECUTION_BADGE_POLL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void fetchCount();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [enabled]);
+
+  return count;
 }
 
 /**
@@ -894,6 +998,7 @@ export function AdminSidebar({
   lockedSwitches = NO_LOCKED_SWITCHES,
   multiTenant = false,
   waitlistEnabled = false,
+  billingEnabled = false,
 }: AdminSidebarProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
@@ -903,6 +1008,7 @@ export function AdminSidebar({
   const counts = useExecutionCounts(BADGE_STATUSES, reach === 'platform');
   const approvalCount = sumCounts(counts, APPROVAL_STATUSES);
   const inProgressCount = sumCounts(counts, IN_PROGRESS_STATUSES);
+  const subdomainReviewCount = useSubdomainReviewCount(reach === 'platform' && multiTenant);
   const sections = useMemo(
     () =>
       // Core sections first, then any app-registered sections. Registration
@@ -913,7 +1019,7 @@ export function AdminSidebar({
           sectionsForViewer(
             sectionsForCapabilities(
               sectionsForMode([...coreNavSections, ...getRegisteredNavSections()], multiTenant),
-              { waitlistEnabled }
+              { waitlistEnabled, billingEnabled }
             ),
             reach,
             orgTierPages,
@@ -926,11 +1032,13 @@ export function AdminSidebar({
         {
           '/admin/orchestration/approvals': approvalCount,
           '/admin/orchestration/executions': inProgressCount,
+          '/admin/subdomains': subdomainReviewCount,
         }
       ),
     [
       approvalCount,
       inProgressCount,
+      subdomainReviewCount,
       reach,
       orgTierPages,
       namedTierPages,
@@ -938,6 +1046,7 @@ export function AdminSidebar({
       lockedSwitches,
       multiTenant,
       waitlistEnabled,
+      billingEnabled,
       tNav,
     ]
   );

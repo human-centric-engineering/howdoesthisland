@@ -2,8 +2,10 @@ import {
   DEFAULT_AUTHORIZATION_POLICY,
   registerAuthorizationPolicy,
   type AuthorizationPolicy,
+  type AuthorizationScope,
 } from '@/lib/auth/authorization';
 import { isPlatformAdmin } from '@/lib/auth/roles';
+import { getTenantContext } from '@/lib/tenancy/context';
 
 /**
  * App authorization policy registration.
@@ -250,7 +252,38 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
   const base = DEFAULT_AUTHORIZATION_POLICY;
   return {
     ...base,
-    canAdminister: async (viewer, resource, scope) =>
-      isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope)),
+    canAdminister: async (viewer, resource, scope) => {
+      // The MCP key standing check (Sunrise 0.22.0, t-1132) asks, on every MCP
+      // request, whether the key's creator could still mint it. It asks this
+      // face as if for core's admin mint route, but a workspace's keys are
+      // minted on our own route (`/api/v1/workspaces/[id]/mcp-keys`), which
+      // admits the workspace's OWNER or ADMIN. Narrowed as below, every
+      // workspace owner's key would be refused. So that one question gets the
+      // default's answer, our mint route's rule; core's admin routes still
+      // see the narrowed one, since they never enter with this source.
+      if (resource === null && isMcpKeyStandingCheck(scope)) {
+        return base.canAdminister(viewer, resource, scope);
+      }
+      return isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope));
+    },
   };
+}
+
+/**
+ * Is this administer question the MCP transport's key standing check
+ * (`mcpKeyUserStanding` in `lib/orchestration/mcp/auth.ts`)? It runs inside
+ * `runAsOrg` with the `mcp-key` source (`adminRouteAdmits`, which documents
+ * reading the source for this purpose), names no resource, and asks the mint
+ * route's tier, `org`, with no switch. Every MCP request also runs under that
+ * source, so the shape is narrowed to the mint route's: any other admin
+ * question asked during an MCP call keeps the narrowed answer, and
+ * the default admits only the org's own OWNER or ADMIN to this one anyway,
+ * which is who the standing check has already found the creator to be.
+ */
+function isMcpKeyStandingCheck(scope: AuthorizationScope | undefined): boolean {
+  return (
+    getTenantContext()?.source === 'mcp-key' &&
+    scope?.tier === 'org' &&
+    scope.requires === undefined
+  );
 }

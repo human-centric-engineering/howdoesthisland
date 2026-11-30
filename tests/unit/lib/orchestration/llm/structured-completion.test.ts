@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { types } from 'node:util';
 
 import { ProviderError } from '@/lib/orchestration/llm/provider';
 import { SPAN_LLM_CALL } from '@/lib/orchestration/tracing';
@@ -303,6 +304,454 @@ describe('runStructuredCompletion', () => {
         retryUserMessage: 'STRICT',
       })
     ).rejects.toThrow('Structured completion response was not valid JSON after retry');
+  });
+
+  describe('billed usage on a failed call (#1260)', () => {
+    const base = {
+      model: 'claude-sonnet-4-6',
+      messages: [{ role: 'user' as const, content: 'go' }],
+      parse: dummyParse,
+      retryUserMessage: 'STRICT',
+    };
+
+    it("carries both attempts' tokens on the default error when neither parses", async () => {
+      const provider = makeProvider([
+        { content: 'no', usage: { inputTokens: 100, outputTokens: 40 } },
+        { content: 'still no', usage: { inputTokens: 120, outputTokens: 30 } },
+      ]);
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).code).toBe('structured_output_invalid');
+      expect((err as ProviderError).retriable).toBe(false);
+      expect((err as ProviderError).usage).toEqual({ inputTokens: 220, outputTokens: 70 });
+    });
+
+    it("passes both attempts' tokens to onFinalFailure", async () => {
+      const provider = makeProvider([
+        { content: 'no', usage: { inputTokens: 100, outputTokens: 40 } },
+        { content: 'still no', usage: { inputTokens: 120, outputTokens: 30 } },
+      ]);
+      const onFinalFailure = vi.fn(() => new Error('caller-supplied error'));
+
+      await expect(
+        runStructuredCompletion<DummyShape>({ ...base, provider, onFinalFailure })
+      ).rejects.toThrow('caller-supplied error');
+      expect(onFinalFailure).toHaveBeenCalledWith({ inputTokens: 220, outputTokens: 70 });
+    });
+
+    it('omits usage when neither attempt reported any', async () => {
+      const provider = makeProvider([
+        { content: 'no', usage: { inputTokens: 0, outputTokens: 0 } },
+        { content: 'still no', usage: { inputTokens: 0, outputTokens: 0 } },
+      ]);
+      const onFinalFailure = vi.fn(() => new Error('caller-supplied error'));
+
+      await expect(
+        runStructuredCompletion<DummyShape>({ ...base, provider, onFinalFailure })
+      ).rejects.toThrow('caller-supplied error');
+      expect(onFinalFailure).toHaveBeenCalledWith(undefined);
+    });
+
+    it("keeps the first attempt's tokens when the retry throws, beside the retry's own", async () => {
+      const cause = new Error('socket hang up');
+      const retryError = new ProviderError('timed out', {
+        code: 'timeout',
+        status: 504,
+        retriable: true,
+        cause,
+        usage: { inputTokens: 7, outputTokens: 3, reasoningTokens: 900 },
+      });
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(chat).toHaveBeenCalledTimes(2);
+      expect(err).toBeInstanceOf(ProviderError);
+      const pe = err as ProviderError;
+      expect(pe.message).toBe('timed out');
+      expect(pe.code).toBe('timeout');
+      expect(pe.status).toBe(504);
+      expect(pe.retriable).toBe(true);
+      expect(pe.cause).toBe(cause);
+      expect(pe.stack).toBe(retryError.stack);
+      // The retry's own counters that are not summed (reasoning) are kept.
+      expect(pe.usage).toEqual({ inputTokens: 107, outputTokens: 43, reasoningTokens: 900 });
+    });
+
+    it('keeps a ProviderError subclass when the retry throws one', async () => {
+      // A refusal (spend cap, privacy, provider policy) is matched by
+      // `instanceof` on its subclass; rebuilding it as a base ProviderError
+      // would turn a cap refusal into a generic provider failure.
+      class RefusalError extends ProviderError {
+        readonly reason = 'cap';
+        constructor() {
+          super('over the cap', { code: 'spend_cap_exceeded' });
+          this.name = 'RefusalError';
+        }
+      }
+      const retryError = new RefusalError();
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).not.toBe(retryError);
+      expect(err).toBeInstanceOf(RefusalError);
+      expect((err as RefusalError).name).toBe('RefusalError');
+      expect((err as RefusalError).reason).toBe('cap');
+      expect((err as RefusalError).usage).toEqual({ inputTokens: 100, outputTokens: 40 });
+    });
+
+    it('keeps the service tier on the failure usage when both attempts agree', async () => {
+      const tiered = (inputTokens: number, outputTokens: number) => ({
+        inputTokens,
+        outputTokens,
+        serviceTier: 'priority' as const,
+      });
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({ content: 'no', usage: tiered(100, 40), finishReason: 'stop' })
+        .mockResolvedValueOnce({
+          content: 'still no',
+          usage: tiered(120, 30),
+          finishReason: 'stop',
+        });
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect((err as ProviderError).usage).toEqual({
+        inputTokens: 220,
+        outputTokens: 70,
+        serviceTier: 'priority',
+      });
+    });
+
+    it('prices mixed tiers at priority when any attempt was served at it', async () => {
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40, serviceTier: 'priority' },
+          finishReason: 'stop',
+        })
+        .mockResolvedValueOnce({
+          content: 'still no',
+          usage: { inputTokens: 120, outputTokens: 30 },
+          finishReason: 'stop',
+        });
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect((err as ProviderError).usage).toEqual({
+        inputTokens: 220,
+        outputTokens: 70,
+        serviceTier: 'priority',
+      });
+    });
+
+    it('prices a flex-and-standard mix at standard', async () => {
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40, serviceTier: 'flex' },
+          finishReason: 'stop',
+        })
+        .mockResolvedValueOnce({
+          content: 'still no',
+          usage: { inputTokens: 120, outputTokens: 30 },
+          finishReason: 'stop',
+        });
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect((err as ProviderError).usage).toEqual({ inputTokens: 220, outputTokens: 70 });
+    });
+
+    it('drops a flex retry error’s own tier when the first attempt was standard', async () => {
+      // The sum names no tier (standard); the error's `flex` must not survive
+      // the merge and price the standard attempt at half rate.
+      const retryError = new ProviderError('timed out', {
+        code: 'timeout',
+        usage: { inputTokens: 7, outputTokens: 3, serviceTier: 'flex', reasoningTokens: 2 },
+      });
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      // A copy, so the caught instance is left as it was thrown.
+      expect(err).not.toBe(retryError);
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).code).toBe('timeout');
+      expect((err as ProviderError).message).toBe('timed out');
+      expect((err as ProviderError).usage).toEqual({
+        inputTokens: 107,
+        outputTokens: 43,
+        reasoningTokens: 2,
+      });
+      expect(retryError.usage).toEqual({
+        inputTokens: 7,
+        outputTokens: 3,
+        serviceTier: 'flex',
+        reasoningTokens: 2,
+      });
+    });
+
+    it('adds the first attempt once when the same error instance is thrown on two calls', async () => {
+      // A memoised refusal or a breaker-held error is one instance thrown
+      // again and again. Editing it in place would stack the first attempt's
+      // tokens on every pass (t-1109).
+      class HeldRefusal extends ProviderError {}
+      const shared = new HeldRefusal('circuit open', {
+        code: 'circuit_open',
+        usage: { inputTokens: 1, outputTokens: 1 },
+      });
+      const makeProvider = () =>
+        ({
+          chat: vi
+            .fn()
+            .mockResolvedValueOnce({
+              content: 'no',
+              usage: { inputTokens: 100, outputTokens: 40 },
+              finishReason: 'stop',
+            })
+            .mockRejectedValueOnce(shared),
+        }) as unknown as Parameters<typeof runStructuredCompletion>[0]['provider'];
+
+      const first: unknown = await runStructuredCompletion<DummyShape>({
+        ...base,
+        provider: makeProvider(),
+      }).catch((e: unknown) => e);
+      const second: unknown = await runStructuredCompletion<DummyShape>({
+        ...base,
+        provider: makeProvider(),
+      }).catch((e: unknown) => e);
+
+      expect(first).toBeInstanceOf(HeldRefusal);
+      expect(second).toBeInstanceOf(HeldRefusal);
+      expect((first as ProviderError).usage).toEqual({ inputTokens: 101, outputTokens: 41 });
+      expect((second as ProviderError).usage).toEqual({ inputTokens: 101, outputTokens: 41 });
+      expect(shared.usage).toEqual({ inputTokens: 1, outputTokens: 1 });
+    });
+
+    it("wraps a non-provider retry error so the first attempt's tokens survive", async () => {
+      const retryError = new DOMException('The operation timed out.', 'TimeoutError');
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).toBeInstanceOf(ProviderError);
+      const pe = err as ProviderError;
+      // Wrapped the way an adapter wraps it, and still named as thrown, so a
+      // caller's `err.name === 'TimeoutError'` matches whichever attempt
+      // failed (t-1109).
+      expect(pe.name).toBe('TimeoutError');
+      expect(pe.code).toBe('provider_error');
+      expect(pe.retriable).toBe(false);
+      expect(pe.message).toBe('The operation timed out.');
+      expect(pe.cause).toBe(retryError);
+      expect(pe.stack).toBe(retryError.stack);
+      expect(pe.usage).toEqual({ inputTokens: 100, outputTokens: 40 });
+    });
+
+    it('wraps an aborted retry with code aborted so it still reads as a cancel', async () => {
+      const retryError = new DOMException('This operation was aborted', 'AbortError');
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).toBeInstanceOf(ProviderError);
+      const pe = err as ProviderError;
+      expect(pe.code).toBe('aborted');
+      expect(pe.retriable).toBe(false);
+      expect(pe.name).toBe('AbortError');
+      expect(pe.cause).toBe(retryError);
+      expect(pe.usage).toEqual({ inputTokens: 100, outputTokens: 40 });
+    });
+
+    it('keeps the ProviderError name when wrapping a plain Error', async () => {
+      const retryError = new Error('socket hang up');
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).name).toBe('ProviderError');
+      expect((err as ProviderError).message).toBe('socket hang up');
+    });
+
+    it('returns the usage-carrying copy as a native error', async () => {
+      const retryError = new ProviderError('timed out', {
+        code: 'timeout',
+        usage: { inputTokens: 7, outputTokens: 3 },
+      });
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).not.toBe(retryError);
+      expect(types.isNativeError(err)).toBe(true);
+      expect(Object.prototype.toString.call(err)).toBe('[object Error]');
+      expect((err as ProviderError).stack).toBe(retryError.stack);
+      expect((err as ProviderError).usage).toEqual({ inputTokens: 107, outputTokens: 43 });
+    });
+
+    it('keeps a rate-limited retry’s status and retriable flag when carrying its usage', async () => {
+      // An SDK error with a status, as `@anthropic-ai/sdk` and `openai` throw.
+      class RateLimitError extends Error {
+        readonly status = 429;
+        constructor() {
+          super('Rate limit reached');
+          this.name = 'RateLimitError';
+        }
+      }
+      const retryError = new RateLimitError();
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 100, outputTokens: 40 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      const err: unknown = await runStructuredCompletion<DummyShape>({ ...base, provider }).catch(
+        (e: unknown) => e
+      );
+
+      expect(err).toBeInstanceOf(ProviderError);
+      const pe = err as ProviderError;
+      expect(pe.status).toBe(429);
+      expect(pe.retriable).toBe(true);
+      expect(pe.code).toBe('http_429');
+      expect(pe.name).toBe('RateLimitError');
+      expect(pe.cause).toBe(retryError);
+      expect(pe.usage).toEqual({ inputTokens: 100, outputTokens: 40 });
+    });
+
+    it('rethrows a non-provider retry error unchanged when nothing was billed', async () => {
+      const retryError = new TypeError('parse blew up');
+      const chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: 'no',
+          usage: { inputTokens: 0, outputTokens: 0 },
+          finishReason: 'stop',
+        })
+        .mockRejectedValueOnce(retryError);
+      const provider = { chat } as unknown as Parameters<
+        typeof runStructuredCompletion
+      >[0]['provider'];
+
+      await expect(runStructuredCompletion<DummyShape>({ ...base, provider })).rejects.toBe(
+        retryError
+      );
+    });
   });
 
   describe('truncation (#587)', () => {
@@ -712,8 +1161,16 @@ describe('runStructuredCompletion — cache and tier billing (t-909, t-911)', ()
       retryUserMessage: 'try again',
     });
 
-    // The attempts disagreed on tier, so the summary names none.
-    expect(result.tokenUsage).toEqual({ input: 200, output: 10, cacheRead: 150, cacheWrite: 10 });
+    // The attempts disagreed on tier. A caller re-pricing the summed tokens
+    // must not price the priority attempt at standard, so the summary takes
+    // the dearer reading (t-1108).
+    expect(result.tokenUsage).toEqual({
+      input: 200,
+      output: 10,
+      cacheRead: 150,
+      cacheWrite: 10,
+      serviceTier: 'priority',
+    });
     expect(vi.mocked(calculateCost)).toHaveBeenCalledWith('gpt-5', 100, 5, first);
     expect(vi.mocked(calculateCost)).toHaveBeenCalledWith('gpt-5', 100, 5, retry);
     // The mocked calculateCost returns 0.003 per call.
@@ -731,5 +1188,23 @@ describe('runStructuredCompletion — cache and tier billing (t-909, t-911)', ()
     });
 
     expect(result.tokenUsage.serviceTier).toBe('flex');
+  });
+
+  it('names no tier (standard) when flex and standard attempts are mixed', async () => {
+    const provider = makeProvider([
+      { content: 'not json', usage: { inputTokens: 10, outputTokens: 5, serviceTier: 'flex' } },
+      { content: '{"ok":true}', usage: { inputTokens: 10, outputTokens: 5 } },
+    ] as never);
+
+    const result = await runStructuredCompletion<DummyShape>({
+      provider,
+      model: 'gpt-5',
+      messages: [{ role: 'user', content: 'go' }],
+      parse: dummyParse,
+      retryUserMessage: 'try again',
+    });
+
+    // Flex is the cheaper rate, so a mix with standard re-prices at standard.
+    expect(result.tokenUsage.serviceTier).toBeUndefined();
   });
 });

@@ -220,10 +220,10 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/llm/spend-caps.ts',
-    holders: ['orgEntries', 'orgCapEntries'],
+    holders: ['orgEntries', 'orgCapEntries', 'windowEntries'],
     posture: 'row-keyed',
     keyedBy: 'org id',
-    why: "Each org's month-to-date spend and its monthly cap (§110 t-788), filled by an `aggregate` filtered on `orgId` and a `findUnique` on the org id, so an entry is that org's whatever scope filled it. A caps write through the orgs API clears that org's cap; `logCost` adds this process's rows to its total. The 10-second (spend) and 30-second (cap) TTLs are how long another process's spend or write can go unseen.",
+    why: "Each org's spend in its budget window, its cap (§110 t-788) and the window itself (t-1150), filled by an `aggregate` filtered on `orgId`, a `findUnique` on the org id, and the app's window function called with that org id, so an entry is that org's whatever scope filled it. A caps write through the orgs API clears that org's cap; `logCost` adds this process's rows to its total. The 10-second (spend) and 30-second (cap, window) TTLs are how long another process's spend or write, or a changed window, can go unseen; a cached window is read again once now passes its end.",
   },
   {
     file: 'lib/security/org-request-cap.ts',
@@ -231,6 +231,13 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     posture: 'row-keyed',
     keyedBy: 'org id (memberships: user id + org id)',
     why: "Each org's `quotas.requestsPerMinute` and its request window (§110 t-789), filled by a `findUnique` on the org id, and counted only for the org a verified principal acts for; and whether a user may enter an org, filled by the guards' membership read for that pair. The cap cache is on globalThis so the orgs API, in the server bundle, clears the copy the proxy reads; the 30-second TTLs are how long another process may enforce an old cap, or count a removed member. The windows are per process, like the section tiers.",
+  },
+  {
+    file: 'lib/tenancy/host-routing.ts',
+    holders: ['globalForHostRouting', 'hostCache'],
+    posture: 'row-keyed',
+    keyedBy: 'subdomain name',
+    why: 'Which org a subdomain names (§140 t-1138), filled by a `findUnique` on the name, unique across the install, so an entry is the one org that holds it. Only a LIVE name of an ACTIVE org is a found answer. On globalThis so a release or revocation in the server bundle drops the copy the proxy reads. The 30-second (found) and 10-second (not found) TTLs are how long another process may serve a name after it stops being live; a released name is held for 90 days, so no other org can hold it inside that window. A failed lookup is never cached.',
   },
   {
     file: 'lib/orchestration/llm/budget-mutex.ts',
@@ -347,12 +354,13 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'exportLimiter',
       'cleanupRefineLimiter',
       'providerKeyTestLimiter',
+      'subdomainClaimLimiter',
       'inboundLimiter',
     ],
     posture: 'shared-by-decision',
     keyedBy:
-      'the caller token each limiter is checked with — a session user id, or a client IP; `providerKeyTestLimiter` is checked with the org id (one bucket for saves, one for tests), so an org’s admins share each cap on vendor calls made on its keys',
-    why: "Each section and per-flow limiter closes over its OWN LRU of caller tokens — not the pluggable store, which only the two async limiters use — and the cap protects this deployment's endpoint rather than any org, so the key is who is calling rather than which org they are acting in; an IP is shared by everyone behind it, orgs included. The one exception is `providerKeyTestLimiter`, keyed by org on purpose: it caps vendor calls made on one org's keys, however many of its admins make them.",
+      'the caller token each limiter is checked with — a session user id, or a client IP; `providerKeyTestLimiter` is checked with the org id (one bucket for saves, one for tests), so an org’s admins share each cap on vendor calls made on its keys, and `subdomainClaimLimiter` with the org id, so an org’s admins share its cap on name claims',
+    why: "Each section and per-flow limiter closes over its OWN LRU of caller tokens — not the pluggable store, which only the two async limiters use — and the cap protects this deployment's endpoint rather than any org, so the key is who is calling rather than which org they are acting in; an IP is shared by everyone behind it, orgs included. The exceptions are `providerKeyTestLimiter` and `subdomainClaimLimiter`, keyed by org on purpose: one caps vendor calls made on one org's keys, the other one org's guesses at the reserved and blocked names, however many of its admins make them.",
   },
   {
     file: 'lib/security/rate-limit.ts',
@@ -531,7 +539,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'closedSectionsView',
     ],
     posture: 'no-tenant-data',
-    why: 'Admin page patterns a fork lists as org-tier from code (t-817), the named tiers it registers and the pages it declares for each (t-999), the switch key a page requires (t-1034), the core sections it closes to org admins for the whole install (t-929), and a frozen copy of each rebuilt when it changes. A named tier holds the fork’s holds() function, which looks up who holds it per request; it stores nobody’s answer.',
+    why: 'Admin page patterns a fork lists as org-tier from code (t-817), the named tiers it registers and the pages it declares for each (t-999), the switch key a page requires (t-1034), the core sections it closes to org admins for the whole install (t-929), and a frozen copy of each rebuilt when it changes. A named tier holds the fork’s holds() function when it gave one (with none, the policy reads the membership grant, t-1123), which looks up who holds it per request; it stores nobody’s answer.',
   },
   {
     file: 'lib/auth/org-tier-admin-pages.ts',
@@ -910,10 +918,34 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: "A fork's tenancy classification of its own MODELS (t-983) — which class each is in, which tier said so, which clashed — registered from code and the same for every org, plus a warn-once latch; no row data.",
   },
   {
-    file: 'lib/tenancy/entitlements.ts',
-    holders: ['switches', 'meters', 'appInit'],
+    file: 'lib/billing/plans.ts',
+    holders: ['plans', 'fallbackKey', 'appInit'],
     posture: 'no-tenant-data',
-    why: 'The entitlement switches and meters an app registers from code (§135 t-1033, t-1035), the same for every org. Which switches an org has, its meter limits and its counts are read on every call and never held here.',
+    why: 'The billing plans and fallback plan an app registers from code (§139 t-1093), the same for every org. Which plan an org is on is its subscription row, read on every call and never held here.',
+  },
+  {
+    file: 'lib/billing/provider.ts',
+    holders: ['providers'],
+    posture: 'no-tenant-data',
+    why: 'The payment providers an app registers from code (§139 t-1094), the same for every org: a key and a factory, no row data.',
+  },
+  {
+    file: 'lib/billing/config.ts',
+    holders: ['built'],
+    posture: 'no-tenant-data',
+    why: 'The one payment provider in use, built once from BILLING_PROVIDER and its keys (§139 t-1094): an API client the same for every org. Which org a call is for is passed on each call, never held here.',
+  },
+  {
+    file: 'lib/tenancy/entitlements.ts',
+    holders: ['switches', 'meters', 'budgetWindow', 'appInit'],
+    posture: 'no-tenant-data',
+    why: 'The entitlement switches, meters and org budget window function an app registers from code (§135 t-1033, t-1035; t-1150), the same for every org. Which switches an org has, its meter limits, its counts and its budget window are worked out on every call and never held here.',
+  },
+  {
+    file: 'lib/tenancy/subdomain-names.ts',
+    holders: ['checks', 'appInit', 'warnedAppEntries'],
+    posture: 'no-tenant-data',
+    why: 'The subdomain name checks an app registers from code (§140 t-1136), the same for every org, and which of the app’s own reserved entries have been logged as invalid. Which org is claiming is passed on each call, never held here.',
   },
   {
     file: 'lib/tenancy/org-created-hooks.ts',

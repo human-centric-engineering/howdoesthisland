@@ -39,6 +39,11 @@
  * rolls the whole erasure back: the org either exists with every row, or is
  * gone with every row.
  *
+ * **Subscriptions at the payment provider are cancelled first** (§139
+ * t-1094, `lib/billing/erase.ts`), before the transaction, since the billing
+ * rows it deletes are the platform's only link to the org's customer. A
+ * refusal stops the erasure with nothing deleted.
+ *
  * **The storage sweep is not, and runs after the commit** (§109 t-736). The
  * org's objects live under `orgs/{orgId}/` (`lib/storage/org-keys.ts`), and an
  * object store cannot join a database transaction. Deleting first would leave
@@ -65,6 +70,9 @@ import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 import { orgKeyPrefix } from '@/lib/storage/org-keys';
+import { cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
+import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
+import { holdNamesOfErasedOrg, liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 
 export interface EraseOrgParams {
   /** Id of the org to erase. */
@@ -87,6 +95,11 @@ export interface EraseOrgResult {
    * when no storage is configured. See the module header.
    */
   storageSwept: boolean | null;
+  /**
+   * Subscriptions cancelled at the payment provider before anything was
+   * deleted (§139 t-1094); 0 when billing is off or the org paid for nothing.
+   */
+  subscriptionsCancelled: number;
 }
 
 /**
@@ -95,6 +108,9 @@ export interface EraseOrgResult {
  * @throws {OrgLifecycleError} `INSTALL_ORG_IMMUTABLE` for the install org,
  *   `ORG_NOT_FOUND` when no row matches — the same errors the lifecycle
  *   module throws, so the admin route maps all of them one way.
+ * @throws {BillingErasureError} when the org may still be paying at a
+ *   provider that is not switched on; and whatever the provider throws when
+ *   it refuses a cancellation. Either way nothing is deleted.
  */
 export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> {
   const { orgId, actorUserId } = params;
@@ -106,7 +122,26 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     );
   }
 
-  const result = await prisma.$transaction(async (tx) => {
+  // `Org` is a system model, so this read needs no tenant scope. Asked first
+  // so an org that does not exist never reaches the payment provider.
+  const exists = await prisma.org.findUnique({ where: { id: orgId }, select: { id: true } });
+  if (!exists) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
+
+  // Before anything is deleted: the billing rows are the only link to the
+  // org's customer at the provider, and with them gone it would go on
+  // charging. A throw here stops the erasure with nothing deleted.
+  const billing = await cancelOrgSubscriptionsAtProvider(orgId);
+
+  // The org's live subdomains stay held for 90 days after it goes (§140
+  // t-1136), so old links to them never open another org's pages. Read
+  // before the transaction because it runs in the admin's own org, where row
+  // isolation would hide this org's names. A name claimed between this read
+  // and the commit goes with the org unheld. That is accepted: it was live
+  // for less than the erasure took, and the hold exists for names old links
+  // point at.
+  const liveSubdomains = await liveSubdomainNamesOf(orgId);
+
+  const erase = prisma.$transaction(async (tx) => {
     const org = await tx.org.findUnique({
       where: { id: orgId },
       select: { id: true, _count: { select: { memberships: true } } },
@@ -127,7 +162,11 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
       data: { activeOrgId: null },
     });
 
-    // Memberships and credentials cascade.
+    // Holds are system rows that outlive the org: each live name becomes one,
+    // and every hold drops the org's id, so none links back to it.
+    await holdNamesOfErasedOrg(tx, orgId, liveSubdomains);
+
+    // Memberships, credentials and subdomains cascade.
     await tx.org.delete({ where: { id: orgId } });
 
     return {
@@ -137,11 +176,43 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     };
   });
 
+  let result: Awaited<typeof erase>;
+  try {
+    result = await erase;
+  } catch (error) {
+    if (billing && billing.cancelled.length > 0) {
+      // The provider cannot join the transaction: the cancellations stand
+      // while the org does not. Said loudly, so nobody reads the failure as
+      // "nothing happened" (review round 2). Erasing again finishes it.
+      logger.error(
+        'Org erasure failed after its subscriptions were cancelled at the payment provider; the org still exists without them. Erase it again.',
+        error,
+        { orgId, actorUserId, provider: billing.provider, cancelled: billing.cancelled }
+      );
+    }
+    throw error;
+  }
+
+  // After the commit, so a request racing the transaction cannot cache the
+  // name's old LIVE row again in this process (§140 t-1138).
+  for (const name of liveSubdomains) forgetSubdomainHost(name);
+
   const erasedAt = new Date();
   const storageSwept = await sweepOrgStorage(orgId);
-  logger.info('Org erased', { orgId, actorUserId, ...result, storageSwept });
+  logger.info('Org erased', {
+    orgId,
+    actorUserId,
+    ...result,
+    storageSwept,
+    subscriptionsCancelledRefs: billing?.cancelled ?? [],
+  });
 
-  return { erasedAt, ...result, storageSwept };
+  return {
+    erasedAt,
+    ...result,
+    storageSwept,
+    subscriptionsCancelled: billing?.cancelled.length ?? 0,
+  };
 }
 
 /**

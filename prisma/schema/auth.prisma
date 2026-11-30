@@ -50,8 +50,12 @@ model User {
   // invited them, never the install org by default. No FK on purpose: an org
   // erased first leaves a value the heal checks for and clears. Not
   // client-settable (`input: false` in lib/auth/config.ts).
-  signupOrgId   String?
-  signupOrgRole OrgRole?
+  signupOrgId    String?
+  signupOrgRole  OrgRole?
+  // The named tiers that membership's grant lists (t-1123), so a healed
+  // signup keeps them. Empty for every other signup, and cleared with the two
+  // above.
+  signupOrgTiers String[] @default([])
 
   // A pending erasure (t-842). Set, with the account disabled, in one
   // transaction before any erasure work starts (`requestUserErasure()`), so a
@@ -72,11 +76,16 @@ model User {
   accounts Account[]
 
   // Tenancy (§106). Cascade: a membership is the person's data.
-  orgMemberships       OrgMembership[]   @relation("OrgMembershipUser")
+  orgMemberships        OrgMembership[]           @relation("OrgMembershipUser")
   // Support grants this user issued or revoked (§121 t-823). SetNull on the
   // grant side: the consent was the org's, so it outlives the person.
-  supportGrantsGranted OrgSupportGrant[] @relation("OrgSupportGrantGrantedBy")
-  supportGrantsRevoked OrgSupportGrant[] @relation("OrgSupportGrantRevokedBy")
+  supportGrantsGranted  OrgSupportGrant[]         @relation("OrgSupportGrantGrantedBy")
+  supportGrantsRevoked  OrgSupportGrant[]         @relation("OrgSupportGrantRevokedBy")
+  // Org subdomains this user claimed or reviewed, and names they blocked
+  // (§140 t-1136). SetNull: the name is the org's, or the platform's.
+  subdomainsClaimed     OrgSubdomain[]            @relation("OrgSubdomainClaimedBy")
+  subdomainsReviewed    OrgSubdomain[]            @relation("OrgSubdomainReviewedBy")
+  subdomainNamesBlocked OrgSubdomainBlockedName[] @relation("OrgSubdomainBlockedNameBlockedBy")
 
   // Waitlist (§125)
   waitlistEntries          WaitlistEntry[]     @relation("WaitlistEntryUser")

@@ -29,12 +29,12 @@
 Four gating decisions, recorded with their reasoning so they are not re-derived
 per session. They answer the research doc's §6 decision gate and §13 Q0/Q1/Q2.
 
-| #   | Decision              | Choice                                                        | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --- | --------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Scope**             | Opt-in capability **in Sunrise**, not fork-tier               | Reverses research §14.5 ("seams, not feature"). ConQuest is a leaf fork; anything a leaf builds in `lib/app/` the next SaaS fork rebuilds — and only upstream CI can run the two-tenant harness on every release, which is the sole control that keeps an isolation boundary honest across syncs. The maintenance tail (every future feature acquires a tenancy dimension) is accepted, and the enforcement tests below are what make it bearable.            |
-| 2   | **Topology**          | Pooled, Postgres RLS                                          | The proven playbook, and the only option that keeps **one migration pipeline** — `db:migrate:deploy`, drift-check, seed and Studio all assume one schema, and every fork runs that pipeline. Self-serve org creation is a row, not DDL. Cells (instance per tenant) remain the documented answer to enterprise residency asks (research §14.1); schema-per-tenant was not spiked because its migration fan-out changes the operating model for every MT fork. |
-| 3   | **Org model**         | Hand-rolled `Org` + `OrgMembership`, multi-membership allowed | `activeOrgId` rides better-auth `session.additionalFields` (supported). The better-auth `organization` plugin was **declined**: it collides with Sunrise's hand-rolled invitation/bootstrap/invite-only machinery, imposes its own table names and role vocabulary, and adds better-auth upgrade surface (1.7 broke sign-in in 0.11.0). The research's "multi-org membership ⇒ plugin" coupling was wrong — multi-membership is just a join table.            |
-| 4   | **Tenant resolution** | Session/credential-bound; **no URL scheme**                   | Active org lives in the session; API keys, embed tokens and MCP keys bind an org at mint time; unauthenticated slug routes keep a globally-unique routing key and enter org context from the resolved row. The template imposes no subdomain/path scheme — a fork adds one via the `lib/app/tenant-resolver.ts` seam (proxy resolves, forwards a header it is the sole writer of, the guard verifies membership — the visitor-id precedent).                  |
+| #   | Decision              | Choice                                                        | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --- | --------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Scope**             | Opt-in capability **in Sunrise**, not fork-tier               | Reverses research §14.5 ("seams, not feature"). ConQuest is a leaf fork; anything a leaf builds in `lib/app/` the next SaaS fork rebuilds — and only upstream CI can run the two-tenant harness on every release, which is the sole control that keeps an isolation boundary honest across syncs. The maintenance tail (every future feature acquires a tenancy dimension) is accepted, and the enforcement tests below are what make it bearable.                                                                                                                                                                                                 |
+| 2   | **Topology**          | Pooled, Postgres RLS                                          | The proven playbook, and the only option that keeps **one migration pipeline** — `db:migrate:deploy`, drift-check, seed and Studio all assume one schema, and every fork runs that pipeline. Self-serve org creation is a row, not DDL. Cells (instance per tenant) remain the documented answer to enterprise residency asks (research §14.1); schema-per-tenant was not spiked because its migration fan-out changes the operating model for every MT fork.                                                                                                                                                                                      |
+| 3   | **Org model**         | Hand-rolled `Org` + `OrgMembership`, multi-membership allowed | `activeOrgId` rides better-auth `session.additionalFields` (supported). The better-auth `organization` plugin was **declined**: it collides with Sunrise's hand-rolled invitation/bootstrap/invite-only machinery, imposes its own table names and role vocabulary, and adds better-auth upgrade surface (1.7 broke sign-in in 0.11.0). The research's "multi-org membership ⇒ plugin" coupling was wrong — multi-membership is just a join table.                                                                                                                                                                                                 |
+| 4   | **Tenant resolution** | Session/credential-bound; **no URL scheme**                   | Active org lives in the session; API keys, embed tokens and MCP keys bind an org at mint time; unauthenticated slug routes keep a globally-unique routing key and enter org context from the resolved row. The template imposes no subdomain/path scheme — a fork adds one via the `lib/app/tenant-resolver.ts` seam (proxy resolves, forwards a header it is the sole writer of, the guard verifies membership — the visitor-id precedent). Host-based arrival (org subdomains, then custom domains for public pages) was later added as the platform's own, opt-in and off by default: §140, specified in [`domains.md`](../tenancy/domains.md). |
 
 ### Decided by consequence
 
@@ -94,7 +94,13 @@ Every PR in the programme is reviewed against these.
    opt-in and off by default: what an org has (entitlement switches, quotas
    and budgets), meters, and self-serve signup into an org of one's own
    (decision of 2026-11-16; switches shipped in §135, see
-   [`entitlements.md`](../tenancy/entitlements.md)). Plans, prices, what an
+   [`entitlements.md`](../tenancy/entitlements.md)). **Billing is part of
+   that mechanism (D1, 2026-11-16; §139):** the plan registry and applying a
+   plan to an org, a payment-provider adapter with Stripe in core behind
+   `BILLING_PROVIDER`, checkout, the customer portal, the signed webhook and
+   its idempotency, lapsed subscriptions, and reporting each period's usage.
+   See [`billing.md`](../billing/billing.md). The plans themselves (what each
+   decides), prices, which meters are billed and their overage rule, what an
    app counts, org branding, signup UX, and any team/workspace layer beneath
    the org are fork-owned.
 
@@ -465,10 +471,15 @@ A fork owns:
 - **The product layer** — plans, prices, what it counts, signup UX, org
   branding, and any team/workspace layer beneath the org. What an org has
   is not the fork's to store: it registers its switches in
-  `lib/app/entitlements.ts` (principle 8, §135).
-- **Tenant arrival beyond the session** — a subdomain or path scheme via
-  `lib/app/tenant-resolver.ts`, with the cookie/CORS/CSP consequences that
-  choice carries.
+  `lib/app/entitlements.ts` (principle 8, §135). Taking payment is not the
+  fork's to build either: it registers its plans in `lib/app/billing.ts`
+  ([`billing.md`](../billing/billing.md), §139).
+- **Tenant arrival beyond the session, when it is the fork's own** — a path
+  scheme or gateway header via `lib/app/tenant-resolver.ts`, with the
+  cookie/CORS/CSP consequences that choice carries. Org subdomains and
+  custom domains are the platform's (§140): the binding spec is
+  [`domains.md`](../tenancy/domains.md), including how the platform's host
+  routing sits beside a fork's resolver.
 - **Non-`User` principals** — end-user tokens (e.g. questionnaire respondents)
   bind an org at mint time; the fork decides what those tokens are.
 
@@ -503,5 +514,5 @@ included, stays global. A per-org monthly budget cap held in `Org.settings`
 (`quotas`) is a different thing and **is** in scope: §110 t-788 shipped it,
 beneath the global cap · per-tenant storage
 backends or databases (rungs 4/6 — a dedicated deployment is the answer) ·
-plans, invoicing, payments (fork product) · schema-per-tenant and cell
-tooling.
+schema-per-tenant and cell tooling. (Plans and payments were listed here as
+fork product until D1 moved the mechanism into the platform: see principle 8.)

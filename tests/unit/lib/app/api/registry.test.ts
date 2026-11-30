@@ -137,6 +137,8 @@ const APP_ROUTE_DIRS = [
 /** Sunrise's route directories under `app/api/v1/`, which are not the app's to declare. */
 const CORE_ROUTE_DIRS = [
   'admin',
+  // An org's plan, checkout and the provider's webhook (Sunrise 0.22.0, §139).
+  'billing',
   'chat',
   'contact',
   'embed',

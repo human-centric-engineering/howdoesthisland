@@ -23,25 +23,32 @@ the per-admin export sub-cap noted below.
 
 ## Who may call what
 
-| Route                                       | Guard           | Admitted                                                                                                                                               |
-| ------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/orgs`                          | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                      |
-| `POST /api/v1/orgs/switch`                  | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                              |
-| `GET /api/v1/orgs/[id]`                     | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                         |
-| `GET/POST /api/v1/orgs/[id]/members`        | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people). |
-| `PATCH/DELETE …/members/[userId]`           | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                     |
-| `PUT /api/v1/orgs/[id]/locale`              | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
-| `GET /api/v1/orgs/[id]/audit-log`           | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
-| `POST /api/v1/orgs/[id]/invitations`        | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
-| `POST /api/v1/invitations/accept`           | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
-| `POST /api/v1/invitations/decline`          | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
-| `GET/POST /api/v1/admin/orgs`               | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET /api/v1/admin/orgs/[id]/export`        | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                    |
-| `GET/PUT /api/v1/admin/orgs/[id]/providers` | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PUT /api/v1/admin/orgs/[id]/privacy`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE …/orgs/[id]/entitlements` | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH …/orgs/[id]/meters`              | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| Route                                        | Guard           | Admitted                                                                                                                                               |
+| -------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/orgs`                           | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                      |
+| `POST /api/v1/orgs/switch`                   | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                              |
+| `GET /api/v1/orgs/[id]`                      | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                         |
+| `GET/POST /api/v1/orgs/[id]/members`         | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people). |
+| `PATCH/DELETE …/members/[userId]`            | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                     |
+| `PUT …/members/[userId]/tiers`               | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                   |
+| `PUT /api/v1/orgs/[id]/locale`               | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
+| `GET /api/v1/orgs/[id]/audit-log`            | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
+| `POST /api/v1/orgs/[id]/invitations`         | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
+| `POST /api/v1/invitations/accept`            | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
+| `POST /api/v1/invitations/decline`           | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
+| `GET/POST /api/v1/admin/orgs`                | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET /api/v1/admin/orgs/[id]/export`         | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                    |
+| `GET/PUT /api/v1/admin/orgs/[id]/providers`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PUT /api/v1/admin/orgs/[id]/privacy`    | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH/DELETE …/orgs/[id]/entitlements`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH …/orgs/[id]/meters`               | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH …/orgs/[id]/plan`                 | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET /api/v1/orgs/[id]/billing`              | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
+| `POST /api/v1/orgs/[id]/billing/checkout`    | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
+| `POST /api/v1/orgs/[id]/billing/portal`      | `withAuth`      | As above.                                                                                                                                              |
+| `POST /api/v1/orgs/[id]/billing/signup-plan` | `withAuth`      | As above.                                                                                                                                              |
+| `POST /api/v1/billing/webhook/[provider]`    | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
 
 "While acting in it" is t-671's rule: the policy compares the org the guard
 _entered_ for the request — the session's active org, or the proxy's
@@ -214,12 +221,20 @@ GET /api/v1/orgs/[id]/members
         "email": "jane@acme.example",
         "image": null,
         "role": "OWNER",
+        "tiers": [],
         "joinedAt": "…"
       }
-    ]
+    ],
+    "grantableTiers": [{ "name": "media", "label": "Media library", "description": "…" }]
   }
 }
 ```
+
+- `tiers`: the named tiers the member's grant lists (t-1123), empty for none.
+- `grantableTiers`: the tiers an org admin may grant here, in registration
+  order, named in the viewer's language. Empty unless the app registered a
+  grantable tier, and always empty for the install org. See
+  [Granting named tiers](../auth/authorization.md#granting-named-tiers).
 
 ### Add a member
 
@@ -242,6 +257,15 @@ POST /api/v1/orgs/[id]/members
   included, does), when the caller holds owner standing. `OWNER` needs OWNER
   standing.
   On the install org a `role` is refused: roles there follow the platform role.
+- `tiers`: optional, named tiers granted with the membership (t-1123). Refused
+  beside a `role` other than `MEMBER` (`409 GRANT_NEEDS_MEMBER`) and on the
+  install org (`400 INSTALL_ORG_MEMBERSHIP`); each must be grantable
+  (`400 TIER_NOT_GRANTABLE` otherwise, and always at `single`). All before
+  anything is written. With no `role`, a newcomer whose role is decided for
+  them takes no grant, because that role already opens every tier: one the
+  first-owner bootstrap makes `OWNER`, or one a surviving signup record (t-838)
+  places at `ADMIN`. The add still succeeds, and the response's `tiers` is
+  `[]` (t-1126). Check `tiers` rather than assume what was asked was written.
 
 Adding by id enrols the user without asking them — it mirrors the platform
 admin naming an owner at creation, and the org's administrators already see
@@ -250,7 +274,10 @@ the roster. The consenting path is an invitation, which the invitee accepts:
 `POST /api/v1/users/invite` with `orgId`. The `404` for an unknown id confirms
 only that a cuid — unguessable — does not name a user.
 
-**Response** (201 Created): the membership row.
+**Response** (201 Created): the membership row (`id`, `orgId`, `userId`,
+`role`, `createdAt`, `updatedAt`) and `tiers`: the named tiers its grant lists
+once the add commits. That is the tiers written, `[]` when none were (above), or
+for a healed `MEMBER` with no `tiers` asked, the grant the heal wrote.
 
 **Error Responses**: `400` with code `INSTALL_ORG_MEMBERSHIP` (a role on the
 install org) · `403 OWNER_STANDING` · `403 FORBIDDEN` with
@@ -281,18 +308,24 @@ it. See [identity.md](../tenancy/identity.md#accepting-as-an-existing-account).
 **Request Body** (`inviteOrgMemberSchema`):
 
 ```json
-{ "name": "Ada", "email": "ada@example.com", "orgRole": "ADMIN" }
+{ "name": "Ada", "email": "ada@example.com", "orgRole": "MEMBER", "tiers": ["media"] }
 ```
 
 - `orgRole`: optional, default `MEMBER` on acceptance. `OWNER` needs OWNER
   standing.
+- `tiers`: optional, named tiers a `MEMBER` invitation grants (t-1123),
+  written as the membership's grant when it is accepted. Refused beside
+  another role (`409 GRANT_NEEDS_MEMBER`) and for a tier that is not
+  grantable (`400 TIER_NOT_GRANTABLE`). A resend that names none keeps the
+  pending invitation's that are still grantable, and drops them if the
+  resend moves the invitation to another role.
 - No platform `role` and no `orgId`. A `role` key is dropped.
 - `?resend=true` re-issues this org's pending invitation. It keeps the
   pending `orgRole` unless the body names one. Replacing a pending `OWNER`
   invitation needs OWNER standing, whatever role the body sends.
 
 **Response** (201 Created): `{ message, invitation: { email, name, orgId,
-orgRole, invitedAt, expiresAt }, emailStatus }`. That is the platform route's
+orgRole, tiers, invitedAt, expiresAt }, emailStatus }`. That is the platform route's
 shape without `role` and **without `link`**. The token in the link is all
 `accept-invite` asks for before it creates a verified account with a
 password the caller chooses. An inviter who held it could therefore open an
@@ -311,6 +344,26 @@ seat; a resend and a platform admin are not refused) ·
 platform invitation for this email is pending, carrying a platform role or
 naming no org, or one this route cannot read; it is left untouched and not
 named) · `429` (invite sub-cap).
+
+### A member's console access (named tiers)
+
+```
+PUT /api/v1/orgs/[id]/members/[userId]/tiers    { "tiers": ["media", "brand"] }
+```
+
+Sets the named tiers a MEMBER holds in the org (t-1123): the grant lists
+exactly these, in registration order. `[]` removes it. Same admission as the
+members routes; an ADMIN may set it, since every named tier is narrower than
+their role. Browser session only. See
+[Granting named tiers](../auth/authorization.md#granting-named-tiers).
+
+**Response** (200 OK): `{ orgId, userId, tiers }`.
+
+**Error Responses**: `400` validation (not a list of tier names) ·
+`400 INSTALL_ORG_MEMBERSHIP` · `400 TIER_NOT_GRANTABLE` (names each) ·
+`404 NOT_A_MEMBER` · `409 GRANT_NEEDS_MEMBER` (the member is an OWNER or
+ADMIN, whose role already opens every tier). A role change away from MEMBER
+deletes the grant.
 
 ### Accept or decline an invitation
 
@@ -662,13 +715,185 @@ write from a customer's org at `multi`, with
 `409 CONFLICT` (another write to the org's settings landed at the same time;
 nothing was written, so retry).
 
+### An org's billing plan
+
+```
+GET   /api/v1/admin/orgs/[id]/plan
+PATCH /api/v1/admin/orgs/[id]/plan
+```
+
+The plans the app registers in `lib/app/billing.ts`, and which one the org is
+on (§139 t-1093, [Billing](../billing/billing.md#plans)). A `PATCH` takes
+`{ planKey: string | null }`: a plan key puts the org on that plan and writes
+what the plan decides to its switches, meter limits and AI budget; `null`
+takes it off its hand-assigned plan and leaves those as they are. Assigning a
+plan that is fully applied writes nothing. Each assignment that changes
+something writes an `org.plan.assign` audit row with the plan before and
+after, and each slice the plan changed (`switches`, `meterLimits`,
+`monthlyBudgetUsd`) before and after. At `multi` the write comes only from the
+install org or an unbound admin API key, as for the switches.
+
+Both return `{ orgId, enabled, multiTenant, registrationFailed, mayChange,
+plans, fallbackPlanKey, subscription }`. `enabled` is true at `multi` with at
+least one plan registered. Each plan is `{ key, label, description, priced,
+switches, meterLimits, aiBudgetUsd, decidesAiBudget }`. `subscription` is
+`null` or `{ planKey, provider, providerManaged, status, periodStart,
+periodEnd, planAppliedAt, updatedAt }`; `planAppliedAt` is `null` when the
+plan's write did not finish, which assigning it again finishes.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a plan key
+nothing registers) · `403 FORBIDDEN` (a write from a customer's org at
+`multi`, with `details.reason: shared_settings_install_org_only`) ·
+`404 ORG_NOT_FOUND` · `409 CONFLICT` (`details.reason: billing_off` when plans
+do not apply on this install; `provider_managed` when a provider subscription
+that has not ended decides the org's plan; or, with no reason, another write
+to the org's settings landed at the same time, so assign the plan again).
+
+### An org's billing, for its own admins
+
+```
+GET /api/v1/orgs/[id]/billing
+```
+
+What the console's billing page renders, in one call (§139 t-1095,
+[Billing](../billing/billing.md#the-billing-page)):
+
+```json
+{
+  "orgId": "…",
+  "plan": { "key": "pro", "label": "Pro", "description": "…" },
+  "subscription": {
+    "status": "ACTIVE",
+    "providerManaged": true,
+    "elsewhere": false,
+    "assignedByHand": false,
+    "cancelAtPeriodEnd": false,
+    "periodStart": "2026-11-01T00:00:00.000Z",
+    "periodEnd": "2026-12-01T00:00:00.000Z"
+  },
+  "usage": [
+    {
+      "key": "seats",
+      "label": "Seats",
+      "description": "…",
+      "period": "standing",
+      "limit": 10,
+      "used": 3,
+      "countFailed": false
+    }
+  ],
+  "plans": [{ "key": "pro", "label": "Pro", "description": "…", "current": true }],
+  "signupPlan": null,
+  "mayChange": true,
+  "portalAvailable": true,
+  "customerElsewhere": false,
+  "installOrg": false
+}
+```
+
+- `plan` is `null` with no plan; its `label` is `null` for a key the app no
+  longer registers.
+- `subscription` is `null` when there is none to show: no record, or one
+  naming no plan that the provider never wrote to (a first checkout that was
+  abandoned, or a plan staff removed). `elsewhere` means the live
+  subscription is at a provider other than this install's, so neither the
+  portal nor a checkout can reach it. `assignedByHand` means platform staff
+  set the plan, with no provider subscription behind it.
+- `usage` is every meter's count and limit (`limit: null` is no limit), or
+  `null` when the counts could not be read. A failed usage read is logged and
+  answers `usage: null`; the rest of the billing still reads.
+- `customerElsewhere` means the org's customer is at a provider this install
+  no longer uses, so its payments cannot be managed here, even after that
+  subscription has ended.
+- `plans` holds only plans with a price.
+- `signupPlan` is the paid plan the org's signup chose, `{ key, label }`,
+  while it waits for its checkout (§139 t-1096), else `null`; never while the
+  org has a provider subscription.
+- `mayChange` is true for the org's OWNER acting in it, in a browser session:
+  the caller the checkout and portal routes accept.
+- `portalAvailable` means the org has a customer at this install's provider
+  and a subscription to show. A customer linked by a checkout that was never
+  paid is not enough.
+
+**Error Responses**: `403 FORBIDDEN` (not the org's OWNER or ADMIN acting in
+it, or no such org) · `409 CONFLICT` with `details.reason: billing_off`.
+
+### Pay for a plan: checkout and the portal
+
+```
+POST /api/v1/orgs/[id]/billing/checkout   { "planKey": "pro" }
+POST /api/v1/orgs/[id]/billing/portal
+```
+
+Both answer `{ url }` on the payment provider's own pages, and the browser
+goes there; the provider sends it back to `/admin/billing`, the billing page
+(§139 t-1094, [Billing](../billing/billing.md#what-t-1094-built)). Checkout creates the
+org's customer at the provider on first use. It does not put the org on the
+plan: the webhook does, from the subscription the provider holds. Each
+checkout started writes an `org.billing.checkout` audit row.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a plan key
+nothing registers) · `403 FORBIDDEN` (not the org's OWNER acting in it, an
+API key, a support session) · `404 ORG_NOT_FOUND` · `409 CONFLICT` with
+`details.reason`: `billing_off`; `not_purchasable` (the plan has no price);
+`price_missing` (the provider has no active price with the plan's lookup
+key); `already_subscribed` (the org has a live subscription: change plan in
+the portal); `no_customer` (portal only: the org has never been through a
+checkout); `install_org`.
+
+### The plan chosen at signup
+
+```
+POST   /api/v1/orgs/[id]/billing/signup-plan
+DELETE /api/v1/orgs/[id]/billing/signup-plan
+```
+
+The plan the org's signup link named, while it waits
+(`Org.settings.signupPlan`, §139 t-1096,
+[Billing](../billing/billing.md#choosing-a-plan-at-signup)). `POST` (no body)
+takes it up:
+
+| Answer                                  | When                                                                                                                    |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `{ outcome: 'checkout', planKey, url }` | A paid plan: the browser goes to `url`, as for checkout. The plan stays waiting until a subscription starts             |
+| `{ outcome: 'applied', planKey }`       | A free plan, now applied (`org.plan.assign`), the org's setup being finished                                            |
+| `{ outcome: 'dropped', planKey }`       | The app no longer registers it, or no longer offers it at signup                                                        |
+| `{ outcome: 'none' }`                   | Nothing waiting, the org's setup not finished, or the org already has a subscription (one never paid leaves it waiting) |
+
+`DELETE` removes it, when the owner chooses a different plan: `{ removed:
+planKey | null }`, audited as `org.billing.signup_plan.dismiss`.
+
+A signup that chose a paid plan goes on to `/admin/billing?signup=plan`, which
+calls `POST`; while the plan waits, the billing read answers it as
+`signupPlan` and the page offers both. A checkout started writes an
+`org.billing.checkout` audit row with `metadata.source: 'signup'`.
+
+**Error Responses**: as checkout: `403 FORBIDDEN` (not the org's OWNER acting
+in it) · `409 CONFLICT` with `details.reason`: `billing_off`,
+`price_missing`, `already_subscribed`, `install_org`.
+
+### The billing webhook
+
+```
+POST /api/v1/billing/webhook/[provider]
+```
+
+Where the payment provider sends its events: `/api/v1/billing/webhook/stripe`.
+No session or key; the signature over the raw body is checked before anything
+is read. `404` while billing is off or for another provider, `400` on a bad
+signature, `413` over 512 KB, `200` once handled (including a replay), `500`
+on anything else, which the provider retries. See
+[Webhooks](../billing/billing.md#webhooks).
+
 ### Erase an org
 
 ```
 DELETE /api/v1/admin/orgs/[id]
 ```
 
-Calls `eraseOrg()` — see [Org Erasure](../privacy/org-erasure.md). The org,
+Calls `eraseOrg()` — see [Org Erasure](../privacy/org-erasure.md). With
+billing on, the org's live subscriptions are cancelled at the payment provider
+first, and a refusal there erases nothing. The org,
 its memberships, its credentials and its pending invitations go; its members'
 accounts stay. After the transaction commits, the org's storage prefix
 (`orgs/{id}/`) is deleted, best-effort: `storageSwept` is `true` when that
@@ -686,12 +911,17 @@ when no storage is configured.
     "members": 3,
     "pendingInvitations": 0,
     "sessionsCleared": 2,
-    "storageSwept": true
+    "storageSwept": true,
+    "subscriptionsCancelled": 0
   }
 }
 ```
 
-**Error Responses**: `400 INSTALL_ORG_IMMUTABLE` · `404 ORG_NOT_FOUND`.
+**Error Responses**: `400 INSTALL_ORG_IMMUTABLE` · `404 ORG_NOT_FOUND` ·
+`409 BILLING_NOT_CANCELLED` (the org has a subscription that has not ended,
+at a payment provider that is not switched on; switch billing back on and
+erase again) · `500` when the provider refuses a cancellation (nothing was
+erased; erase again).
 
 ## Related Documentation
 

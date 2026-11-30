@@ -37,8 +37,10 @@ item (t-1034) and how a surface looks to an org without it (t-1053), and
 | Key format                         | `ENTITLEMENT_KEY_PATTERN` in `lib/validations/tenancy.ts`: `lead_gen`, not `Lead-Gen`                                                         |
 | Register a meter                   | `registerMeter({ key, label, period, count })` in the same `initAppEntitlements()`                                                            |
 | May this org add one more?         | `checkMeterQuota(orgId, key)`, `lib/tenancy/meters.ts` → `{ allowed, used, limit, label, window }`                                            |
+| Count one in a window you name     | `countMeterWithin(orgId, key, { from, to })`, `lib/tenancy/meters.ts`; throws rather than failing open (billing, §139 t-1097)                 |
 | Set limits from your own code      | `writeOrgMeterLimits(orgId, { key: n \| null })`, `lib/tenancy/org-settings.ts`                                                               |
 | Read / set limits over HTTP        | `GET` / `PATCH /api/v1/admin/orgs/[id]/meters`; the **Limits** section on `/admin/orgs/[id]`                                                  |
+| Name a set of them (a plan)        | `registerPlan()` in `lib/app/billing.ts`; see [Billing](../billing/billing.md#plans)                                                          |
 
 ### Anti-patterns
 
@@ -216,6 +218,9 @@ registerEntitlementSwitch({
 - **`upgradeUrl`**: a path on this site starting `/`, or an `https://`
   address. The 403 carries it as `details.upgradeUrl`
   (`switchUpgradeUrl(key)` reads it), and the locked item and page link to it.
+  Left out while billing is on, the link is the console's billing page,
+  `/admin/billing`, for the org's OWNER and ADMIN; a named-tier holder gets
+  none ([Billing](../billing/billing.md#the-billing-page)).
 
 Each is optional and works without the others: a switch that hides can still
 give a refusal message and an upgrade link on its 403. A value that is not one
@@ -412,6 +417,41 @@ request is narrowed to that member's own rows, so without both the count above
 would read another org's conversations through the wrong org, or count only
 the asker's. A meter is an org-wide total that returns a number.
 
+### The AI budget window
+
+An org's AI budget (`quotas.monthlyBudgetUsd`, §110) counts over the UTC
+calendar month unless the app says otherwise. Register one window function
+beside the meters, and the spend caps sum each org's spend over the window it
+answers (t-1150):
+
+```ts
+// lib/app/entitlements.ts
+export function initAppEntitlements(): void {
+  registerOrgBudgetWindow(async ({ orgId, now }) => {
+    const trial = await trialWindowFor(orgId, now); // the app's own record
+    return trial ?? calendarMonth(now);
+  });
+}
+```
+
+- **One function answers for every org.** Return the calendar month for an org
+  whose budget should stay monthly.
+- **Give it fixed boundaries**: a trial's dates, a billing cycle. A window
+  that moves with `now` (the last 30 days) misses both caches, so every paid
+  AI call would run it and sum the org's spend again.
+- **Return the window that contains `now`**, `from` inclusive and `to`
+  exclusive. A window that has ended, a throw, or an answer that is not a
+  window is logged and that org counts over the calendar month, so a broken
+  window never lifts a cap.
+- **It runs as the org it answers for, and across its owners**, whoever asks,
+  as a meter's `period` does, so its read of the org's own record is never
+  hidden by the caller's org.
+- **The answer is cached per org for 30 seconds**, and asked again once `now`
+  passes its end.
+- It runs inside the spend gate, before paid AI calls, so keep it to one
+  indexed read. The global cap stays monthly. See
+  [Costs → Per-org monthly budget cap](../admin/orchestration-costs.md#per-org-monthly-budget-cap).
+
 ### Seats
 
 Seats are the platform's own meter, because the platform owns the ways a
@@ -459,6 +499,27 @@ seat already counted. So an app's count keeps two rules:
 - **Platform staff take no seat.** Staff are never refused, and an
   invitation to a staff account is not checked, so a count that included
   them could pass the limit with no refusal.
+
+### Subdomains
+
+The platform's other meter, `subdomains` (§140 t-1136): the names an org
+holds on the install's parent domain, live or awaiting review. It differs
+from every other meter in two ways, and both stay the platform's when an app
+registers `subdomains` with its own count:
+
+- **With no limit set the limit is one** (`SUBDOMAINS_DEFAULT_LIMIT`), not
+  "no cap". A self-serve org must not be able to take many names. Every
+  reader applies it (`defaultMeterLimit()`): the admin page, the billing
+  summary and `checkMeterQuota()` all show one, and clearing the limit there
+  puts it back to one.
+- **The claim is exact and fails closed.** The count and the claim run in one
+  SERIALIZABLE transaction (`lib/tenancy/subdomains.ts`), and a limit or count
+  that cannot be read refuses the claim. Names are scarce and unique; a usage
+  cap is neither.
+
+The same limit caps the names an org has released and may still take back,
+so a release past it is refused. See
+[`domains.md`](./domains.md#several-subdomains-per-org-one-primary).
 
 ### What is stored, and how it fails
 
@@ -511,9 +572,15 @@ names, not personal data.
 
 - **Metering what was used.** A meter counts on demand from the app's own
   tables; nothing records usage events, and nothing resets at a period's end.
-- **A new org's starting switches.** No hook runs when an org is created yet;
-  that is §134's org-created seam.
-- **Billing.** Plans that write these switches, and payment, are §139.
+- **A new org's starting switches.** Not set here. An app sets them from an
+  org-created hook, registered from `lib/app/org-created.ts` with
+  `registerOrgCreatedHook()` (`lib/tenancy/org-created-hooks.ts`, §134), which runs for every new org however it is made, by calling
+  `setOrgSwitches()`.
+- **Plans and billing.** A plan, registered in `lib/app/billing.ts`, names a
+  set of these switches, limits and an AI budget, and assigning one writes
+  them through `setOrgSwitches()`, `writeOrgMeterLimits()` and
+  `updateOrgQuotas()` (§139 t-1093). Payment is the rest of §139:
+  [`../billing/billing.md`](../billing/billing.md).
 
 ## Related
 

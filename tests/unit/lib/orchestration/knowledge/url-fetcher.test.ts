@@ -332,6 +332,60 @@ describe('fetchDocumentFromUrl', () => {
     expect(result.fileName).toBe('guide.md');
   });
 
+  // #1214 — a dot in the last path segment is not a file extension
+  it('derives .html from text/html when the last path segment contains a dot', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse({ contentType: 'text/html' }) as unknown as Response
+    );
+
+    const result = await fetchDocumentFromUrl('https://example.com/docs/phones.agentMessages');
+
+    expect(result.fileName).toBe('phones.agentMessages.html');
+  });
+
+  it('derives .html from text/html for a version-style segment such as /v2.1', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse({ contentType: 'text/html' }) as unknown as Response
+    );
+
+    const result = await fetchDocumentFromUrl('https://example.com/api/v2.1');
+
+    expect(result.fileName).toBe('v2.1.html');
+  });
+
+  it('falls back to .txt for an unmapped text/* type when the last segment contains a dot', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse({ contentType: 'text/x-unmapped' }) as unknown as Response
+    );
+
+    const result = await fetchDocumentFromUrl('https://example.com/api/phones.agentMessages');
+
+    expect(result.fileName).toBe('phones.agentMessages.txt');
+  });
+
+  it('keeps a supported URL extension even when the content-type maps elsewhere', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse({ contentType: 'text/html' }) as unknown as Response
+    );
+
+    const result = await fetchDocumentFromUrl('https://example.com/notes/guide.md');
+
+    expect(result.fileName).toBe('guide.md');
+  });
+
+  it('imports an unsupported extension served as text/plain as text (widened by #1214)', async () => {
+    // Before #1214 this was refused as `Unsupported file type ".js"`. The
+    // content type now decides, and the file is read as plain text: nothing
+    // executes it, it is chunked like any other .txt.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse({ contentType: 'text/plain' }) as unknown as Response
+    );
+
+    const result = await fetchDocumentFromUrl('https://example.com/static/payload.js');
+
+    expect(result.fileName).toBe('payload.js.txt');
+  });
+
   // ── Unsupported extension / type ────────────────────────────────────────
 
   it('throws when URL has unsupported extension (.exe)', async () => {

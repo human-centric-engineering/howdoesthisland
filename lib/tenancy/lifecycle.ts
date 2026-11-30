@@ -52,6 +52,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { isUniqueViolationOn, UNIQUE_CONSTRAINTS } from '@/lib/db/unique-violation';
+import { isSerializableConflict } from '@/lib/db/serializable-conflict';
 import { logger } from '@/lib/logging';
 import { APIError } from '@/lib/api/errors';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
@@ -75,8 +76,10 @@ import {
   orgCreatedSettings,
   ORG_AWAITING_FOUNDER_KEY,
   ORG_AWAITING_ONBOARDING_KEY,
+  ORG_SIGNUP_PLAN_KEY,
   type OrgCreatedSource,
 } from '@/lib/tenancy/org-settings';
+import { applyFreeSignupPlan } from '@/lib/billing/signup-plan';
 import { orgCreatedHookKeys, runOrgCreatedHooks } from '@/lib/tenancy/org-created-hooks';
 import { invitationTakesSeat, refuseOverSeatsLimit } from '@/lib/tenancy/meters';
 import { pendingInvitationsFor } from '@/lib/utils/invitation-token';
@@ -86,6 +89,8 @@ import {
   type OrgRole,
   type OrgStatus,
 } from '@/lib/tenancy/roles';
+import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
+import { liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 
 /**
  * The delegates this module touches. Includes `$transaction`, so a
@@ -108,7 +113,9 @@ export type OrgLifecycleErrorCode =
   | 'ALREADY_MEMBER'
   | 'NOT_A_MEMBER'
   | 'OWNER_STANDING'
-  | 'ORG_NOT_ACTIVE';
+  | 'ORG_NOT_ACTIVE'
+  | 'TIER_NOT_GRANTABLE'
+  | 'GRANT_NEEDS_MEMBER';
 
 const STATUS_FOR: Record<OrgLifecycleErrorCode, number> = {
   ORG_NOT_FOUND: 404,
@@ -121,6 +128,8 @@ const STATUS_FOR: Record<OrgLifecycleErrorCode, number> = {
   NOT_A_MEMBER: 404,
   OWNER_STANDING: 403,
   ORG_NOT_ACTIVE: 400,
+  TIER_NOT_GRANTABLE: 400,
+  GRANT_NEEDS_MEMBER: 409,
 };
 
 /**
@@ -330,15 +339,18 @@ export async function createOrg(
  * tells it from a live org that has lost its members: it never had one.
  */
 export async function createSignupOrg(
-  input: { slug: string; name: string },
+  input: { slug: string; name: string; signupPlanKey?: string | null },
   db: LifecycleDb = prisma
 ): Promise<OrgRecord> {
   await requireSlugFree(input.slug, null, db);
   const settings = {
     ...orgCreatedSettings(orgCreatedHookKeys(), 'signup'),
     [ORG_AWAITING_FOUNDER_KEY]: true,
+    // The plan the signup link chose, already checked against the registered
+    // plans; taken up once the founder can act (§139 t-1096).
+    ...(input.signupPlanKey ? { [ORG_SIGNUP_PLAN_KEY]: input.signupPlanKey } : {}),
   };
-  const org = await insertOrg(input, settings, null, db);
+  const org = await insertOrg({ slug: input.slug, name: input.name }, settings, null, db);
   logger.info('Org created for a signup, awaiting its founder', {
     orgId: org.id,
     slug: org.slug,
@@ -365,7 +377,14 @@ export async function createSignupOrg(
  */
 export async function completeSignupOrg(orgId: string, ownerUserId: string): Promise<void> {
   logger.info('Signup org founded', { orgId, ownerUserId });
-  const setUp = () => setUpCreatedOrg(orgId, ownerUserId);
+  // A free plan the signup chose goes on once the app's setup is done, so a
+  // default its org-created hook writes does not replace it; one a hook still
+  // owed holds back is applied by the `signupPlans` sweep (§139 t-1096). A
+  // paid one is the founder's to start: the signup goes on to its checkout.
+  const setUp = async () => {
+    await setUpCreatedOrg(orgId, ownerUserId);
+    await applyFreeSignupPlan(orgId, ownerUserId, { fromSetup: true });
+  };
   await (isMultiTenant() ? runAsOrg(orgId, setUp, { source: 'job' }) : setUp());
 }
 
@@ -603,6 +622,13 @@ export async function updateOrgReportingPrevious(
     throw err;
   });
 
+  // A suspended org's names stop resolving, and a reinstated org's start
+  // again, at once in this process; every other within the host cache's TTL
+  // (§140 t-1138).
+  if (patch.status !== undefined && patch.status !== current.status) {
+    for (const name of await liveSubdomainNamesOf(orgId)) forgetSubdomainHost(name);
+  }
+
   logger.info('Org updated', {
     orgId,
     changes: Object.keys(patch),
@@ -650,9 +676,30 @@ export async function addMember(
   role: OrgRole | undefined,
   actor: MembershipActor,
   db: LifecycleDb = prisma,
-  options: { seatHeld?: boolean } = {}
-): Promise<MembershipRecord> {
+  options: { seatHeld?: boolean; tiers?: readonly string[] } = {}
+): Promise<MembershipRecord & { tiers: string[] }> {
   if (role === ORG_OWNER_ROLE) requireOwnerStanding(actor, 'add a member as an owner');
+  // Tiers widen a MEMBER only (t-1123): asked beside another role, or in the
+  // install org, they are refused, as the invite route and setMemberTiers
+  // refuse them, rather than dropped. With no role asked, the first-owner
+  // bootstrap may still make the newcomer OWNER, or a healed signup record
+  // ADMIN; their role then opens every tier, the grant is not written, and
+  // the answer's `tiers` says so (`[]`) rather than read as granted (t-1126).
+  if ((options.tiers?.length ?? 0) > 0) {
+    if (orgId === INSTALL_ORG_ID) {
+      throw new OrgLifecycleError(
+        'INSTALL_ORG_MEMBERSHIP',
+        'Tiers cannot be granted in the install organisation'
+      );
+    }
+    if (role !== undefined && role !== DEFAULT_ORG_ROLE) {
+      throw new OrgLifecycleError(
+        'GRANT_NEEDS_MEMBER',
+        'Only a member can be granted tiers; owners and admins already open every one'
+      );
+    }
+  }
+  const tiers = await checkGrantableTiers(options.tiers ?? []);
   await requireOrg(orgId, db);
   const user = await requireManageableUser(userId, db);
 
@@ -691,33 +738,83 @@ export async function addMember(
 
   // Placed by hand: a signup record that survived a failed write is paid and
   // cleared first (t-838), in the same transaction.
+  //
+  // Writing tiers reads the role and then writes the grant beside it, so that
+  // transaction runs SERIALIZABLE, as `changeMemberRole` and `setMemberTiers`
+  // do: a concurrent move off MEMBER (which deletes grants) would otherwise
+  // land between the two and leave a grant beside an ADMIN, handed back on a
+  // later demotion (t-1127). Without tiers there is no such pair to guard.
+  // SERIALIZABLE answers a clash by failing one side (P2034); that side is
+  // re-run from the top, so it reads what the other committed, rather than
+  // answering a person adding a member or accepting an invitation with a 500.
   let healedSignupOrg: string | null = null;
-  const membership = await db.$transaction(async (tx) => {
-    healedSignupOrg = await healSignupRecord(userId, tx);
-    // The record may have named this very org, in which case it is now written
-    // — with the role the invitation gave. A role the caller asked for wins
-    // over it (review round 3); with none asked, the invitation's stands.
-    const healed = await tx.orgMembership.findUnique({
-      where: { orgId_userId: { orgId, userId } },
-      select: membershipSelect,
-    });
-    if (!healed) {
-      return tx.orgMembership.create({
-        data: { orgId, userId, role: effectiveRole },
-        select: membershipSelect,
-      });
-    }
-    if (role === undefined || healed.role === effectiveRole) return healed;
-    return tx.orgMembership.update({
-      where: { orgId_userId: { orgId, userId } },
-      data: { role: effectiveRole },
-      select: membershipSelect,
-    });
-  });
+  const attempt = () =>
+    db.$transaction(
+      async (tx) => {
+        healedSignupOrg = await healSignupRecord(userId, tx);
+        // The record may have named this very org, in which case it is now written
+        // — with the role the invitation gave. A role the caller asked for wins
+        // over it (review round 3); with none asked, the invitation's stands.
+        const healedRow = await tx.orgMembership.findUnique({
+          where: { orgId_userId: { orgId, userId } },
+          select: { ...membershipSelect, grant: { select: { tiers: true } } },
+        });
+        let written: MembershipRecord;
+        // What the membership's grant lists once this transaction commits.
+        let held: string[] = [];
+        if (!healedRow) {
+          written = await tx.orgMembership.create({
+            data: { orgId, userId, role: effectiveRole },
+            select: membershipSelect,
+          });
+        } else if (role === undefined || healedRow.role === effectiveRole) {
+          const { grant, ...healed } = healedRow;
+          written = healed;
+          held = grant?.tiers ?? [];
+        } else {
+          written = await tx.orgMembership.update({
+            where: { orgId_userId: { orgId, userId } },
+            data: { role: effectiveRole },
+            select: membershipSelect,
+          });
+          // The healed membership's role changed: a grant the heal wrote beside a
+          // MEMBER goes when the role leaves MEMBER, as in `changeMemberRole`, so
+          // a later demotion cannot bring it back.
+          if (written.role !== DEFAULT_ORG_ROLE) {
+            await tx.orgMembershipGrant.deleteMany({ where: { membershipId: written.id } });
+          }
+        }
+        // The tiers the caller granted (t-1123), in the same transaction, beside
+        // a MEMBER only: a membership that became an OWNER by the first-owner
+        // bootstrap takes none. A grant the heal already wrote is replaced.
+        if (tiers.length > 0 && orgId !== INSTALL_ORG_ID && written.role === DEFAULT_ORG_ROLE) {
+          await writeGrant(tx, written.id, tiers);
+          held = tiers;
+        }
+        return { ...written, tiers: held };
+      },
+      tiers.length > 0 ? SERIALIZABLE : undefined
+    );
+  const membership = await retryingConflicts(attempt);
 
   setUpHealedSignupOrg(healedSignupOrg, userId);
-  logger.info('Org member added', { orgId, userId, role: membership.role });
+  // Logged by each caller, which knows what the add was (t-1128): the members
+  // route with the actor, an accepted invitation as an acceptance.
   return membership;
+}
+
+/** How many times a write is tried when SERIALIZABLE fails it (P2034). */
+const CONFLICT_ATTEMPTS = 3;
+
+/** `run`, re-run from the top when SERIALIZABLE fails it (P2034), up to {@link CONFLICT_ATTEMPTS} times. */
+async function retryingConflicts<T>(run: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isSerializableConflict(error) || tries >= CONFLICT_ATTEMPTS) throw error;
+    }
+  }
 }
 
 /**
@@ -829,15 +926,115 @@ export async function changeMemberRole(
       }
     }
 
-    return tx.orgMembership.update({
+    const changed = await tx.orgMembership.update({
       where: { orgId_userId: { orgId, userId } },
       data: { role },
       select: membershipSelect,
     });
+    // A grant widens a MEMBER only (t-1123). Cleared when the role leaves
+    // MEMBER, not kept inert: a later demotion back to MEMBER would otherwise
+    // quietly hand back tiers granted long before.
+    if (role !== DEFAULT_ORG_ROLE) {
+      await tx.orgMembershipGrant.deleteMany({ where: { membershipId: changed.id } });
+    }
+    return changed;
   }, SERIALIZABLE);
 
-  logger.info('Org member role changed', { orgId, userId, role });
+  // Logged by the route, which knows the actor (t-1128): a second line here
+  // counted every change twice. Its only caller is that route.
   return updated;
+}
+
+/** A member's granted tiers, as {@link setMemberTiers} answers. */
+export interface MemberTiersRecord {
+  orgId: string;
+  userId: string;
+  tiers: string[];
+}
+
+/**
+ * Set the named tiers a MEMBER holds in the org (t-1123): their grant lists
+ * exactly `tiers`, in registration order. An empty list removes the grant.
+ *
+ * Refused: the install org (`INSTALL_ORG_MEMBERSHIP`, its roles follow the
+ * platform role); someone not a member (`NOT_A_MEMBER`, 404); a member who
+ * is not a MEMBER (`GRANT_NEEDS_MEMBER`, 409), because their role already
+ * opens every named tier and a grant widens a MEMBER only; and any tier that
+ * is not registered and grantable (`TIER_NOT_GRANTABLE`, 400, naming them),
+ * rather than writing the rest.
+ *
+ * Who may set it is the route's admission: an org OWNER or ADMIN, or a
+ * platform admin. An ADMIN may grant tiers to anyone, as they may invite:
+ * every named tier is narrower than their own role.
+ */
+export async function setMemberTiers(
+  orgId: string,
+  userId: string,
+  tiers: readonly string[],
+  db: Pick<PrismaClient, 'orgMembership' | '$transaction'> = prisma
+): Promise<MemberTiersRecord> {
+  if (orgId === INSTALL_ORG_ID) {
+    throw new OrgLifecycleError(
+      'INSTALL_ORG_MEMBERSHIP',
+      'Tiers cannot be granted in the install organisation'
+    );
+  }
+  const granted = await checkGrantableTiers(tiers);
+
+  await db.$transaction(async (tx) => {
+    const membership = await tx.orgMembership.findUnique({
+      where: { orgId_userId: { orgId, userId } },
+      select: { id: true, role: true },
+    });
+    if (!membership) throw new OrgLifecycleError('NOT_A_MEMBER', 'Member not found');
+    if (granted.length === 0) {
+      await tx.orgMembershipGrant.deleteMany({ where: { membershipId: membership.id } });
+      return;
+    }
+    if (membership.role !== DEFAULT_ORG_ROLE) {
+      throw new OrgLifecycleError(
+        'GRANT_NEEDS_MEMBER',
+        'Only a member can be granted tiers; owners and admins already open every one'
+      );
+    }
+    await writeGrant(tx, membership.id, granted);
+  }, SERIALIZABLE);
+
+  // Logged by the route, which knows the actor, as a role change is (t-1128).
+  return { orgId, userId, tiers: granted };
+}
+
+/**
+ * `asked`, checked against the grantable tiers and put in registration order;
+ * throws `TIER_NOT_GRANTABLE` naming any that is not. What every write a
+ * person asked for goes through: `setMemberTiers`, `addMember`, and the org
+ * invite route. Loaded lazily: the tier registry runs the app's init, whose
+ * scaffold may import this module.
+ */
+export async function checkGrantableTiers(asked: readonly string[]): Promise<string[]> {
+  if (asked.length === 0) return [];
+  const { grantableTiersAmong, ungrantableTiersAmong } = await import('@/lib/tenancy/tier-grants');
+  const refused = ungrantableTiersAmong(asked);
+  if (refused.length > 0) {
+    throw new OrgLifecycleError(
+      'TIER_NOT_GRANTABLE',
+      `These tiers cannot be granted: ${refused.join(', ')}`
+    );
+  }
+  return grantableTiersAmong(asked);
+}
+
+/** Write the grant on `membershipId` to list exactly `tiers`. */
+function writeGrant(
+  tx: Pick<Prisma.TransactionClient, 'orgMembershipGrant'>,
+  membershipId: string,
+  tiers: readonly string[]
+) {
+  return tx.orgMembershipGrant.upsert({
+    where: { membershipId },
+    create: { membershipId, tiers: [...tiers] },
+    update: { tiers: [...tiers] },
+  });
 }
 
 /**

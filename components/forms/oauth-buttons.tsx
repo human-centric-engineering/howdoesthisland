@@ -5,9 +5,13 @@ import { OAuthButton } from '@/components/forms/oauth-button';
 
 interface OAuthButtonsProps {
   callbackUrl?: string;
+  /** Origins an absolute `callbackUrl` may name (§140 t-1139); see `safeCallbackUrl()`. */
+  returnOrigins?: readonly string[];
   errorCallbackUrl?: string;
   invitationToken?: string;
   invitationEmail?: string;
+  /** The plan a signup link chose (§139 t-1096), carried in the OAuth state. */
+  signupPlan?: string | null;
   mode?: 'signin' | 'invitation';
 }
 
@@ -41,9 +45,11 @@ interface OAuthButtonsProps {
  */
 export function OAuthButtons({
   callbackUrl,
+  returnOrigins,
   errorCallbackUrl,
   invitationToken,
   invitationEmail,
+  signupPlan,
   mode = 'signin',
 }: OAuthButtonsProps) {
   const t = useTranslations('forms.oauth');
@@ -67,9 +73,11 @@ export function OAuthButtons({
         <OAuthButton
           provider="google"
           callbackUrl={callbackUrl}
+          returnOrigins={returnOrigins}
           errorCallbackUrl={errorCallbackUrl}
           invitationToken={invitationToken}
           invitationEmail={invitationEmail}
+          signupPlan={signupPlan ?? undefined}
         >
           <GoogleIcon />
           <span className="ml-2">{buttonText}</span>

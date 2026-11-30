@@ -21,6 +21,9 @@ npm run smoke:tenancy               # the install-org invariant, org lifecycle, 
 npm run smoke:delivery-destination  # webhook/hook deliveries record their destination and outlive their sender (CI: `smoke`)
 npm run smoke:tenancy-isolation     # two orgs at TENANCY_MODE=multi as the restricted role — THROWAWAY DB only (CI: `smoke-multi`)
 npm run smoke:model-move            # §136 model move: two orgs at TENANCY_MODE=multi, each moved in its own scope (dev DB or throwaway)
+npm run smoke:billing-plans         # §139 billing plans: a plan sets exactly what it names on a real org, and re-assigning writes nothing (TENANCY_MODE=multi)
+npm run smoke:billing-webhook       # §139 billing webhook: replay, rollback, order and erasure on a real org; Stripe adapter vs stripe-mock with STRIPE_MOCK_URL (CI: `smoke-multi`)
+npm run smoke:subdomains            # §140 org subdomains: two orgs racing for one name, one org racing past its limit of one (dev DB)
 ```
 
 Or directly:

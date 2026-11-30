@@ -35,6 +35,8 @@
  */
 
 import { initAppAccessExplainer } from '@/lib/app/access-explainer';
+import { billingEnabled } from '@/lib/billing/config';
+import { ORG_BILLING_PAGE_PATH } from '@/lib/billing/upgrade-url';
 import { createAppInitGate } from '@/lib/fork-init';
 import {
   ACCESS_AUDIENCES,
@@ -407,8 +409,12 @@ export function buildAccessExplainer(
   };
 }
 
-/** Resolves an {@link AdminText}: plain text as it is, a key through the catalogue. */
-function textResolver(t: AccessTranslator): (value: AdminText) => string {
+/**
+ * Resolves an {@link AdminText}: plain text as it is, a key through the
+ * catalogue. Exported for the other readers of an app's words (the Members
+ * page's tier names, t-1123).
+ */
+export function textResolver(t: AccessTranslator): (value: AdminText) => string {
   return (value) => {
     if (typeof value === 'string') return value;
     if (t.has(value.message)) return t(value.message);
@@ -443,7 +449,8 @@ function switchLabelResolver(): (key: string) => string {
 }
 
 /** `page_designs` → `Page designs`: a name to show when the app gave no label. */
-function humanise(name: string): string {
+/** A tier or section name as words: `page_designs` → "Page designs". */
+export function humanise(name: string): string {
   const words = name.replace(/[_-]+/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -685,6 +692,8 @@ function areasFor(
   for (const pattern of orgTierAdminPages()) {
     // `/admin` sends each viewer on and shows nothing itself.
     if (pattern === ADMIN_INDEX_PATH) continue;
+    // With billing off the billing page does not exist (t-1095).
+    if (pattern === ORG_BILLING_PAGE_PATH && !billingEnabled()) continue;
     const tier: DeclaredAdminTier = tierOf.get(pattern) ?? 'org';
     const requires = requiresOf.get(pattern) ?? null;
     // A holder sees their tiers' pages, not the org admin's.

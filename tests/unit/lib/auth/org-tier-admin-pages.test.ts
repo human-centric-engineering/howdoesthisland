@@ -84,10 +84,10 @@ describe('orgTierAdminPages', () => {
     expect(orgTierAdminPages()).toBe(first);
 
     // A registration after the init settled (one at a module's top level).
-    registerOrgTierAdminPage('/admin/billing');
+    registerOrgTierAdminPage('/admin/invoices');
     const second = orgTierAdminPages();
     expect(second).not.toBe(first);
-    expect(second).toEqual([...ORG_TIER_ADMIN_PAGES, '/admin/reports', '/admin/billing']);
+    expect(second).toEqual([...ORG_TIER_ADMIN_PAGES, '/admin/reports', '/admin/invoices']);
   });
 
   it('opens none of the fork’s pages when its init throws part-way, and says so', () => {
@@ -144,7 +144,9 @@ describe('closing a core section to org admins (t-929)', () => {
       '/admin/org-options',
       '/admin/provider-keys',
       '/admin/support-access',
+      '/admin/domains',
       '/admin/waitlist',
+      '/admin/billing',
       '/admin/leads',
     ]);
     expect(adminPageTier('/admin/orchestration', pages)).toBeNull();
@@ -218,7 +220,11 @@ describe('named tiers (t-999)', () => {
     fork.init = init;
 
     expect(namedAdminTiers()).toEqual(['page_designs']);
-    expect(namedAdminTier('page_designs')).toEqual({ holds, landing: '/admin/designs' });
+    expect(namedAdminTier('page_designs')).toEqual({
+      holds,
+      grantable: false,
+      landing: '/admin/designs',
+    });
     expect(namedTierAdminPages()).toEqual([{ pattern: '/admin/designs', tier: 'page_designs' }]);
     // An org admin opens the named tier's page too, so it is on their list,
     // and it shows one org's rows, so the header names the org on it.
