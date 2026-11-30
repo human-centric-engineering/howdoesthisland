@@ -204,7 +204,7 @@ import {
 import { prisma } from '@/lib/db/client';
 import { isTimeoutError } from '@/lib/privacy/erasure-deadline';
 import { logger } from '@/lib/logging';
-import { countAction } from '@/lib/app/insights/counts';
+import { countActionFor } from '@/lib/app/insights/counts';
 import { orgCapStateOrSkip } from '@/lib/orchestration/llm/spend-caps';
 import { getCreditBalance } from '@/lib/app/credits/ledger';
 import { uncharged } from '@/lib/app/credits/charge';
@@ -824,7 +824,7 @@ export async function assertReviewFits(
       return unreadable(orgId, err);
     }
   }
-  if (refusal) throw await refused('review', refusal);
+  if (refusal) throw await refused(orgId, 'review', refusal);
   return budget.rate;
 }
 
@@ -855,12 +855,17 @@ function lockKey(orgId: string): string {
 }
 
 /**
- * The 402 for `refusal`, counted first (t-121): a request refused here leaves
- * no row, so the Insights page knows of it only by this count. A failed count
- * changes nothing (`countAction` never throws).
+ * The 402 for `refusal`, counted first on `orgId`, the workspace the check
+ * was for (t-121): a request refused here leaves no row, so the Insights page
+ * knows of it only by this count. A failed count changes nothing
+ * (`countActionFor` never throws).
  */
-async function refused(asked: 'review' | 'rewrite', refusal: BudgetRefusal): Promise<APIError> {
-  await countAction(REFUSAL_METRIC[asked][refusal.code]);
+async function refused(
+  orgId: string,
+  asked: 'review' | 'rewrite',
+  refusal: BudgetRefusal
+): Promise<APIError> {
+  await countActionFor(orgId, REFUSAL_METRIC[asked][refusal.code]);
   return new APIError(refusal.message, refusal.code, 402, { ...refusal.details });
 }
 
@@ -996,7 +1001,7 @@ async function reserveHolds(
   const spentUp = usedUp(budget)
     ? refusalFor(budget, judgeCount, NONE_IN_FLIGHT, stored, reviews, extraUsd)
     : null;
-  if (spentUp) throw await refused('review', spentUp);
+  if (spentUp) throw await refused(orgId, 'review', spentUp);
 
   // Holds whose process died: they count for nothing already, and nothing
   // else removes them. Outside the lock, so checks do not queue behind it.
@@ -1061,7 +1066,7 @@ async function reserveHolds(
     unreadable(orgId, err);
     return [];
   }
-  if ('refusal' in taken) throw await refused('review', taken.refusal);
+  if ('refusal' in taken) throw await refused(orgId, 'review', taken.refusal);
   return taken.ids.map((id) => keepHold(orgId, id));
 }
 
@@ -1190,7 +1195,7 @@ export async function reserveRewriteBudget<T>(
       NONE_IN_FLIGHT,
       REWRITE_WORDS
     );
-    if (spentUp) throw await refused('rewrite', spentUp);
+    if (spentUp) throw await refused(orgId, 'rewrite', spentUp);
   }
 
   // Nothing to check against: no lock to wait for.
@@ -1233,7 +1238,7 @@ export async function reserveRewriteBudget<T>(
     unreadable(orgId, err);
     return prisma.$transaction((tx) => create(tx, estimate));
   }
-  if ('refusal' in taken) throw await refused('rewrite', taken.refusal);
+  if ('refusal' in taken) throw await refused(orgId, 'rewrite', taken.refusal);
   return taken.value;
 }
 

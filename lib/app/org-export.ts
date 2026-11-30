@@ -275,7 +275,7 @@ export function initAppOrgSources(): void {
         section: 'insightCounts',
         disposition: 'export',
         description:
-          'How many times each action that leaves no row happened in the workspace on each day, for the platform’s usage figures (t-121): files refused, requests refused for credits or budget, reviews deleted, reviews kept nowhere, reports opened, PDFs downloaded. A metric and a count, with no person.',
+          'How many times each action that leaves no row happened in the workspace on each day, for the platform’s usage figures (t-121): files refused, requests refused for credits or budget, reviews deleted, reviews kept nowhere, reports opened, PDFs downloaded. A metric and a count, with no person. The install’s own export also holds the quick scans (`QUICK_SCAN_*`), counted across the whole service because a scan has no workspace.',
         fetch: ({ orgId }) =>
           prisma.insightCount.findMany({
             where: ownedBy(orgId),

@@ -22,7 +22,7 @@
  * on the install org, entered as a public write is (`public-form`), whoever
  * is calling.
  */
-import type { InsightMetric } from '@prisma/client';
+import type { AssessmentStatus, InsightMetric } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { isIntakeRefusal } from '@/lib/app/intake/errors';
@@ -62,12 +62,25 @@ function logFailure(metric: InsightMetric, err: unknown): void {
  * no workspace in context, or a write that fails, it logs and returns.
  */
 export async function countAction(metric: InsightMetric, now = new Date()): Promise<void> {
+  const orgId = orgIdForCall();
+  if (!orgId) {
+    logger.warn('Insight count with no workspace in context; not counted', { metric });
+    return;
+  }
+  await countActionFor(orgId, metric, now);
+}
+
+/**
+ * Add one to `metric` for `orgId`, today: for a caller that already names the
+ * workspace (a budget check is handed its `orgId`), so the count goes where
+ * the action did whatever the context says. Never throws.
+ */
+export async function countActionFor(
+  orgId: string,
+  metric: InsightMetric,
+  now = new Date()
+): Promise<void> {
   try {
-    const orgId = orgIdForCall();
-    if (!orgId) {
-      logger.warn('Insight count with no workspace in context; not counted', { metric });
-      return;
-    }
     await add(orgId, metric, now);
   } catch (err) {
     logFailure(metric, err);
@@ -86,17 +99,24 @@ export async function countInstallAction(metric: InsightMetric, now = new Date()
   }
 }
 
+/** The statuses a review ends with a report in: what "soon after it finished" is about. */
+const WITH_REPORT: ReadonlySet<AssessmentStatus> = new Set(['COMPLETED', 'PARTIAL']);
+
 /**
  * Which delete metric a review's delete counts under: still running (not
- * ended), soon after it finished ({@link DELETED_SOON_MS}), or later.
+ * ended), within {@link DELETED_SOON_MS} of its report being ready, or
+ * otherwise (later, or it ended failed or cancelled, with no report to
+ * turn down).
  */
 export function deletedMetric(
-  row: { completedAt: Date | null },
+  row: { status: AssessmentStatus; completedAt: Date | null },
   ended: boolean,
   now: Date
 ): InsightMetric {
   if (!ended) return 'REVIEW_DELETED_RUNNING';
-  return row.completedAt && now.getTime() - row.completedAt.getTime() <= DELETED_SOON_MS
+  return WITH_REPORT.has(row.status) &&
+    row.completedAt &&
+    now.getTime() - row.completedAt.getTime() <= DELETED_SOON_MS
     ? 'REVIEW_DELETED_SOON'
     : 'REVIEW_DELETED_LATER';
 }

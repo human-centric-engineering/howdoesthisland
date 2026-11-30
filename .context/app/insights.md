@@ -110,8 +110,8 @@ anonymously, and say so in the privacy notice (below).
 | `REWRITE_REFUSED_CREDITS` | A rewrite is refused 402 `INSUFFICIENT_CREDITS` when it is requested.                                                                                                                                             | `reserveRewriteBudget`                                                               |
 | `REWRITE_REFUSED_BUDGET`  | The same, 402 `BUDGET_EXCEEDED`.                                                                                                                                                                                  | `reserveRewriteBudget`                                                               |
 | `REVIEW_DELETED_RUNNING`  | A writer deletes a review that has not ended. It has no fact (a fact is written once a review ends), so this is its only trace.                                                                                   | `DELETE /api/v1/assessments/{id}`                                                    |
-| `REVIEW_DELETED_SOON`     | A writer deletes a review within `DELETED_SOON_MS` (10 minutes) of it finishing: long enough to read the report, short enough that it was this result they did not want.                                          | `DELETE /api/v1/assessments/{id}`                                                    |
-| `REVIEW_DELETED_LATER`    | A writer deletes a review that finished longer ago, or that ended with no `completedAt`.                                                                                                                          | `DELETE /api/v1/assessments/{id}`                                                    |
+| `REVIEW_DELETED_SOON`     | A writer deletes a review within `DELETED_SOON_MS` (10 minutes) of its report being ready (`COMPLETED` or `PARTIAL`): long enough to read the report, short enough that it was this result they did not want.     | `DELETE /api/v1/assessments/{id}`                                                    |
+| `REVIEW_DELETED_LATER`    | A writer deletes any other review that has ended: its report was ready longer ago, or it failed or was cancelled, so it had no report to turn down.                                                               | `DELETE /api/v1/assessments/{id}`                                                    |
 | `REVIEW_KEPT_NOWHERE`     | A `store: false` review has run and answered. Counted here, not derived: a `CHARGE` credit entry is written only when the workspace uses credits and the run cost something.                                      | `createAssessment` (the route and the MCP tool)                                      |
 | `REPORT_OPENED`           | A review's report is opened: `GET /api/v1/assessments/{id}?view=report` for a review with a result. The report page sends `view=report`; a read without it (the rewrite drawer, an API client polling) isn't one. | `GET /api/v1/assessments/{id}`                                                       |
 | `REPORT_PDF_DOWNLOADED`   | A report's PDF is sent, rendered or from the cache.                                                                                                                                                               | `GET /api/v1/assessments/{id}/report.pdf`                                            |
@@ -126,7 +126,13 @@ written as it goes.
 
 **The quick scan has no workspace**, so it is counted on the install org
 (`INSTALL_ORG_ID`), entered as a public write is (`public-form`), whoever is
-calling. Those two metrics are install-wide figures, never one workspace's.
+calling. Those two metrics are install-wide figures, never one workspace's:
+they appear in the install org's export, and no workspace's erasure removes
+them.
+
+**A refusal is counted on the workspace the budget check was for**
+(`countActionFor`, with the `orgId` the check is handed), not read from the
+context.
 
 **Counting never breaks the action.** `countAction()` and
 `countInstallAction()` (`lib/app/insights/counts.ts`) never throw. A write that
@@ -142,7 +148,8 @@ together make one row.
 names a person, so a person's erasure and subject export don't touch them.
 
 **The privacy notice** (`/privacy`) says what is counted, in the usage line of
-"Information We Collect". The page is Sunrise's and reads the catalogue, so
+"Information We Collect": per workspace, and the quick scans across the whole
+service. It leaves out coaching until t-110 counts it. The page is Sunrise's and reads the catalogue, so
 the line is an override in `lib/app/messages.ts` (`PRIVACY_USAGE_LINE`), not an
 edit to the page.
 

@@ -6,6 +6,7 @@
  *
  * @see lib/app/insights/counts.ts
  */
+import type { AssessmentStatus } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ upsert: vi.fn(), warn: vi.fn() }));
@@ -21,6 +22,7 @@ vi.mock('@/lib/logging', () => ({
 import { APIError, ErrorCodes } from '@/lib/api/errors';
 import {
   countAction,
+  countActionFor,
   countInstallAction,
   countingIntakeRefusal,
   dayOf,
@@ -111,21 +113,56 @@ describe('countInstallAction', () => {
 });
 
 describe('deletedMetric', () => {
-  const finishedAgo = (ms: number) => ({ completedAt: new Date(NOW.getTime() - ms) });
+  const finishedAgo = (ms: number, status: AssessmentStatus = 'COMPLETED') => ({
+    status,
+    completedAt: new Date(NOW.getTime() - ms),
+  });
 
   it('is RUNNING for a review that has not ended, whatever its completedAt', () => {
-    expect(deletedMetric({ completedAt: null }, false, NOW)).toBe('REVIEW_DELETED_RUNNING');
-    expect(deletedMetric(finishedAgo(1000), false, NOW)).toBe('REVIEW_DELETED_RUNNING');
+    expect(deletedMetric({ status: 'RUNNING', completedAt: null }, false, NOW)).toBe(
+      'REVIEW_DELETED_RUNNING'
+    );
+    expect(deletedMetric(finishedAgo(1000, 'RUNNING'), false, NOW)).toBe('REVIEW_DELETED_RUNNING');
   });
 
-  it('is SOON up to and including the window, LATER past it', () => {
-    expect(deletedMetric(finishedAgo(0), true, NOW)).toBe('REVIEW_DELETED_SOON');
-    expect(deletedMetric(finishedAgo(DELETED_SOON_MS), true, NOW)).toBe('REVIEW_DELETED_SOON');
-    expect(deletedMetric(finishedAgo(DELETED_SOON_MS + 1), true, NOW)).toBe('REVIEW_DELETED_LATER');
-  });
+  it.each(['COMPLETED', 'PARTIAL'] as const)(
+    'is SOON for a %s review up to and including the window, LATER past it',
+    (status) => {
+      expect(deletedMetric(finishedAgo(0, status), true, NOW)).toBe('REVIEW_DELETED_SOON');
+      expect(deletedMetric(finishedAgo(DELETED_SOON_MS, status), true, NOW)).toBe(
+        'REVIEW_DELETED_SOON'
+      );
+      expect(deletedMetric(finishedAgo(DELETED_SOON_MS + 1, status), true, NOW)).toBe(
+        'REVIEW_DELETED_LATER'
+      );
+    }
+  );
+
+  it.each(['FAILED', 'CANCELLED'] as const)(
+    'is LATER for a %s review deleted at once: it had no report to turn down',
+    (status) => {
+      expect(deletedMetric(finishedAgo(1000, status), true, NOW)).toBe('REVIEW_DELETED_LATER');
+    }
+  );
 
   it('is LATER for an ended review with no completedAt: nothing says it was soon', () => {
-    expect(deletedMetric({ completedAt: null }, true, NOW)).toBe('REVIEW_DELETED_LATER');
+    expect(deletedMetric({ status: 'COMPLETED', completedAt: null }, true, NOW)).toBe(
+      'REVIEW_DELETED_LATER'
+    );
+  });
+});
+
+describe('countActionFor', () => {
+  it('counts on the org it is given, whatever the context says', async () => {
+    await runAsOrg('org_a', () => countActionFor('org_b', 'REVIEW_REFUSED_CREDITS', NOW));
+    expect(m.upsert.mock.calls[0]?.[0]).toMatchObject({
+      create: { orgId: 'org_b', metric: 'REVIEW_REFUSED_CREDITS', count: 1 },
+    });
+  });
+
+  it('never throws', async () => {
+    m.upsert.mockRejectedValue(new Error('down'));
+    await expect(countActionFor('org_b', 'REVIEW_REFUSED_CREDITS', NOW)).resolves.toBe(undefined);
   });
 });
 

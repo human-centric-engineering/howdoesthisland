@@ -72,7 +72,7 @@ export type AppMessages = Record<never, never>;
  * counted anonymously, and the notice says so.
  */
 export const PRIVACY_USAGE_LINE =
-  'Anonymous usage counts. Each day we count, for each workspace, how many quick scans are run, files and review requests are refused, reviews are deleted or run without being kept, reports are opened, PDFs are downloaded and coaching conversations start. A count is a number for the day and nothing else: it names no person and keeps none of your text, and the counts go when the workspace is deleted.';
+  'Anonymous usage counts. Each day we count, for each workspace, how many files and review requests are refused, reviews are deleted or run without being kept, reports are opened and PDFs are downloaded; and, across the whole service, how many quick scans are run. A count is a number for the day and nothing else: it names no person and keeps none of your text. A workspace’s counts go when the workspace is deleted.';
 
 export function initAppMessages(): void {
   overridePlatformMessages('en', {
