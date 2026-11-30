@@ -7,9 +7,9 @@ up? Which way in do they use? Where do reviews fail or get refused? Insights is
 the platform-admin page that answers them (f-insights).
 
 This page is the spec for the whole feature: what each figure means, and where
-it comes from. **The facts** (t-120), **the counted actions** (t-121) and
-**the read API** (t-122) are the parts that exist so far. The page (t-123) and
-the per-workspace drill-down (t-124) add their sections as they land.
+it comes from. **The facts** (t-120), **the counted actions** (t-121), **the
+read API** (t-122) and **the page** (t-123) are the parts that exist so far.
+The per-workspace drill-down (t-124) adds its section when it lands.
 
 ## Why the figures need a store of their own
 
@@ -289,6 +289,41 @@ hand-written population). That is one narrow row per review in the range. Move
 the adding up into SQL once a year's range holds more than about a million
 facts, or once a section takes more than a second or two.
 
+## The page
+
+**HowDoesThisLand → Insights** in the admin sidebar (`lib/app/admin-nav.ts`),
+at `/admin/insights`. Like the routes, it is for platform admins only: it is in
+no org tier, so an org admin is sent away by the admin layout.
+
+**One range drives the page.** `from` and `to` are in the URL, as the API takes
+them. The server page (`app/admin/insights/page.tsx`) reads the six routes at
+once, in parallel, with that range. Changing it (the form, or a quick range of
+the last 7, 30, 90 or 365 days) is one navigation, never a request per section
+from the browser. A range the API would refuse is set aside for the last 30
+days, and the form says why. A failed read throws to the admin error boundary
+rather than drawing empty charts.
+
+**Each section says what its figures mean** in a line under its title, and
+more behind an ⓘ. A section with nothing in the range says so instead of
+drawing empty axes. So do the daily activity chart and the weekly retention
+chart when every count in them is hidden.
+
+**Hidden counts are labelled, never drawn.** A "<5" reads as such, with what it
+means on hover, and has no bar. The daily reviews chart is the one chart with
+several colours: five kinds in a fixed order, from the validated reference
+palette (light and dark). It has a legend, a hover tooltip and a table view,
+because some of its colours fall below 3:1 contrast on white. Everything else
+is one hue: meter lists (a name, a bar and a figure per row), the weekly
+columns, and the cohort table shaded by the share of a cohort still active.
+
+**Feedback figures lead to the inbox**, filtered by that kind, status or
+section, and by the page's range. "No section" and a section the report no
+longer has are named, not linked, because the inbox can't filter by them.
+
+The components are in `components/app/admin/insights/`. Each renders a
+response parsed with its route's own schema, so the page shows only what the
+routes carry: no copy, no judge reply and no person.
+
 ## What is lost, and when
 
 - **A comparison whose original is purged before its draft's review ends**
@@ -346,6 +381,15 @@ seconds.
   admin, before any read. Each answers its schema, reads as system with its
   reason logged, asks for no person or content, and answers none even when a
   read returns some. It also checks the range's default, bounds and refusals.
+- `tests/unit/components/app/admin/insights/sections.test.tsx`: each section
+  from a response shaped as its route answers it, with its empty state, and
+  hidden counts labelled and not drawn. `range-form.test.tsx`: a range is one
+  navigation, and a refused one goes nowhere. `range.test.ts`: the URL's
+  range, set aside when the API would refuse it.
+- `tests/unit/app/admin/insights/page.test.tsx`: the page reads each route
+  once, all at once, with the URL's range.
+- `tests/unit/lib/app/admin-nav.test.ts`: the sidebar entry has no tier, and
+  the page opens to a platform admin only.
 - `tests/unit/lib/app/retention/purge.test.ts`: the purge records facts before
   deleting, and a one-day window loses no day. A failed pass still purges.
 - `tests/unit/app/api/v1/{assessments,comparisons,batches}/routes.test.ts`:

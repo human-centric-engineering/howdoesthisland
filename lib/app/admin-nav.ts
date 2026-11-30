@@ -13,10 +13,11 @@
  *
  * Full guide + example: CUSTOMIZATION.md §4 · lib/admin-nav/registry.ts
  */
-import { Coins, Inbox, QrCode, Scale } from 'lucide-react';
+import { ChartColumnIncreasing, Coins, Inbox, QrCode, Scale } from 'lucide-react';
 import { ADMIN_CODES_PATH } from '@/lib/app/credits/codes/wire';
 import { ADMIN_CREDITS_PATH } from '@/lib/app/credits/wire';
 import { ADMIN_FEEDBACK_PATH } from '@/lib/app/feedback/wire';
+import { ADMIN_INSIGHTS_PATH } from '@/lib/app/insights/wire';
 import { registerNavSection } from '@/lib/admin-nav/registry';
 
 export function initAppNav(): void {
@@ -50,6 +51,13 @@ export function initAppNav(): void {
         label: 'Feedback',
         icon: Inbox,
         description: 'What writers told the team: filter reports and move their status',
+      },
+      {
+        // t-123: platform admins only (no `tier`), as the page and its routes are.
+        href: ADMIN_INSIGHTS_PATH,
+        label: 'Insights',
+        icon: ChartColumnIncreasing,
+        description: 'How writers use the product: activation, activity, lift, friction, retention',
       },
     ],
   });
