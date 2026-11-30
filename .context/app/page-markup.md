@@ -67,8 +67,9 @@ also sit on the reader's path from highlight to sticky.
 - **"To fix" passages get a full sticky. "Working" passages get a one-line
   tab**: their dimensions' names, plus "Try…" where a recommendation is
   waiting. The tab unfolds on click and folds back. With every sticky full, the
-  dense 180-word page drifted about 400px out of line by the bottom; with tabs,
-  about 150px. On the long page every sticky lands level with its passage.
+  last sticky on the dense dark page sat about 500 screen pixels below its
+  passage; with tabs, about 60 there and at most about 150 on the busy page. On
+  the long page every sticky lands level with its passage.
 - **Filter chips** above the page: All, To fix and Working, each with its
   count.
 
