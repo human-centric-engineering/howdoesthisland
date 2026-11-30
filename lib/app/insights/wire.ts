@@ -14,6 +14,25 @@
  */
 import { z } from 'zod';
 
+/** The Insights page (t-123). */
+export const ADMIN_INSIGHTS_PATH = '/admin/insights';
+
+/** The page's sections, each read from its own route. */
+export const INSIGHTS_SECTIONS = [
+  'funnel',
+  'activity',
+  'lift',
+  'friction',
+  'retention',
+  'feedback',
+] as const;
+
+export type InsightsSection = (typeof INSIGHTS_SECTIONS)[number];
+
+/** A section's route: `GET /api/v1/admin/insights/{section}`. */
+export const insightsEndpoint = (section: InsightsSection): string =>
+  `/api/v1/admin/insights/${section}`;
+
 /** A count shown only from this many: below it (and above nought) it reads `"<5"`. */
 export const SMALL_CELL = 5;
 
