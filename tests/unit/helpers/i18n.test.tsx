@@ -25,6 +25,9 @@ import { testMessages, translatorFor } from '@/tests/helpers/i18n';
 // FORK (HowDoesThisLand): our messages seam registers one override, the privacy
 // notice's usage line (t-121), so "nothing registered" is en.json with that
 // line replaced. Ledger: .context/app/platform-divergences.md row 7.
+// FORK NOTE: this reads the real `lib/app/messages` seam, as the catalogue
+// does. A fork that changes what it registers there should expect the first
+// case to fail, and pin its own overrides here rather than delete the case.
 import { PRIVACY_USAGE_LINE } from '@/lib/app/messages';
 
 function enWithOurOverride(): typeof en {
