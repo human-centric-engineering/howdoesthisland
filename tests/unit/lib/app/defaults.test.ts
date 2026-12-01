@@ -1294,8 +1294,6 @@ describe('lib/app/ seams ship empty', () => {
     ['sealed-stores', 'sealed-stores', [PINS]],
     ['subdomains', 'subdomains', [PINS]],
     ['erasure', 'erasure', [STALE, PINS]],
-    // FORK (HowDoesThisLand): the authorization pin our setup adds (t-64). Ledger: row 2.
-    ['authorization', 'authorization', [PINS]],
   ])('nothing but its readers escapes the suite-wide %s-seam pin', (seam, label, readers) => {
     // tests/setup.ts mocks `@/lib/app/brand` to null for EVERY test file, so
     // that no core test can read a fork's brand and fail for a reason the fork

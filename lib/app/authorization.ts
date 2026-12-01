@@ -286,6 +286,10 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
  * `administersPlatform` (the key rate limit's) names no tier. Re-check at each
  * sync until sunrise#1403 gives a way to say this without the shape.
  *
+ * The install org is included on purpose: it is a workspace here too, whose
+ * OWNER or ADMIN makes keys on `/settings/workspace` (our route), so keeping
+ * one needs the same standing as for any other workspace, platform role or not.
+ *
  * It also needs the mint route to stay at the `org` tier: closing its core
  * section in `lib/app/admin-tier.ts` would drop the tier and refuse every
  * workspace owner's key. `authorization.mcp-key-standing.test.ts` reads the
