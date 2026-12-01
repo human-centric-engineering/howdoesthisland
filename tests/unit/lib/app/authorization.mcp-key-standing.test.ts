@@ -8,8 +8,8 @@
  * route, which admits the workspace's OWNER or ADMIN. So the policy answers the
  * standing check with the default's rule, and only that check.
  *
- * These read the REAL seam (not tests/setup.ts's pin) and drive the REAL
- * standing check and route admission, with the user and membership reads
+ * These read the REAL seams (our policy and our admin-tier pages, not
+ * tests/setup.ts's pins) and drive the REAL standing check and route admission, with the user and membership reads
  * mocked at Prisma:
  *
  * - a workspace OWNER and ADMIN keep their keys; a MEMBER's is refused;
@@ -24,6 +24,9 @@ import { ORG_ADMIN_ROLE, ORG_OWNER_ROLE, DEFAULT_ORG_ROLE } from '@/lib/tenancy/
 
 // The seam under test is the real one, not tests/setup.ts's pin.
 vi.mock('@/lib/app/authorization', (importOriginal) => importOriginal());
+// And our real admin-tier seam: the branch needs the mint route to stay at the
+// `org` tier, which closing its core section there would quietly undo.
+vi.mock('@/lib/app/admin-tier', (importOriginal) => importOriginal());
 
 const mockEnv = vi.hoisted(() => ({ TENANCY_MODE: 'multi' }));
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
@@ -41,7 +44,7 @@ vi.mock('@/lib/logging', () => ({
 }));
 
 import { mcpKeyUserStanding, MCP_KEY_MINT_ROUTE } from '@/lib/orchestration/mcp/auth';
-import { adminRouteAdmits } from '@/lib/auth/route-admission';
+import { adminRouteAdmits, tierScope } from '@/lib/auth/route-admission';
 import {
   getAuthorizationPolicy,
   hasAppAuthorizationPolicy,
@@ -79,6 +82,15 @@ afterEach(() => {
 });
 
 describe('the MCP key standing check under our policy', () => {
+  it('asks the mint route at the org tier under our own admin-tier seam', () => {
+    // The branch matches `tier: 'org'`. If lib/app/admin-tier.ts closes the
+    // core section holding the mint route, the tier drops, the branch stops
+    // matching, and every workspace owner's key is refused. This fails first.
+    expect(
+      tierScope(MCP_KEY_MINT_ROUTE.tier, MCP_KEY_MINT_ROUTE.requires, MCP_KEY_MINT_ROUTE.pathname)
+    ).toEqual({ tier: 'org' });
+  });
+
   it('runs under our registered policy, not the default', () => {
     getAuthorizationPolicy();
     expect(hasAppAuthorizationPolicy()).toBe(true);

@@ -272,15 +272,24 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
 }
 
 /**
- * Is this administer question the MCP transport's key standing check
- * (`mcpKeyUserStanding` in `lib/orchestration/mcp/auth.ts`)? It runs inside
- * `runAsOrg` with the `mcp-key` source (`adminRouteAdmits`, which documents
- * reading the source for this purpose), names no resource, and asks the mint
- * route's tier, `org`, with no switch. Every MCP request also runs under that
- * source, so the shape is narrowed to the mint route's: any other admin
- * question asked during an MCP call keeps the narrowed answer, and
- * the default admits only the org's own OWNER or ADMIN to this one anyway,
- * which is who the standing check has already found the creator to be.
+ * Does this administer question have the shape of the MCP transport's key
+ * standing check (`mcpKeyUserStanding` in `lib/orchestration/mcp/auth.ts`)?
+ * That check runs inside `runAsOrg` with the `mcp-key` source
+ * (`adminRouteAdmits`, which documents reading the source for this purpose),
+ * names no resource, and asks the mint route's tier, `org`, with no switch.
+ *
+ * It matches by shape, not by caller. Every MCP request also runs under the
+ * `mcp-key` source, so any administer question of exactly this shape asked
+ * during an MCP call gets the default's answer too (an org OWNER or ADMIN
+ * administers their own org). None does as of Sunrise 0.22.0: tool dispatch,
+ * resources and `run_workflow` ask no administer question, and
+ * `administersPlatform` (the key rate limit's) names no tier. Re-check at each
+ * sync until sunrise#1403 gives a way to say this without the shape.
+ *
+ * It also needs the mint route to stay at the `org` tier: closing its core
+ * section in `lib/app/admin-tier.ts` would drop the tier and refuse every
+ * workspace owner's key. `authorization.mcp-key-standing.test.ts` reads the
+ * real admin-tier seam and fails first.
  */
 function isMcpKeyStandingCheck(scope: AuthorizationScope | undefined): boolean {
   return (

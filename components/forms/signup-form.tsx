@@ -67,12 +67,15 @@ export function SignupForm({ signupPlan = null, continueTo = null }: SignupFormP
   // verification email. Without one, or with one that is not a same-origin
   // path, nothing changes: the landing route, and no `callbackURL`, so the
   // email keeps the platform's verification page. Checked as safeCallbackUrl
-  // checks it. Sunrise's own `continueTo` (a paid plan's checkout, §139) wins
-  // when the page passes one. Ledger: .context/app/platform-divergences.md row 22.
+  // checks it. When the page passes Sunrise's own `continueTo` (a paid plan's
+  // checkout, §139), that wins everywhere, the email included: no
+  // `callbackURL` is sent, so the server's verification link keeps its own
+  // continuation. Ledger: .context/app/platform-divergences.md row 22.
   const callbackParam = searchParams.get('callbackUrl');
   const acceptedCallback = callbackParam ? normalizeRootRelativePath(callbackParam.trim()) : null;
   const callbackUrl = acceptedCallback ?? AUTH_LANDING_ROUTE;
-  const verificationCallback = acceptedCallback ? { callbackURL: acceptedCallback } : {};
+  const verificationCallback =
+    acceptedCallback && !continueTo ? { callbackURL: acceptedCallback } : {};
 
   const [isLoading, setIsLoading] = useState(false);
   const {

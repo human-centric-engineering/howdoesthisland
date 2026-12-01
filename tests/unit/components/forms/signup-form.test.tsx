@@ -864,7 +864,7 @@ describe('components/forms/signup-form', () => {
       );
     }
 
-    async function signUpWithSession() {
+    async function signUpWithSession(props: Parameters<typeof SignupForm>[0] = {}) {
       const user = userEvent.setup();
       const { authClient } = await import('@/lib/auth/client');
       vi.mocked(authClient.signUp.email).mockImplementation(async (_data, callbacks) => {
@@ -874,7 +874,7 @@ describe('components/forms/signup-form', () => {
       });
       vi.mocked(authClient.getSession).mockResolvedValue({ data: { user: { id: 'user-123' } } });
 
-      render(<SignupForm />);
+      render(<SignupForm {...props} />);
       await user.type(screen.getByLabelText(/full name/i), 'John Doe');
       await user.type(screen.getByLabelText(/email/i), 'test@example.com');
       await user.type(screen.getByLabelText(/^password$/i), 'Password123!');
@@ -934,6 +934,26 @@ describe('components/forms/signup-form', () => {
       });
       expect(data).not.toHaveProperty('callbackURL');
       await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith(AUTH_LANDING_ROUTE));
+    });
+
+    it('yields to Sunrise’s continueTo: no callbackURL, so the email keeps the checkout step', async () => {
+      await useCallbackParam('/redeem?code=ABCD');
+
+      const authClient = await signUpWithSession({
+        signupPlan: 'pro',
+        continueTo: '/admin/billing?signup=plan',
+      });
+
+      await waitFor(() => expect(authClient.signUp.email).toHaveBeenCalledTimes(1));
+      const [data] = vi.mocked(authClient.signUp.email).mock.calls[0] ?? [];
+      // The server builds the verification link's continuation from the org;
+      // a callbackURL here would replace it and skip the paid plan's checkout.
+      expect(data).not.toHaveProperty('callbackURL');
+      expect(data).toEqual(expect.objectContaining({ signupPlan: 'pro' }));
+      await waitFor(() =>
+        expect(mockRouter.push).toHaveBeenCalledWith('/admin/billing?signup=plan')
+      );
+      expect(mockRouter.push).not.toHaveBeenCalledWith('/redeem?code=ABCD');
     });
 
     it('treats an unsafe callbackUrl as none: the landing route, and no callbackURL', async () => {
