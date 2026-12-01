@@ -229,14 +229,14 @@ could no longer make it:
   request, so the key works again once its creator's standing is restored. We
   carried the membership half as an edit to core (sunrise#1358) until then.
 
-  "Could mint" is asked of the authorization policy as if for core's admin
-  mint route, which our policy keeps to platform admins. So
-  `lib/app/authorization.ts` answers that one question (the `mcp-key` source,
-  no resource, the `org` tier, no switch) with Sunrise's default rule: the
-  workspace's `OWNER` or `ADMIN`, who are the people our own mint route
-  admits. Tested in `tests/unit/lib/app/authorization.mcp-key-standing.test.ts`.
-  It recognises the question by its shape, which is fragile; sunrise#1403 asks
-  Sunrise for a way to say what "could mint" means in a fork.
+  "Could mint" is the authorization policy's `canUseMcpKey` (Sunrise 0.22.1,
+  sunrise#1403), which `lib/app/authorization.ts` answers with our own mint
+  route's rule: the workspace's `OWNER` or `ADMIN`, or a platform admin in the
+  install org. Without it core would ask about its own admin mint route, which
+  our policy keeps to platform admins, and refuse every workspace owner's key.
+  With workspaces off our route makes no keys, so the answer is the admin
+  route's. Tested in
+  `tests/unit/lib/app/authorization.mcp-key-standing.test.ts`.
 
 - **In each of our tools, with a code an assistant can read.** The spending
   tools check every caller (`run/spender.ts`). The four that do not spend check
