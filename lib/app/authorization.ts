@@ -296,5 +296,9 @@ async function keepsMcpKey(
   const org = scope.org;
   if (!org) return false;
   if (!isMultiTenant()) return canAdminister(viewer, null, { ...scope, tier: 'org' });
+  // Refusing a MEMBER here logs core's once-per-kind "resource with no
+  // ownerId" warning for `org`, the same one our mint route and core's
+  // `/orgs/[id]` routes log on the same refusal. Kept so this stays the
+  // route's own question rather than a copy of core's private helpers.
   return base.canRead(viewer, readTargetFor({ kind: 'org', id: org, orgId: org }), scope);
 }
