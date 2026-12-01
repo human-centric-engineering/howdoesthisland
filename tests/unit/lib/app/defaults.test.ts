@@ -246,8 +246,9 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/authorization.ts',
     risk: 'a stray policy would replace the authorization decision at every guarded request and every admin page — the one seam whose default registration would change who can reach what, on every install',
     // FORK (HowDoesThisLand): pinned to our policy (t-64), Sunrise's default with
-    // `canAdminister` narrowed to platform admins; the read faces stay the
-    // default's by identity. Ledger: .context/app/platform-divergences.md row 2.
+    // `canAdminister` narrowed to platform admins, plus our own `canUseMcpKey`
+    // (t-131); the read faces stay the default's by identity. Ledger:
+    // .context/app/platform-divergences.md row 2.
     assert: () => {
       // `getAuthorizationPolicy()` runs the fork gate, so this covers the
       // wiring as well as the value.
@@ -257,7 +258,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect(policy.canAdminister).not.toBe(DEFAULT_AUTHORIZATION_POLICY.canAdminister);
       expect(policy.canRead).toBe(DEFAULT_AUTHORIZATION_POLICY.canRead);
       expect(policy.subjectScope).toBe(DEFAULT_AUTHORIZATION_POLICY.subjectScope);
-      expect(Object.keys(policy).sort()).toEqual(Object.keys(DEFAULT_AUTHORIZATION_POLICY).sort());
+      expect(DEFAULT_AUTHORIZATION_POLICY.canUseMcpKey).toBeUndefined();
+      expect(typeof policy.canUseMcpKey).toBe('function');
+      expect(Object.keys(policy).sort()).toEqual(
+        [...Object.keys(DEFAULT_AUTHORIZATION_POLICY), 'canUseMcpKey'].sort()
+      );
     },
   },
   {

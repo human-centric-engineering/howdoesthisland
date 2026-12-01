@@ -1,11 +1,13 @@
 import {
   DEFAULT_AUTHORIZATION_POLICY,
+  readTargetFor,
   registerAuthorizationPolicy,
   type AuthorizationPolicy,
+  type AuthorizationPrincipal,
   type AuthorizationScope,
 } from '@/lib/auth/authorization';
 import { isPlatformAdmin } from '@/lib/auth/roles';
-import { getTenantContext } from '@/lib/tenancy/context';
+import { isMultiTenant } from '@/lib/tenancy/context';
 
 /**
  * App authorization policy registration.
@@ -244,61 +246,59 @@ export function initAppAuthorizationPolicy(): void {
  * `canRead` admits an org's OWNER/ADMIN to, which the app's workspace settings
  * use (the roster at `GET /api/v1/orgs/[id]/members`).
  *
+ * `canUseMcpKey` is ours ({@link keepsMcpKey}): narrowing `canAdminister`
+ * would otherwise stop every MCP key a workspace owner made on our own route.
+ *
  * Built when registered, not when this module loads: `lib/auth/authorization.ts`
  * imports this file, so at load time `DEFAULT_AUTHORIZATION_POLICY` may not
  * exist yet.
  */
 export function platformAdminOnlyPolicy(): AuthorizationPolicy {
   const base = DEFAULT_AUTHORIZATION_POLICY;
+  const canAdminister: AuthorizationPolicy['canAdminister'] = async (viewer, resource, scope) =>
+    isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope));
   return {
     ...base,
-    canAdminister: async (viewer, resource, scope) => {
-      // The MCP key standing check (Sunrise 0.22.0, t-1132) asks, on every MCP
-      // request, whether the key's creator could still mint it. It asks this
-      // face as if for core's admin mint route, but a workspace's keys are
-      // minted on our own route (`/api/v1/workspaces/[id]/mcp-keys`), which
-      // admits the workspace's OWNER or ADMIN. Narrowed as below, every
-      // workspace owner's key would be refused. So that one question gets the
-      // default's answer, our mint route's rule; core's admin routes still
-      // see the narrowed one, since they never enter with this source.
-      // Upstream: sunrise#1403 asks for a way to say this without matching
-      // the question's shape; delete this branch once it ships.
-      if (resource === null && isMcpKeyStandingCheck(scope)) {
-        return base.canAdminister(viewer, resource, scope);
-      }
-      return isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope));
-    },
+    canAdminister,
+    canUseMcpKey: (viewer, scope) => keepsMcpKey(base, canAdminister, viewer, scope),
   };
 }
 
 /**
- * Does this administer question have the shape of the MCP transport's key
- * standing check (`mcpKeyUserStanding` in `lib/orchestration/mcp/auth.ts`)?
- * That check runs inside `runAsOrg` with the `mcp-key` source
- * (`adminRouteAdmits`, which documents reading the source for this purpose),
- * names no resource, and asks the mint route's tier, `org`, with no switch.
+ * Who keeps an MCP key working in `scope.org` (Sunrise 0.22.1, sunrise#1403):
+ * whoever could still make it where it is made.
  *
- * It matches by shape, not by caller. Every MCP request also runs under the
- * `mcp-key` source, so any administer question of exactly this shape asked
- * during an MCP call gets the default's answer too (an org OWNER or ADMIN
- * administers their own org). None does as of Sunrise 0.22.0: tool dispatch,
- * resources and `run_workflow` ask no administer question, and
- * `administersPlatform` (the key rate limit's) names no tier. Re-check at each
- * sync until sunrise#1403 gives a way to say this without the shape.
+ * Core asks this on every MCP request, of the key's creator, after checking
+ * they are still a member of the key's org. Without an answer it would ask
+ * whether they could mint the key on core's admin route, which
+ * {@link platformAdminOnlyPolicy} keeps to platform admins, so every key a
+ * workspace owner made on our own route (`/api/v1/workspaces/[id]/mcp-keys`)
+ * would be refused.
  *
- * The install org is included on purpose: it is a workspace here too, whose
- * OWNER or ADMIN makes keys on `/settings/workspace` (our route), so keeping
- * one needs the same standing as for any other workspace, platform role or not.
- *
- * It also needs the mint route to stay at the `org` tier: closing its core
- * section in `lib/app/admin-tier.ts` would drop the tier and refuse every
- * workspace owner's key. `tests/unit/lib/app/admin-tier.mcp-key-mint.test.ts`
- * reads the real admin-tier seam and fails first.
+ * - **Workspaces on** (`TENANCY_MODE=multi`): the question our mint route
+ *   asks, the read of the workspace's own row
+ *   (`WORKSPACE_MCP_KEYS_RESOURCE`): the workspace's `OWNER` or `ADMIN`, or a
+ *   platform admin in the install org (core withholds the platform role in
+ *   any other, t-1032). The org exists, since core checked the membership
+ *   first, so the row is built here rather than loaded. A key a platform admin
+ *   minted on core's admin route is kept by the same answer. The install org
+ *   is a workspace here too, so its keys follow the same rule.
+ * - **Workspaces off**: our route makes no keys, so the only keys are core's
+ *   admin route's, and the question is that route's own: the narrowed
+ *   `canAdminister` at the `org` tier, which admits platform admins.
  */
-function isMcpKeyStandingCheck(scope: AuthorizationScope | undefined): boolean {
-  return (
-    getTenantContext()?.source === 'mcp-key' &&
-    scope?.tier === 'org' &&
-    scope.requires === undefined
-  );
+async function keepsMcpKey(
+  base: AuthorizationPolicy,
+  canAdminister: AuthorizationPolicy['canAdminister'],
+  viewer: AuthorizationPrincipal,
+  scope: AuthorizationScope
+): Promise<boolean> {
+  const org = scope.org;
+  if (!org) return false;
+  if (!isMultiTenant()) return canAdminister(viewer, null, { ...scope, tier: 'org' });
+  // Refusing a MEMBER here logs core's once-per-kind "resource with no
+  // ownerId" warning for `org`, the same one our mint route and core's
+  // `/orgs/[id]` routes log on the same refusal. Kept so this stays the
+  // route's own question rather than a copy of core's private helpers.
+  return base.canRead(viewer, readTargetFor({ kind: 'org', id: org, orgId: org }), scope);
 }
