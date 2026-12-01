@@ -292,8 +292,8 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
  *
  * It also needs the mint route to stay at the `org` tier: closing its core
  * section in `lib/app/admin-tier.ts` would drop the tier and refuse every
- * workspace owner's key. `authorization.mcp-key-standing.test.ts` reads the
- * real admin-tier seam and fails first.
+ * workspace owner's key. `tests/unit/lib/app/admin-tier.mcp-key-mint.test.ts`
+ * reads the real admin-tier seam and fails first.
  */
 function isMcpKeyStandingCheck(scope: AuthorizationScope | undefined): boolean {
   return (
