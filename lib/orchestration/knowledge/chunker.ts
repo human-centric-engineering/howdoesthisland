@@ -59,6 +59,22 @@ export function slugify(text: string): string {
     .slice(0, 60);
 }
 
+/**
+ * The start of every chunk key a document's chunks get: its name's slug, then
+ * its whole id. `chunkKey` is unique per org, so the id is what keeps two
+ * documents with the same name apart.
+ *
+ * The whole id, not a prefix of it (t-1110). The first 8 characters of a
+ * `cuid()` are `c` plus the high digits of its timestamp, so two same-named
+ * documents created within a few tens of milliseconds (a bulk upload, a
+ * script, a fork's importer) used to share a prefix, and the second one's
+ * insert failed on the unique key. Keys stored before this keep their old
+ * form; only chunking from now on uses the whole id.
+ */
+function chunkKeyPrefix(documentName: string, documentId?: string): string {
+  return documentId ? `${slugify(documentName)}-${documentId}` : slugify(documentName);
+}
+
 /** Strip all fenced code blocks (not useful for embeddings, and prevents
  *  false heading detection on `###` lines inside code examples). */
 function stripCodeBlocks(content: string): string {
@@ -506,6 +522,24 @@ async function chunkGenericSection(
 }
 
 /**
+ * Make every chunk id in the list unique, in place. Ids come from headings, so
+ * two `## April 1, 2026` sections (or two `### Notes` under different parents)
+ * collide, and the chunk key is unique per org — the second insert would fail
+ * the whole upload (#1215). The first occurrence keeps its id; each repeat
+ * becomes `${id}~2`, `~3`, … `slugify` never emits `~`, so a suffixed id
+ * cannot clash with a natural one. Runs over the finished list so it also
+ * catches a `-i` sub-chunk suffix that clashes with a natural slug.
+ */
+function dedupeChunkIds(chunks: Chunk[]): void {
+  const seen = new Map<string, number>();
+  for (const chunk of chunks) {
+    const count = (seen.get(chunk.id) ?? 0) + 1;
+    seen.set(chunk.id, count);
+    if (count > 1) chunk.id = `${chunk.id}~${count}`;
+  }
+}
+
+/**
  * Split a markdown document into embeddable chunks.
  *
  * Handles pattern documents (with ## N. Pattern Name sections) and
@@ -520,16 +554,16 @@ async function chunkGenericSection(
  *
  * @param content - Raw markdown content
  * @param documentName - Name of the document (used for chunk IDs)
- * @param documentId - Unique document ID (first 8 chars used in chunk keys to prevent collisions)
- * @returns Array of structured chunks ready for embedding
+ * @param documentId - Unique document ID (in every chunk key, so two documents' keys never collide)
+ * @returns Array of structured chunks ready for embedding. Chunk ids are
+ *   unique within the document: a repeated id gets a `~N` suffix.
  */
 export async function chunkMarkdownDocument(
   content: string,
   documentName: string,
   documentId?: string
 ): Promise<Chunk[]> {
-  const idPrefix = documentId ? documentId.slice(0, 8) : '';
-  const documentSlug = idPrefix ? `${slugify(documentName)}-${idPrefix}` : slugify(documentName);
+  const documentSlug = chunkKeyPrefix(documentName, documentId);
   const cleaned = stripCodeBlocks(content);
   const globalMetadata = parseMetadataComments(cleaned);
 
@@ -564,6 +598,8 @@ export async function chunkMarkdownDocument(
       chunks.push(...generic);
     }
   }
+
+  dedupeChunkIds(chunks);
 
   logger.info('Document chunked', {
     document: documentName,
@@ -613,8 +649,7 @@ export function chunkCsvDocument(
   documentName: string,
   documentId?: string
 ): Chunk[] {
-  const idPrefix = documentId ? documentId.slice(0, 8) : '';
-  const documentSlug = idPrefix ? `${slugify(documentName)}-${idPrefix}` : slugify(documentName);
+  const documentSlug = chunkKeyPrefix(documentName, documentId);
 
   const chunks: Chunk[] = [];
   const totalRows = parsed.sections.length;

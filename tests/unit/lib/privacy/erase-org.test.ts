@@ -9,6 +9,10 @@
  *
  * And the storage sweep (§109 t-736): the org's prefix is deleted only after
  * the transaction commits, and a sweep failure is reported, never thrown.
+ *
+ * And the payment provider (§139 t-1094): the org's subscriptions are
+ * cancelled before the transaction opens, and a refusal deletes nothing.
+ * What the cancellation itself does is `tests/unit/lib/billing/erase.test.ts`.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,8 +26,13 @@ const tx = vi.hoisted(() => ({
   user: { delete: vi.fn(), deleteMany: vi.fn() },
   orgMembership: { deleteMany: vi.fn() },
   aiAdminAuditLog: { updateMany: vi.fn(), deleteMany: vi.fn() },
+  orgSubdomainHold: { updateMany: vi.fn(), upsert: vi.fn() },
 }));
-const db = vi.hoisted(() => ({ $transaction: vi.fn(), org: { findUnique: vi.fn() } }));
+const db = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  org: { findUnique: vi.fn() },
+  orgSubdomain: { findMany: vi.fn() },
+}));
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
 
 const mockLogger = vi.hoisted(() => ({
@@ -40,6 +49,13 @@ const storage = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/storage/client', () => ({ getStorageClient: storage.getStorageClient }));
 
+const billing = vi.hoisted(() => ({ cancelOrgSubscriptionsAtProvider: vi.fn() }));
+vi.mock('@/lib/billing/erase', () => billing);
+
+// The host cache (§140 t-1138): an erased org's names are dropped after the commit.
+const hostCache = vi.hoisted(() => ({ forgetSubdomainHost: vi.fn() }));
+vi.mock('@/lib/tenancy/host-routing', () => hostCache);
+
 import { eraseOrg, sweepErasedOrgStorage } from '@/lib/privacy/erase-org';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 
@@ -55,9 +71,62 @@ beforeEach(() => {
   tx.org.delete.mockResolvedValue({ id: ORG });
   storage.getStorageClient.mockReturnValue({ deletePrefix: storage.deletePrefix });
   storage.deletePrefix.mockResolvedValue({ success: true, key: `orgs/${ORG}/` });
+  db.org.findUnique.mockResolvedValue({ id: ORG });
+  billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue(null);
+  db.orgSubdomain.findMany.mockResolvedValue([]);
+  tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 0 });
+  tx.orgSubdomainHold.upsert.mockResolvedValue({});
 });
 
 describe('eraseOrg', () => {
+  it('drops the erased org’s names from the host cache once the erasure commits (§140 t-1138)', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }, { name: 'acme-two' }]);
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
+
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['acme-two']]);
+  });
+
+  it('keeps the names cached when the erasure fails, since nothing changed', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }]);
+    tx.org.delete.mockRejectedValueOnce(new Error('FK'));
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await expect(eraseOrg({ orgId: ORG, actorUserId: ADMIN })).rejects.toThrow('FK');
+
+    expect(hostCache.forgetSubdomainHost).not.toHaveBeenCalled();
+  });
+
+  it('holds each live subdomain with no org id, and clears the org id from its holds, before the org goes (§140)', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }, { name: 'acme-two' }]);
+    tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 1 });
+
+    await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
+
+    expect(db.orgSubdomain.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, status: 'LIVE' },
+      select: { name: true },
+    });
+    expect(tx.orgSubdomainHold.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      data: { orgId: null },
+    });
+    const held = tx.orgSubdomainHold.upsert.mock.calls.map(([args]) => args);
+    expect(held.map((a) => a.where.name)).toEqual(['acme', 'acme-two']);
+    for (const args of held) {
+      expect(args.create).toMatchObject({ orgId: null, revoked: false });
+      expect(args.update).toMatchObject({ orgId: null, revoked: false });
+      const days = (args.create.heldUntil.getTime() - Date.now()) / (24 * 60 * 60 * 1000);
+      expect(days).toBeGreaterThan(89.9);
+      expect(days).toBeLessThanOrEqual(90);
+    }
+    // Inside the transaction, before the cascade takes the subdomain rows.
+    expect(tx.orgSubdomainHold.upsert.mock.invocationCallOrder[1]).toBeLessThan(
+      tx.org.delete.mock.invocationCallOrder[0]
+    );
+  });
+
   it('deletes the pending invitations, clears the session pointer, deletes the org — in one transaction', async () => {
     const result = await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
 
@@ -88,7 +157,55 @@ describe('eraseOrg', () => {
       pendingInvitations: 2,
       sessionsCleared: 4,
       storageSwept: true,
+      subscriptionsCancelled: 0,
     });
+  });
+
+  it('cancels the org’s subscriptions at the provider before the transaction opens', async () => {
+    billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue({
+      provider: 'stripe',
+      customers: ['cus_1'],
+      cancelled: ['sub_1', 'sub_2'],
+    });
+
+    const result = await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
+
+    expect(billing.cancelOrgSubscriptionsAtProvider).toHaveBeenCalledWith(ORG);
+    expect(billing.cancelOrgSubscriptionsAtProvider.mock.invocationCallOrder[0]).toBeLessThan(
+      db.$transaction.mock.invocationCallOrder[0]
+    );
+    expect(result.subscriptionsCancelled).toBe(2);
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      'Org erased',
+      expect.objectContaining({ subscriptionsCancelledRefs: ['sub_1', 'sub_2'] })
+    );
+  });
+
+  it('says loudly when the delete fails after subscriptions were cancelled', async () => {
+    billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue({
+      provider: 'stripe',
+      customers: ['cus_1'],
+      cancelled: ['sub_1'],
+    });
+    tx.org.delete.mockRejectedValue(new Error('FK'));
+
+    await expect(eraseOrg({ orgId: ORG, actorUserId: ADMIN })).rejects.toThrow('FK');
+
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.stringContaining('after its subscriptions were cancelled'),
+      expect.any(Error),
+      expect.objectContaining({ orgId: ORG, cancelled: ['sub_1'] })
+    );
+  });
+
+  it('deletes nothing when the provider refuses a cancellation', async () => {
+    billing.cancelOrgSubscriptionsAtProvider.mockRejectedValue(new Error('Stripe is down'));
+
+    await expect(eraseOrg({ orgId: ORG, actorUserId: ADMIN })).rejects.toThrow('Stripe is down');
+
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(tx.org.delete).not.toHaveBeenCalled();
+    expect(storage.deletePrefix).not.toHaveBeenCalled();
   });
 
   it('keeps the org on the admin audit rows made in it (t-1005)', async () => {
@@ -200,7 +317,16 @@ describe('eraseOrg', () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('is a 404 for an org that does not exist, and writes nothing', async () => {
+  it('is a 404 for an org that does not exist, and never reaches the provider', async () => {
+    db.org.findUnique.mockResolvedValue(null);
+    const error = await eraseOrg({ orgId: ORG, actorUserId: ADMIN }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(OrgLifecycleError);
+    expect((error as OrgLifecycleError).code).toBe('ORG_NOT_FOUND');
+    expect(billing.cancelOrgSubscriptionsAtProvider).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('is a 404, and writes nothing, for an org deleted after the first read', async () => {
     tx.org.findUnique.mockResolvedValue(null);
     const error = await eraseOrg({ orgId: ORG, actorUserId: ADMIN }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(OrgLifecycleError);
@@ -224,6 +350,7 @@ describe('eraseOrg', () => {
       pendingInvitations: 2,
       sessionsCleared: 4,
       storageSwept: true,
+      subscriptionsCancelledRefs: [],
     });
   });
 });

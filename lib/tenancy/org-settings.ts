@@ -341,6 +341,80 @@ export async function clearOrgAwaitingOnboarding(
 }
 
 /**
+ * The key a self-serve signup's chosen plan waits under (§139 t-1096): the
+ * plan key from the signup link, written in the INSERT of the org a signup
+ * founds (`createSignupOrg()`), and removed when the plan is taken up
+ * ({@link takeOrgSignupPlan}): a free plan applied, a paid one sent to
+ * checkout. Only ever a registered plan's key, checked at signup; checked
+ * again when it is taken up, since the app may have dropped it since.
+ */
+export const ORG_SIGNUP_PLAN_KEY = 'signupPlan';
+
+/** The plan a signup chose that has not been taken up yet, or `null`. */
+export function readOrgSignupPlan(settings: unknown): string | null {
+  if (!isJsonObject(settings)) return null;
+  const value = settings[ORG_SIGNUP_PLAN_KEY];
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/**
+ * Remove the org's waiting signup plan and answer it, when `accept` takes it,
+ * in one SERIALIZABLE read-modify-write: two callers at once cannot both take
+ * it (the later one fails with `P2034`, {@link isSettingsWriteConflict}).
+ * `accept` must not do I/O; it runs inside the transaction. Never taken while
+ * the org still awaits its founder: the app's setup has not run yet, and a
+ * plan applied before it would be overwritten by it.
+ *
+ * @returns the key taken, or `null` when there was none, `accept` declined
+ *   it, the org awaits its founder, or the org does not exist.
+ */
+export async function takeOrgSignupPlan(
+  orgId: string,
+  accept: (planKey: string) => boolean,
+  db: Pick<PrismaClient, '$transaction'> = prisma
+): Promise<string | null> {
+  let taken: string | null = null;
+  const result = await updateSettingsSlice(
+    orgId,
+    ORG_SIGNUP_PLAN_KEY,
+    (settings) => {
+      const planKey = readOrgSignupPlan(settings);
+      if (planKey === null) return LEAVE_AS_IS;
+      if (isJsonObject(settings) && ORG_AWAITING_FOUNDER_KEY in settings) return LEAVE_AS_IS;
+      if (!accept(planKey)) return LEAVE_AS_IS;
+      taken = planKey;
+      return null;
+    },
+    db
+  );
+  return result?.written ? taken : null;
+}
+
+/**
+ * Put back a free signup plan {@link takeOrgSignupPlan} took, after its
+ * assignment failed and changed nothing (§139 t-1096). Writes only when no
+ * plan is waiting, so a newer one is never replaced. Never for a paid plan
+ * after a failed checkout: a later visit would start a checkout the owner did
+ * not ask for.
+ *
+ * @returns whether it was written; `false` when a plan is already waiting or
+ *   the org does not exist.
+ */
+export async function restoreOrgSignupPlan(
+  orgId: string,
+  planKey: string,
+  db: Pick<PrismaClient, '$transaction'> = prisma
+): Promise<boolean> {
+  const result = await updateSettingsSlice(
+    orgId,
+    ORG_SIGNUP_PLAN_KEY,
+    (settings) => (readOrgSignupPlan(settings) === null ? planKey : LEAVE_AS_IS),
+    db
+  );
+  return result?.written ?? false;
+}
+
+/**
  * The key an org's default interface language lives under in `Org.settings`
  * (§138 t-1071): a BCP 47 tag, or absent for "no default".
  */
@@ -654,6 +728,62 @@ export async function writeOrgQuotas(
   );
   if (replaced === null) return null;
   return { previous: readOrgQuotas(replaced.settings, { orgId }), stored: stored ?? {} };
+}
+
+/**
+ * Set or clear the named caps on an org, leaving every other cap, and the
+ * meter limits beside them, as they are (§139 t-1093).
+ *
+ * {@link writeOrgQuotas} replaces the caps whole, which suits a form showing
+ * every cap. A plan decides only some of them (its AI budget, not the
+ * request rate staff set by hand), so it names what it decides, as
+ * {@link writeOrgMeterLimits} does for limits. `change` maps a cap to its new
+ * value, or `null` to remove it. An out-of-range value throws a `ZodError`
+ * and nothing is written. A change that leaves the stored caps as they are
+ * writes nothing and says `changed: false`.
+ *
+ * It decides nothing about who may, and the spend gate and request counter
+ * caches need `forgetOrgCap()` / `forgetOrgRequestCap()` after it, exactly as
+ * for {@link writeOrgQuotas}. A clash with a concurrent settings write throws
+ * `P2034` ({@link isSettingsWriteConflict}).
+ *
+ * @returns the caps before and after, and whether this changed them, or
+ *   `null` when the org does not exist.
+ */
+export async function updateOrgQuotas(
+  orgId: string,
+  change: Readonly<Partial<Record<(typeof ORG_QUOTA_KEYS)[number], number | null>>>,
+  db: Pick<PrismaClient, '$transaction'> = prisma
+): Promise<{ previous: OrgQuotas; stored: OrgQuotas; changed: boolean } | null> {
+  // A cleared key is checked too: the parse below sees only the ones set.
+  z.array(z.enum(ORG_QUOTA_KEYS)).parse(Object.keys(change));
+  const setting = orgQuotasSchema.parse(
+    Object.fromEntries(Object.entries(change).filter(([, value]) => value !== null))
+  );
+  let previous: OrgQuotas = {};
+  let stored: OrgQuotas = {};
+  const replaced = await updateSettingsSlice(
+    orgId,
+    ORG_QUOTAS_KEY,
+    (settings) => {
+      const slice = isJsonObject(settings) ? settings[ORG_QUOTAS_KEY] : undefined;
+      previous = readOrgQuotas(settings, { orgId });
+      // Every cap as stored, so one this read could not use is carried, not
+      // dropped: only the named caps change.
+      const next: Record<string, unknown> = isJsonObject(slice) ? { ...slice } : {};
+      delete next[ORG_METER_LIMITS_KEY];
+      for (const [key, value] of Object.entries(change)) {
+        // Named as undefined is not named: only null removes a cap.
+        if (value === undefined) continue;
+        if (value === null) delete next[key];
+        else next[key] = setting[key as keyof OrgQuotas];
+      }
+      stored = readOrgQuotas({ [ORG_QUOTAS_KEY]: next });
+      return withMeterLimitsOf(slice, Object.keys(next).length === 0 ? null : next);
+    },
+    db
+  );
+  return replaced === null ? null : { previous, stored, changed: replaced.written };
 }
 
 /** Where an org's meter limits live inside its `quotas` slice (§135 t-1035). */
@@ -1058,7 +1188,10 @@ export async function writeOrgEntitlements(
       const value =
         keys === null || (keys.on.length === 0 && keys.off.length === 0)
           ? null
-          : orgEntitlementsSchema.parse({ on: [...keys.on], off: [...keys.off] });
+          : // Sorted, as a read returns them: one set has one stored form, so a
+            // writer that builds the same set in another order (a plan applied
+            // again, §139 t-1093) compares equal and writes nothing.
+            orgEntitlementsSchema.parse({ on: [...keys.on].sort(), off: [...keys.off].sort() });
       stored = value === null ? NOTHING_SET : { on: value.on, off: value.off, unreadable: false };
       return value;
     },

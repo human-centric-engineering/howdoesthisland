@@ -4,9 +4,11 @@
  * The share cards' `og:image` and `twitter:image` URLs are absolute. Without
  * a `metadataBase`, Next builds them on `http://localhost:<port>` everywhere
  * but Vercel, so on our own servers every card would point at localhost. The
- * base is the app's own URL. Ledger: .context/app/platform-divergences.md row 26.
+ * base is the app's own URL. It is set in `app/brand-root.ts` (t-130), which
+ * Sunrise's root layout merges over its own metadata, so this reads the
+ * layout's result.
  *
- * @see app/layout.tsx
+ * @see app/brand-root.ts · app/layout.tsx
  */
 import { describe, expect, it, vi } from 'vitest';
 

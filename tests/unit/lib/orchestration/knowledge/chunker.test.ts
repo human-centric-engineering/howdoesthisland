@@ -68,6 +68,34 @@ function makeWords(tokens: number): string {
 // ────────────────────────────────────────────────────────────────────────────
 
 describe('chunkMarkdownDocument', () => {
+  // ── Repeated headings (#1215) ───────────────────────────────────────────
+
+  it('gives a repeated ## heading a unique id, keeping the first unchanged', async () => {
+    const body =
+      'Meeting notes for the day with enough words in them to stand on their own as a chunk of text.';
+    const content = `## April 1, 2026\n\n${body} First.\n\n## April 1, 2026\n\n${body} Second.\n\n## April 1, 2026\n\n${body} Third.`;
+
+    const chunks = await chunkMarkdownDocument(content, 'diary');
+    const ids = chunks.map((c) => c.id);
+
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(['diary-april-1-2026', 'diary-april-1-2026~2', 'diary-april-1-2026~3']);
+    expect(chunks[1].content).toContain('Second.');
+  });
+
+  it('gives a repeated ### heading under different ## parents unique ids', async () => {
+    const body =
+      'Notes written under this heading with enough words in them to stand on their own as a chunk.';
+    const content = `## Alpha\n\n### Notes\n\n${body} A.\n\n## Beta\n\n### Notes\n\n${body} B.`;
+
+    const chunks = await chunkMarkdownDocument(content, 'doc');
+    const ids = chunks.map((c) => c.id);
+
+    expect(new Set(ids).size).toBe(ids.length);
+    const repeated = ids.filter((id) => id.includes('~'));
+    expect(repeated.length).toBeGreaterThan(0);
+  });
+
   // ── Happy-path: standard pattern document ───────────────────────────────
 
   it('should parse pattern number and name from ## N. Pattern Name header', async () => {
@@ -652,6 +680,46 @@ function csvParsed(rowCount: number): ParsedDocument {
     warnings: [],
   };
 }
+
+describe('chunk keys across two same-named documents (t-1110)', () => {
+  // Two cuid()s minted in the same millisecond: same `c` + timestamp head,
+  // different counter and random tail. The first 8 characters match, which is
+  // all the keys used to carry, so the second document's insert hit
+  // @@unique([orgId, chunkKey]) and the upload failed.
+  const FIRST_ID = 'cmwxg2j1e000h08jnieouin0h';
+  const SECOND_ID = 'cmwxg2j1e000i08jnk3vq9z2p';
+
+  it('gives the two documents disjoint markdown chunk keys', async () => {
+    expect(FIRST_ID.slice(0, 8)).toBe(SECOND_ID.slice(0, 8));
+    const content = `
+## Overview
+
+The overview section has enough words in it to meet the minimum token threshold for a chunk.
+
+## Details
+
+The details section also has enough words in it to meet the minimum token threshold.
+`.trim();
+
+    const first = await chunkMarkdownDocument(content, 'Handbook', FIRST_ID);
+    const second = await chunkMarkdownDocument(content, 'Handbook', SECOND_ID);
+
+    expect(first.length).toBeGreaterThan(0);
+    const firstKeys = new Set(first.map((c) => c.id));
+    expect(second.filter((c) => firstKeys.has(c.id))).toEqual([]);
+    expect(first[0].id.startsWith(`handbook-${FIRST_ID}-`)).toBe(true);
+  });
+
+  it('gives the two documents disjoint CSV chunk keys', () => {
+    const parsed = csvParsed(3);
+
+    const first = chunkCsvDocument(parsed, 'spending', FIRST_ID);
+    const second = chunkCsvDocument(parsed, 'spending', SECOND_ID);
+
+    const firstKeys = new Set(first.map((c) => c.id));
+    expect(second.filter((c) => firstKeys.has(c.id))).toEqual([]);
+  });
+});
 
 describe('chunkCsvDocument', () => {
   it('emits one chunk per row when row count is at or below the batch threshold', async () => {

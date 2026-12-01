@@ -62,6 +62,9 @@ export const API = {
     members: (id: string): string => `/api/v1/orgs/${id}/members`,
     /** One membership (OWNER/ADMIN of that org) */
     member: (id: string, userId: string): string => `/api/v1/orgs/${id}/members/${userId}`,
+    /** One member's named-tier grant (t-1123) */
+    memberTiers: (id: string, userId: string): string =>
+      `/api/v1/orgs/${id}/members/${userId}/tiers`,
     /** Invite someone into the org (OWNER/ADMIN of that org) */
     invitations: (id: string): string => `/api/v1/orgs/${id}/invitations`,
     /** The org's support grants (OWNER grants; OWNER/ADMIN or a platform admin reads and revokes) */
@@ -75,6 +78,19 @@ export const API = {
     entitlements: (id: string): string => `/api/v1/orgs/${id}/entitlements`,
     /** The org's own AI keys and their state (OWNER/ADMIN acting in the org, by default) */
     providerKeys: (id: string): string => `/api/v1/orgs/${id}/provider-keys`,
+    /** The org's plan, usage and the plans it could buy (OWNER/ADMIN acting in the org, §139) */
+    billing: (id: string): string => `/api/v1/orgs/${id}/billing`,
+    /** Start a checkout for a plan, as the org's owner (§139) */
+    billingCheckout: (id: string): string => `/api/v1/orgs/${id}/billing/checkout`,
+    /** Take up the plan the org's signup chose, as its owner (§139 t-1096) */
+    billingSignupPlan: (id: string): string => `/api/v1/orgs/${id}/billing/signup-plan`,
+    /** Open the payment provider's billing portal, as the org's owner (§139) */
+    billingPortal: (id: string): string => `/api/v1/orgs/${id}/billing/portal`,
+    /** The org's subdomains, its released names and its limit; claim (POST) (§140) */
+    subdomains: (id: string): string => `/api/v1/orgs/${id}/subdomains`,
+    /** One of the org's subdomains: make it primary (PATCH), release it (DELETE) */
+    subdomain: (id: string, subdomainId: string): string =>
+      `/api/v1/orgs/${id}/subdomains/${subdomainId}`,
     /** One provider's key: save or replace (PUT), remove (DELETE) */
     providerKey: (id: string, providerId: string): string =>
       `/api/v1/orgs/${id}/provider-keys/${providerId}`,
@@ -106,6 +122,24 @@ export const API = {
     orgEntitlements: (id: string): string => `/api/v1/admin/orgs/${id}/entitlements`,
     /** An org's meters and their limits (§135) */
     orgMeters: (id: string): string => `/api/v1/admin/orgs/${id}/meters`,
+    /** An org's billing plan, assigned by hand (§139) */
+    orgPlan: (id: string): string => `/api/v1/admin/orgs/${id}/plan`,
+    /** Every org's subdomains in one status; the review queue by default (§140) */
+    SUBDOMAINS: '/api/v1/admin/subdomains',
+    /** Approve a name awaiting review */
+    subdomainApprove: (subdomainId: string): string =>
+      `/api/v1/admin/subdomains/${subdomainId}/approve`,
+    /** Refuse a name awaiting review, with a reason */
+    subdomainRefuse: (subdomainId: string): string =>
+      `/api/v1/admin/subdomains/${subdomainId}/refuse`,
+    /** Take a name from its org */
+    subdomainRevoke: (subdomainId: string): string =>
+      `/api/v1/admin/subdomains/${subdomainId}/revoke`,
+    /** Names blocked from every org: list, block (POST) */
+    SUBDOMAINS_BLOCKED: '/api/v1/admin/subdomains/blocked',
+    /** One blocked name: unblock (DELETE) */
+    subdomainBlocked: (name: string): string =>
+      `/api/v1/admin/subdomains/blocked/${encodeURIComponent(name)}`,
     /**
      * Delete invitation by email. With `orgId` (`null` for the install org)
      * only that org's invitation goes; without it, every org's (#1199).

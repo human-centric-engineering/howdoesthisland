@@ -48,7 +48,7 @@
  */
 
 import { calculateCost } from '@/lib/orchestration/llm/cost-tracker';
-import { ProviderError } from '@/lib/orchestration/llm/provider';
+import { ProviderError, toProviderErrorWithUsage } from '@/lib/orchestration/llm/provider';
 import type {
   LlmFinishReason,
   LlmMessage,
@@ -154,8 +154,13 @@ export interface StructuredCompletionOptions<T> {
    * schema. The runner throws its own `ProviderError('truncated_no_output')`
    * instead, so every caller gets the real cause without having to
    * rediscover this one (#587).
+   *
+   * Receives the tokens billed across both attempts (absent when the host
+   * reported none), so the error it builds can carry them — e.g. as a
+   * `ProviderError`'s `usage` — and the caller can still log the cost of a
+   * call that produced nothing (#1260). The default error does exactly that.
    */
-  onFinalFailure?: () => Error;
+  onFinalFailure?: (usage?: LlmUsage) => Error;
   /**
    * Phase tag for OTEL spans and cost logs — an open string set by the
    * caller (e.g. `'summary'` for an evaluation completion summary,
@@ -179,6 +184,12 @@ export interface StructuredCompletionResult<T> {
     output: number;
     cacheRead?: number;
     cacheWrite?: number;
+    /**
+     * The tier to price these summed tokens at. When the attempts were served
+     * at different tiers it is the dearer reading (priority if any attempt
+     * was, else standard), so a caller that re-prices from `tokenUsage` errs
+     * over, never under. `costUsd` prices each attempt at its own tier.
+     */
     serviceTier?: LlmUsage['serviceTier'];
   };
   costUsd: number;
@@ -373,10 +384,17 @@ export async function runStructuredCompletion<T>(
   //
   // The malformed prior response is NOT included — never trust output that
   // just misbehaved as part of a subsequent prompt.
-  const retry = await attempt(
-    [...opts.messages, { role: 'user', content: opts.retryUserMessage }],
-    0
-  );
+  let retry: Awaited<ReturnType<typeof attempt>>;
+  try {
+    retry = await attempt([...opts.messages, { role: 'user', content: opts.retryUserMessage }], 0);
+  } catch (err) {
+    // The retry failed outright (a timeout, a provider error). The first
+    // attempt was still billed, so its tokens ride out on the error the
+    // caller sees, beside any the failed retry itself reported (#1260).
+    // `attempt()` has already turned a truncation into a return, so nothing
+    // thrown here is one.
+    throw withBilledUsage(err, [first.usage]);
+  }
 
   // Both attempts are spent. Only now is the cap provably the problem.
   //
@@ -389,16 +407,19 @@ export async function runStructuredCompletion<T>(
     // doing `if (err.usage) logCost(...)` would otherwise write the "this turn
     // was free" row those guards exist to avoid. Both attempts can come back
     // usage-less from a host that ignores `stream_options.include_usage`.
-    throw truncationError(
-      opts.model,
-      maxTokens,
-      billed.inputTokens > 0 || billed.outputTokens > 0 ? billed : undefined
-    );
+    throw truncationError(opts.model, maxTokens, billedOrUndefined(billed));
   }
 
   if (retry.parsed === null) {
-    if (opts.onFinalFailure) throw opts.onFinalFailure();
-    throw new Error('Structured completion response was not valid JSON after retry');
+    // Neither attempt parsed. Both were billed, so the error carries their
+    // tokens (#1260) — omitted rather than zeroed, as on the truncation exit.
+    const usage = billedOrUndefined(sumUsage([first.usage, retry.usage]));
+    if (opts.onFinalFailure) throw opts.onFinalFailure(usage);
+    throw new ProviderError('Structured completion response was not valid JSON after retry', {
+      code: 'structured_output_invalid',
+      retriable: false,
+      ...(usage ? { usage } : {}),
+    });
   }
 
   // Both attempts are billed, so both are counted — including a first attempt
@@ -411,9 +432,25 @@ export async function runStructuredCompletion<T>(
   };
 }
 
-/** The attempts' usage added together; an attempt with none counts as zero. */
+/**
+ * The attempts' usage added together; an attempt with none counts as zero.
+ *
+ * A summed row has one tier. When every attempt that reported usage agrees,
+ * that tier is kept, so a failure exit's cost row is priced at the tier that
+ * served it. When they disagree (`auto` serving one at priority and the next
+ * at standard), the dearer reading wins — priority if any attempt was, else
+ * standard — so a count re-priced from the sum errs over, never under, as the
+ * tier multiplier itself does. Both the failure exits and the success path's
+ * `tokenUsage` use it; the success path's `costUsd` prices each attempt at its
+ * own tier in {@link billing}.
+ */
 function sumUsage(attempts: Array<LlmUsage | null>): LlmUsage {
   const total: LlmUsage = { inputTokens: 0, outputTokens: 0 };
+  const tiers = new Set(
+    attempts.filter((a): a is LlmUsage => a !== null).map((a) => a.serviceTier)
+  );
+  if (tiers.has('priority')) total.serviceTier = 'priority';
+  else if (tiers.size === 1 && tiers.has('flex')) total.serviceTier = 'flex';
   for (const usage of attempts) {
     if (!usage) continue;
     total.inputTokens += usage.inputTokens;
@@ -428,6 +465,95 @@ function sumUsage(attempts: Array<LlmUsage | null>): LlmUsage {
   return total;
 }
 
+/**
+ * The usage, or undefined when it is all zeros — so a consumer doing
+ * `if (err.usage) logCost(...)` never writes a "this call was free" row for a
+ * host that reported nothing.
+ */
+function billedOrUndefined(usage: LlmUsage): LlmUsage | undefined {
+  return usage.inputTokens > 0 || usage.outputTokens > 0 ? usage : undefined;
+}
+
+/**
+ * `err`, carrying the tokens `earlier` attempts were billed for on top of its
+ * own.
+ *
+ * A `ProviderError` comes back as a copy with the same prototype, so a
+ * subclass (`SpendCapExceededError`, `PrivacyRefusedError`, …) still matches
+ * the caller's `instanceof`, with `usage` set to the sum. It is a copy, not
+ * the caught instance edited in place, because an instance can be thrown more
+ * than once (a memoised refusal, an error a breaker holds): editing it would
+ * add the first attempt's tokens again on every pass (t-1109).
+ * The subclass constructor does not run on the copy, so a subclass must keep
+ * its state in own properties: a `#private` field or WeakMap-keyed state
+ * would not survive the copy.
+ *
+ * Any other error has nowhere to carry usage, so when the earlier attempts
+ * were billed it is wrapped the way an adapter wraps it (`toProviderError`:
+ * code, HTTP status and `retriable` read from the error, the original as
+ * `cause`) rather than dropping that bill (#1260). The wrapper keeps the
+ * original's `name` and stack, so a caller testing `err.name === 'TimeoutError'`
+ * or retrying a 429 still matches whichever attempt failed (t-1109). With
+ * nothing billed it is returned as it is, so the caller sees exactly what was
+ * thrown.
+ */
+function withBilledUsage(err: unknown, earlier: Array<LlmUsage | null>): unknown {
+  if (!(err instanceof ProviderError)) {
+    const usage = billedOrUndefined(sumUsage(earlier));
+    if (!usage) return err;
+    // A cancel is wrapped with code 'aborted', as the adapters raise one, so a
+    // classifier that reads a ProviderError's code before its name still sees
+    // a cancel rather than a provider failure.
+    const base =
+      err instanceof Error && err.name === 'AbortError'
+        ? new ProviderError(err.message || 'request aborted', {
+            code: 'aborted',
+            retriable: false,
+            cause: err,
+            usage,
+          })
+        : toProviderErrorWithUsage(err, String(err), usage);
+    if (err instanceof Error) {
+      // The default 'Error' says nothing; keep the wrapper's own name then.
+      if (err.name && err.name !== 'Error') base.name = err.name;
+      if (err.stack) base.stack = err.stack;
+    }
+    return base;
+  }
+  const summed = billedOrUndefined(sumUsage([...earlier, err.usage ?? null]));
+  if (!summed) return err;
+  // Start from the error's own usage so counters `sumUsage` does not add
+  // (reasoning tokens, server-tool calls) survive; the summed fields win.
+  const usage: LlmUsage = { ...err.usage, ...summed };
+  // No tier on the sum means standard. Left alone, the error's own tier would
+  // survive the spread, and a retry served at flex would price the standard
+  // first attempt at flex too.
+  if (!summed.serviceTier) delete usage.serviceTier;
+  // Build a real Error with the same prototype (so it keeps the native error
+  // slot that `util.types.isNativeError`, `Error.isError` and structuredClone
+  // look for) without running the subclass constructor, whose arguments vary.
+  // Then copy every own property (message, name, code, a subclass's own
+  // fields) and set `usage` on the copy. `usage` is readonly to callers; this
+  // is the one place that sets it.
+  const copy = Reflect.construct(Error, [err.message], err.constructor) as ProviderError;
+  Object.defineProperties(copy, Object.getOwnPropertyDescriptors(err));
+  // V8 keeps `stack` behind an accessor that reads the original's internal
+  // slot, so a copied accessor reads the wrong one. Set it as a plain value.
+  Object.defineProperty(copy, 'stack', {
+    value: err.stack,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(copy, 'usage', {
+    value: usage,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
+  return copy;
+}
+
 /** `tokenUsage` and `costUsd` for the attempts a result was billed for. */
 function billing(
   model: string,
@@ -437,16 +563,16 @@ function billing(
   // Each attempt is priced at the tier that served it: under `auto` one can
   // be served at priority and the next at standard.
   const billed = attempts.filter((attempt): attempt is LlmUsage => attempt !== null);
-  const tiers = new Set(billed.map((attempt) => attempt.serviceTier));
-  const onlyTier = tiers.size === 1 ? [...tiers][0] : undefined;
   return {
     tokenUsage: {
       input: usage.inputTokens,
       output: usage.outputTokens,
       ...(usage.cacheReadTokens ? { cacheRead: usage.cacheReadTokens } : {}),
       ...(usage.cacheWriteTokens ? { cacheWrite: usage.cacheWriteTokens } : {}),
-      // A cost row has one tier, so name it only when every attempt agreed.
-      ...(onlyTier ? { serviceTier: onlyTier } : {}),
+      // A cost row has one tier. A caller that logs this row re-prices the
+      // summed tokens at it, so mixed tiers take `sumUsage`'s dearer reading
+      // rather than none, which would price a priority attempt at standard.
+      ...(usage.serviceTier ? { serviceTier: usage.serviceTier } : {}),
     },
     costUsd: billed.reduce(
       (sum, attempt) =>

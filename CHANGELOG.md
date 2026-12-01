@@ -16,6 +16,647 @@ release process.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-11-30
+
+> **Alpha release.** Twenty-ninth tagged Sunrise release. **MINOR bump**: new
+> fork seams, new public API, six migrations and four new optional env vars.
+> The headlines are **billing** (§139: plans as bundles of entitlements,
+> taking payment through a provider with Stripe first, the org's billing page,
+> choosing a plan at signup, and usage reported each period with an overage
+> rule) and **org subdomains** (§140: an org claims `acme.<parent>`, which is
+> served as that org, with one sign-in across them). Both are off unless
+> configured, and only at `TENANCY_MODE=multi`. Also in this release:
+>
+> - **Brand seams for a fork's own look:** a band above the admin sidebar,
+>   two brand slots on the sign-in pages, and a file for its web fonts and
+>   root metadata, so none of them means editing a platform layout.
+> - **An org's AI budget can count over the app's own window**, such as a
+>   trial's dates or a billing cycle, instead of the calendar month.
+> - **Named admin tiers can be granted to a MEMBER**, and carried by an org
+>   invitation.
+> - **MCP keys stop working** once their creator leaves the key's org or could
+>   no longer mint one, and the MCP audit log no longer keeps the arguments of
+>   a tool that processes personal data.
+> - **Embedding results say whether the org's own key paid.**
+> - Knowledge chunks keep their place in the document, and chunk keys no
+>   longer collide.
+>
+> Measured against `v0.21.0`: 29 PRs merged, no direct commits, 20 issues
+> closed as fixed; the suite is 1,752 files and 37,236 tests.
+>
+> ## What a fork has to do
+>
+> **Run the six migrations** (`npm run db:migrate:deploy`):
+> `20261126090000_knowledge_chunk_position`,
+> `20261127090000_org_billing_subscription`,
+> `20261128090000_billing_webhook_event`,
+> `20261129090000_billing_usage_report`,
+> `20261130090000_org_membership_grant` and
+> `20261201090000_org_subdomains`. All are additive. No seed changes. The
+> last is dated 2026-12-01, so timestamp any migration of your own after
+> `20261201090000`; one dated earlier sorts before it, and a fresh database
+> would then apply the two in a different order from an existing one.
+>
+> **Four new env vars, all optional and read only at `multi`:**
+> `BILLING_PROVIDER`, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (billing,
+> see `.context/billing/billing.md`), and `ORG_SUBDOMAINS_PARENT` (subdomains,
+> see `.context/tenancy/domains.md`). Leave them unset and nothing changes.
+> **With `ORG_SUBDOMAINS_PARENT` set, boot fails** unless the host of
+> `BETTER_AUTH_URL` is the parent or under it, and the parent is not a single
+> label such as `localhost`. Turning subdomains on signs out every session
+> that predates the switch.
+>
+> **Run `npm install`.** It brings `stripe` (exact, `23.1.0`, loaded only when
+> `BILLING_PROVIDER=stripe`), and `picomatch` and `@types/picomatch` as dev
+> dependencies. When you merge `package.json`, keep `stripe` exact and keep
+> your own `version`.
+>
+> **Five new fork-owned scaffolds** ship empty. Take each as it is, and fill
+> the ones you need:
+>
+> - `lib/app/billing.ts` (`initAppBilling()`): register plans, a fallback
+>   plan, another payment provider, or how usage notices are sent.
+> - `lib/app/subdomains.ts` (`appReservedSubdomains`, `initAppSubdomains()`):
+>   names you reserve, and a check on each claim.
+> - `app/brand-root.ts`: your `next/font` classes for `<html>`, and extra root
+>   metadata such as a `manifest`. **If you edited `app/layout.tsx` to load
+>   fonts or add a manifest, move that here and take Sunrise's layout.**
+> - `components/brand/admin-band.tsx`: a band above the admin sidebar, with a
+>   switch that moves the user actions and the acting org into it.
+> - `components/brand/auth-brand.tsx`: a band and a mark for the sign-in
+>   pages. **If you edited `app/(auth)/layout.tsx` to add your mark, move it
+>   into `AuthBrand` and take Sunrise's layout.**
+>
+> **Core admin sections grew:** `billing`, `domains` and `subdomains`. A page
+> you registered under `/admin/billing`, `/admin/domains` or
+> `/admin/subdomains` is now refused at init. Move it.
+>
+> **Read `x-sunrise-org` only through `requestOrg()`**
+> (`lib/tenancy/request-org.ts`). A whole-tree test now fails on any other
+> reader of `TENANT_HEADER_NAME`.
+>
+> **Conflicts to expect,** each resolved by taking Sunrise's version unless
+> said otherwise:
+>
+> - **`app/admin/layout.tsx`:** the sidebar and page now sit one `div`
+>   deeper, so that block is re-indented. Re-apply your own edits inside it,
+>   one level in.
+> - **`app/layout.tsx` and `app/(auth)/layout.tsx`:** see the scaffolds above.
+> - **`proxy.ts`:** host routing for org subdomains, the matcher gains
+>   `'/api/:path*'`, and `CROSS_ORIGIN_TOKEN_ROUTES` moved to
+>   `lib/security/cross-origin-token-routes.ts`. Keep your own additions.
+> - **`lib/auth/config.ts`:** cross-subdomain cookies and trusted origins.
+> - **`prisma/schema/tenancy.prisma`, `auth.prisma` and `platform.prisma`:**
+>   new models; `Org` gains six relation lines (billing and subdomains),
+>   `OrgMembership` one (its grant), and `User` the field `signupOrgTiers` and
+>   three subdomain relations. Keep your own relations beside them.
+> - **`tests/setup.ts`:** four new seam pins, for `lib/app/billing`,
+>   `lib/app/subdomains`, `lib/app/authorization` and
+>   `lib/app/sealed-stores`. Keep your own pins and take all four. **Your
+>   authorization policy and sealed stores no longer run in Sunrise's tests**;
+>   test them in `tests/unit/lib/app/authorization.test.ts` and
+>   `sealed-stores.test.ts`, as the Fixed entry below says.
+> - **`.github/workflows/ci.yml`:** `smoke-multi` runs the billing smokes
+>   against a pinned `stripe/stripe-mock` service, and `test-changed` runs the
+>   always-run tests.
+> - **`lib/i18n/messages/en.json`:** new keys for billing, org domains and
+>   member tiers.
+> - **`lib/app/ci.ts`:** its header comment changed. Keep your entries and
+>   take the new comment.
+>
+> **Your tests will flag:**
+>
+> - `tests/unit/lib/app/defaults.test.ts`: it gains rows for
+>   `lib/app/billing.ts` and `lib/app/subdomains.ts`. Pin your values; don't
+>   delete the rows.
+> - `tests/unit/app/brand-root.test.tsx`,
+>   `tests/unit/components/brand/admin-band.test.tsx` and
+>   `auth-brand.test.tsx`: each pins its scaffold as empty. Pin what yours
+>   renders.
+> - A test double that sets `McpAuthContext.createdBy: null` no longer
+>   type-checks; give it a user id.
+>
+> **Changes a build will not catch:**
+>
+> - An MCP key stops working (`401`) once its creator leaves the key's org,
+>   or could no longer mint one under your policy.
+> - `McpAuditLog.toolSlug` now holds the capability slug the call ran, not
+>   the name it was sent as, and personal-data tools' arguments are withheld.
+> - New chunk keys carry the whole document id and may end in `~N`; code that
+>   parses them should allow both.
+> - The chat refusal for `org_budget_exceeded` now reads "AI Budget Reached" /
+>   "…its AI budget for this period."
+> - Billing audit rows record the plan as `metadata.plan`, not `planKey`.
+> - Org erasure cancels the org's live subscriptions first, and refuses
+>   (`409 BILLING_NOT_CANCELLED`) while the org may be paying at a provider
+>   that is switched off.
+> - On an org host, `serverFetch()` acts for the host's org, not the
+>   session's.
+>
+> **For ConQuest in particular:** its agency access can move to the member
+> tier grant (`OrgMembershipGrant`), a trial's AI budget can count over the
+> trial's dates (`registerOrgBudgetWindow()`), its embedding spend can leave
+> out own-key calls (`ownKey`), and its root-layout, admin-band and sign-in
+> brand edits can move into the new scaffolds.
+
+### Added
+
+- **Web fonts and root metadata without editing the root layout (t-1155,
+  #1200).** A new fork-owned scaffold, `app/brand-root.ts`, exports
+  `brandFontClassName` (the `next/font` variable classes, which
+  `app/layout.tsx` now puts on `<html>` beside `data-surface`) and
+  `brandRootMetadata` (merged over the root metadata, for a `manifest`; the
+  tab icon still comes from `app/favicon.ico` and `app/icon.svg`, which take
+  priority over `icons`). Both ship empty, and then the server-rendered
+  `<html>` gets no class from the seam and the root metadata is unchanged. A
+  fork that edited `app/layout.tsx` to load its fonts or add a manifest can
+  move that into `app/brand-root.ts` and drop the edit. See
+  `.context/ui/surface-theming.md`.
+
+- **An org's AI budget can count over the app's own window (t-1150, #1365).**
+  `registerOrgBudgetWindow(({ orgId, now }) => ({ from, to }))`, from
+  `lib/tenancy/entitlements.ts` and called in `initAppEntitlements()` beside
+  the meters, sets the window every org's `quotas.monthlyBudgetUsd` counts
+  over: a trial's dates or a billing cycle, in place of the UTC calendar
+  month. The spend gate and `checkBudget()` sum the org's spend from `from` up
+  to `to`. `orgBudgetWindow()` and `utcMonthWindow()` in
+  `lib/orchestration/llm/spend-caps.ts` answer the window, and
+  `OrgCapState` gains `window`. With nothing registered the budget counts over
+  the month as before. A window function that throws, or answers a window that
+  does not contain now, leaves that org on the month and is logged, so a
+  broken window never lifts a cap. The global cap, agents' own budgets and the
+  per-org usage report stay monthly. Give the window fixed boundaries: one
+  that moves with now misses the caches. `forgetOrgCap()` now also drops the
+  org's cached window and total. The chat refusal for `org_budget_exceeded`
+  now reads "AI Budget Reached" / "Your organisation has reached its AI budget
+  for this period." in place of "Monthly Budget Reached" / "…its monthly AI
+  budget." See `.context/admin/orchestration-costs.md`.
+
+- **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
+  `components/brand/admin-band.tsx`, puts a full-width band across the top of
+  the admin console, above the sidebar and the page. `AdminBand` ships
+  rendering nothing and is handed the org being acted in (`orgName`, at
+  `multi`) and the org-tier page patterns (`orgTierPages`), the same values
+  the admin header gets. `adminBandCarriesHeaderActions`, off by default, says
+  the band shows the user actions and the acting org itself; `AdminHeader`
+  then leaves both out, through its new optional `actionsInBand` prop. The
+  header's "Acting in …" label is now its own client component,
+  `ActingOrgLabel` (`components/admin/acting-org-label.tsx`), which names the
+  org on org-tier pages only; a band that carries the header's actions renders
+  it beside `<HeaderActions />`. **Merge
+  note:** `app/admin/layout.tsx` now wraps the sidebar and page in one more
+  `div` under the shell, so that block is re-indented; a fork carrying edits
+  inside it will conflict there and can re-apply them one level deeper. See
+  `CUSTOMIZATION.md` §2.
+
+- **Sign-in brand slots (§90 t-1153, #1198).** A new fork-owned scaffold,
+  `components/brand/auth-brand.tsx`, gives the auth pages two places for a
+  fork's brand: `AuthBand`, full width across the top of the page, and
+  `AuthBrand`, inside the centred column directly above the form. Both ship
+  rendering nothing, so an install that leaves them alone sees no change.
+  `app/(auth)/layout.tsx` renders both; its outer wrapper is now a flex column,
+  so with a band the page stays one screen high while the form still fits, and
+  the theme toggle is raised (`z-10`) so it stays over a band. A fork that edited the auth
+  layout to add its mark can move that markup into `AuthBrand` and drop the
+  edit. See `CUSTOMIZATION.md` §2.
+
+- **Org subdomains: claim, release, reclaim and choose a primary (§140
+  t-1136).** Three models in `prisma/schema/tenancy.prisma`: `OrgSubdomain`
+  (org-owned, row-isolated, in the org export; `name` unique across the
+  install, `status` `LIVE` or `HELD_FOR_REVIEW`, `primaryOrgId` on the org's
+  one primary), `OrgSubdomainHold` (a name held for 90 days after it stops
+  being live) and `OrgSubdomainBlockedName` (names platform staff blocked);
+  both are system models. Migration `20261201090000_org_subdomains`. The org
+  API is `/api/v1/orgs/[id]/subdomains` (list and claim; `PATCH` to make one
+  primary, `DELETE` to release), for the org's OWNER and ADMIN through the new
+  `org.subdomains` resource kind; a refused claim is a 409 whose
+  `details.reason` is `not_allowed`, `taken` or `not_available_yet`, and
+  claims are capped at 10 an hour per org. Platform staff get
+  `/api/v1/admin/subdomains` (the review queue, approve, refuse, revoke,
+  blocked names, clearing a hold). A new platform meter, `subdomains`
+  (`SUBDOMAINS_METER_KEY`), counts live and held names; **with no limit set
+  the limit is one**, and the claim is exact and fails closed. It appears
+  beside seats wherever meters are listed, including `/admin/orgs/[id]`.
+  **A new fork seam, `lib/app/subdomains.ts`**, ships empty:
+  `appReservedSubdomains` and `initAppSubdomains()`, in which an app calls
+  `registerSubdomainNameCheck()` (`lib/tenancy/subdomain-names.ts`) to answer
+  `allow`, `hold` or `refuse` for each claim. Routing on a subdomain is
+  t-1138, below. See `.context/tenancy/domains.md`.
+
+- **Subdomain screens (§140 t-1137).** An org's OWNER and ADMIN get
+  **Domains** (`/admin/domains`, org-tier, `multi` only): its names with
+  their status, claim, release and make primary, its released names still
+  held, and each refusal in plain words. Platform staff get **Subdomains**
+  (`/admin/subdomains`): the names awaiting review across every org, with
+  approve and refuse, the blocked names, and a sidebar count of names
+  awaiting review. `/admin/orgs/[id]` lists the org's names, with revoke.
+  `GET /api/v1/admin/subdomains` takes `orgId` to narrow the list to one org.
+  **`POST /api/v1/admin/subdomains/[subdomainId]/refuse` now requires a body,
+  `{ reason }`**, kept on the `subdomain.refuse` audit entry (unreleased
+  since t-1136). **`domains` and `subdomains` join `CORE_ADMIN_SECTIONS`**:
+  a fork that registered an org-tier admin page under `/admin/domains` or
+  `/admin/subdomains` must move it.
+
+- **Org subdomains route to their org (§140 t-1138).** New, optional
+  `ORG_SUBDOMAINS_PARENT` (applies only at `TENANCY_MODE=multi`; unset, every
+  request is handled as before and nothing is read): `acme.<parent>` is
+  served as the org holding the live name `acme`. An unknown, held or
+  released name, or a suspended org's, is a 404. A failed lookup is a 503
+  with `Retry-After` that never falls back to the session's org. On an org
+  host the fork's tenant resolver is not asked. `/admin/**` and the sign-in
+  pages redirect to the install host with a 308; `/api/v1/admin/**` and the
+  sign-in APIs answer 404; an API key, embed token or MCP key of another org
+  answers 403. **New server reads in `lib/tenancy/request-org.ts`:
+  `requestOrg()`**, the org a request names before its session (an org
+  host's own, derived from `Host` and never from a header, else
+  `x-sunrise-org`), **`getRequestHostOrg()`** for public pages, and
+  `credentialServesHost()`, `refuseCredentialOffHost()` and
+  `credentialHostRefusal()`. **Every reader of
+  `TENANT_HEADER_NAME` now goes through `requestOrg()`, and a whole-tree test
+  fails on any other**: a fork that reads `x-sunrise-org` itself must call
+  `requestOrg()` instead. **`resolveAppFrameAncestors(request, context)` is
+  passed a second argument**, `{ orgId, hostKind }` (`ResolvedRequestOrg`,
+  `lib/tenancy/host-routing.ts`); the scaffold is unchanged, so a
+  one-argument resolver keeps working, and a fork that answers per org adds
+  the parameter. An `APIError` may carry `headers`, which `handleAPIError()`
+  sends (`HostLookupError` carries `Retry-After`). `applyRateLimit(request, namedOrgId?)` takes the org the
+  proxy resolved. The proxy's matcher gains `'/api/:path*'`. See
+  `.context/tenancy/domains.md` and the deployment guides' wildcard sections.
+
+- **One sign-in across org subdomains (§140 t-1139).** With
+  `ORG_SUBDOMAINS_PARENT` set at `TENANCY_MODE=multi`, the session cookie is
+  set on the parent domain (better-auth's `crossSubDomainCookies`), and
+  `https://*.<parent>` is a better-auth trusted origin, so a member signed in
+  on the install host is signed in on every live org subdomain. **At `multi`,
+  boot now fails when `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL`
+  is not the parent or under it, or when the parent is a single label such as `localhost`, whose cookie browsers drop (use `sunrise.localhost` locally).** Turning subdomains on signs out anyone
+  whose only session predates the switch: the proxy deletes each better-auth
+  cookie's host-only copy. `/api/auth/clear-session` and account deletion
+  also delete the parent-domain copies. **`safeCallbackUrl(url, fallback,
+  allowedOrigins?)` takes an optional third argument**: absolute URLs on
+  exactly those origins. Without it, behaviour is unchanged. The login page
+  passes the install origin, plus the `callbackUrl`'s own origin when it is
+  a live org subdomain (`signInReturnOrigins()`,
+  `lib/tenancy/sign-in-return.ts`), so a sign-in started on an org host
+  returns there. `LoginForm`, `OAuthButtons` and `OAuthButton` take an
+  optional `returnOrigins` prop. `CROSS_ORIGIN_TOKEN_ROUTES` moved from
+  `proxy.ts` to `lib/security/cross-origin-token-routes.ts`. **On an org
+  host, `serverFetch()` sends its self-call for that host**, so the API acts
+  for the host's org rather than the session's: to the org host's own public
+  address, or through an internal address with the org host's `Host` (via
+  `node:http(s)`). A signed-in member sent to the install
+  host's sign-in pages with a live org host as `callbackUrl` is redirected
+  back there. With nothing configured,
+  cookies, trusted origins, CORS, CSP and `serverFetch()` are unchanged.
+
+- **Embedding results say whether the org's own key paid (#1369).**
+  `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)
+  carry `ownKey`: the flag their cost row already records. It is `true` for a
+  call on the org's own provider key (§137), and for a batch run only when
+  every batch was. A caller keeping its own spend tally can now tell own-key
+  spend from platform spend. `searchKnowledgeWithEmbedding`'s `embedding`
+  carries it too. Core always sets it. It is optional in the type
+  so a fork's existing test doubles still compile; read absent as `false`.
+
+- **`adminRouteAdmits()` asks a route's admission question away from a request
+  (t-1132).** `lib/auth/route-admission.ts` exports it and `tierScope()` (moved
+  there from `lib/auth/guards.ts`, which now imports it). It asks the registered
+  policy's `canAdminister` exactly as `withAdminAuth` would for a route
+  declaring `{ tier, requires }` at `pathname`, inside the given org. **A fork
+  that edited the guard's private `tierScope`** will find it in the new module.
+
+- **Granting named admin tiers to a MEMBER (t-1123).** A new model,
+  `OrgMembershipGrant` (one per membership, `onDelete: Cascade` with it),
+  lists the named tiers a MEMBER holds in their org. `registerAdminTier()`'s
+  `holds` is now **optional**: a tier registered without one is held by a
+  MEMBER whose grant lists it, and the new `grantable` option (default `true`
+  with no `holds()`, `false` with one) says whether org admins may grant it.
+  An org admin sets a grant with `PUT /api/v1/orgs/[id]/members/[userId]/tiers`
+  or on the Members page; `POST /api/v1/orgs/[id]/invitations` and
+  `POST /api/v1/orgs/[id]/members` take `tiers`, and an accepted invitation
+  writes the grant with the membership (`InvitationMetadata.tiers`,
+  `User.signupOrgTiers` for the t-838 heal). A role change away from MEMBER
+  deletes the grant. `GET /api/v1/orgs/[id]/members` returns each member's
+  `tiers` and the `grantableTiers`. New helpers in `lib/tenancy/tier-grants.ts`
+  (`membershipGrantHolds()`, `grantableAdminTiers()`) and
+  `setMemberTiers()` in `lib/tenancy/lifecycle.ts`. Both export manifests
+  carry the grant inside the membership rows. With no grantable tier
+  registered, or at `TENANCY_MODE=single` (where the tier arm admits nobody),
+  nothing is grantable and nothing changes. A fork that built its own grant (ConQuest's
+  agency access) can move to this one. Migration
+  `20261130090000_org_membership_grant`. A fork that edited `OrgMembership`
+  merges one new relation line.
+
+- **Billing plans, and each org's plan (§139 t-1093).** A new seam,
+  `lib/app/billing.ts` → `initAppBilling()`, shipped empty: an app registers
+  plans with `registerPlan()` (every switch the plan decides, on or off; meter
+  limits; an AI budget; an optional price lookup key) and names a free
+  fallback plan with `setFallbackPlan()` (`lib/billing/plans.ts`). Platform
+  staff assign a plan on `/admin/orgs/[id]` or with
+  `PATCH /api/v1/admin/orgs/[id]/plan`, which writes only what the plan
+  decides (`applyPlan()`) in one transaction under the org's billing lock
+  (`billingLockKey()`), is audited as `org.plan.assign`, and writes nothing
+  when re-assigned. Plans apply only at `TENANCY_MODE=multi` with a plan
+  registered; no payment provider is needed. New published model
+  `OrgBillingSubscription` (one per org, org-owned, in the org export) with
+  enum `BillingSubscriptionStatus`, and a new named-only caps writer
+  `updateOrgQuotas()` in `lib/tenancy/org-settings.ts`. `setOrgSwitches()` now stores `on`
+  and `off` sorted, as a read returns them, so one set has one stored form. **A fork's tests**:
+  `tests/setup.ts` now pins `initAppBilling` to a no-op, as it does
+  `initAppEntitlements`; a fork that fills the seam pins its new row in
+  `tests/unit/lib/app/defaults.test.ts`. See
+  [`.context/billing/billing.md`](./.context/billing/billing.md#plans).
+- **Taking payment through a provider, with Stripe first (§139 t-1094).**
+  Off unless `BILLING_PROVIDER` is set, and only at `TENANCY_MODE=multi`;
+  with it unset nothing changes and the `stripe` package (a new dependency)
+  is never loaded. `BILLING_PROVIDER=stripe` with `STRIPE_SECRET_KEY` and
+  `STRIPE_WEBHOOK_SECRET` turns on the Stripe adapter
+  (`lib/billing/providers/stripe.ts`, API version pinned in code). An app
+  adds another provider from `initAppBilling()` with
+  `registerBillingProvider()` (`lib/billing/provider.ts`, the provider-neutral
+  `BillingProvider` interface); `billingProviderState()` /
+  `billingProvider()` in `lib/billing/config.ts` say which is on. New routes:
+  `POST /api/v1/orgs/[id]/billing/checkout` and `/portal`, for the org's
+  OWNER only (resource kind `org.billing`); and
+  `POST /api/v1/billing/webhook/[provider]`, signature-verified over the raw
+  body, IP-keyed in the rate-limit policy. The webhook records each event
+  once in the new published model `BillingWebhookEvent` (org-owned, in the
+  org export) and applies the provider's current subscription under the
+  lapsed rule: past due keeps the plan, cancelled or unpaid applies the
+  fallback plan. `OrgBillingSubscription` gains `providerStatus`,
+  `providerLive`, `cancelAtPeriodEnd` and a unique (`provider`, `customerRef`). Three
+  config-health checks (`billing_provider`, `billing_single_tenant`,
+  `billing_fallback_plan`). **Org erasure now cancels the org's live
+  subscriptions at the provider before it deletes anything**, and refuses
+  (409 `BILLING_NOT_CANCELLED`) while the org may still be paying at a
+  provider that is not switched on; `EraseOrgResult` gains
+  `subscriptionsCancelled`. CI's `smoke-multi` job runs the new
+  `smoke:billing-webhook` and a pinned `stripe/stripe-mock` service. See
+  [`.context/billing/billing.md`](./.context/billing/billing.md#setting-up-stripe).
+- **The billing page in the org-admin console (§139 t-1095).** `/admin/billing`
+  shows the org's plan and status, the current period, usage against each
+  limit, the plans it could buy, and the checkout and portal buttons, to the
+  org's OWNER; an ADMIN sees it read-only. It and its sidebar item exist only
+  while billing is on. New route `GET /api/v1/orgs/[id]/billing` (OWNER and
+  ADMIN acting in the org; 409 `billing_off` while off). `OrgSubscriptionView`
+  gains `hasCustomer`. `/admin/billing` joins `ORG_TIER_ADMIN_PAGES`, and
+  `billing` joins `CORE_ADMIN_SECTIONS` and `CORE_ACCESS_AREAS`: **a fork with
+  its own page under `/admin/billing`** must move it, as registration now
+  refuses a page inside a core section. See
+  [`.context/billing/billing.md`](./.context/billing/billing.md#the-billing-page).
+- **Choosing a plan at signup (§139 t-1096).** A pricing page links to
+  `/signup?plan=<key>`. While billing is on, a key naming a registered plan is
+  shown on the signup page, carried through the signup (the email form's body,
+  or the OAuth state), checked again in the user-create hook, and recorded on
+  the org a self-serve signup founds (`Org.settings.signupPlan`,
+  `ORG_SIGNUP_PLAN_KEY`, with `readOrgSignupPlan()`, `takeOrgSignupPlan()` and
+  `restoreOrgSignupPlan()` in `lib/tenancy/org-settings.ts`). A free plan is
+  applied once the org's setup is finished (no org-created hook this process
+  runs still owed): by `completeSignupOrg()`, else by the new `signupPlans`
+  maintenance task (15 min, system scope). A paid plan is the signup's next
+  step: the email form, the Google callback and the verification link go on
+  to `/admin/billing?signup=plan` (the verification callback follows only that
+  page from its `next` parameter), which starts its checkout. It waits until a
+  subscription starts (the webhook removes it) or the owner declines it; the
+  billing read answers it as `signupPlan` and the page offers it. New route
+  `POST` / `DELETE /api/v1/orgs/[id]/billing/signup-plan` (the OWNER acting in
+  the org, as checkout; `DELETE` audited as `org.billing.signup_plan.dismiss`).
+  New module `lib/billing/signup-plan.ts` (`signupPlanOf()`,
+  `signupPlanOffer()`, `signupContinuation()`, `signupContinuationForUser()`,
+  `pendingSignupPlan()`, `takeUpSignupPlan()`, `dismissSignupPlan()`,
+  `applyFreeSignupPlan()`, `applyWaitingFreeSignupPlans()`), and
+  `SIGNUP_PLAN_PAGE`, `SIGNUP_NEXT_PARAM` and `signupNextOf()` in
+  `lib/billing/routes.ts`. New optional plan field `availableAtSignup`
+  (`PlanDefinition`; `RegisteredPlan.availableAtSignup` is always set): whether
+  a signup link may choose the plan. Left out, a priced plan may and an
+  unpriced one may not, so a plan staff assign by hand cannot be taken from a
+  link; set `true` on the free tier a pricing page offers. Additive: `createSignupOrg()` takes an optional
+  `signupPlanKey`, `signupOrgMemberships()` an optional third argument, and
+  `SignupForm` an optional `continueTo`. An unknown plan, an invited signup, an
+  app resolver's `join` or `install`, and billing off behave as before. See
+  [`.context/billing/billing.md`](./.context/billing/billing.md#choosing-a-plan-at-signup).
+- **Usage reported each billing period, and the overage rule (§139 t-1097).**
+  A plan's new optional `meteredItems` (`PlanDefinition`;
+  `RegisteredPlan.meteredItems` is always set) give a meter, or AI spend in
+  cents (`ai_spend_cents`), an allowance per period and an overage rule
+  (`lib/billing/overage.ts`): `warn` (the org is told near and at the
+  allowance, nothing stops), `soft_cap` (usage continues and the excess is
+  reported to the provider; needs `providerMeter` and a priced plan) or
+  `hard_cap` (the allowance is written as the meter's limit, so
+  `checkMeterQuota()` refuses past it). Warn and soft cap clear the meter's
+  limit. Each closed period's soft caps are counted once and reported once
+  per (org, meter, period) in the new published model `BillingUsageReport`
+  with enum `BillingUsageReportStatus` (org-owned, in the org export), sent
+  through `reportUsage()` by the new `usageReports` maintenance task (5 min,
+  system scope); the webhook closes a period as it syncs the next, and a
+  subscription's last period sends running totals. Org erasure reports the
+  open period's total so far before it cancels, and a failed report is
+  logged rather than stopping the erasure. Warn notices are recorded once per
+  threshold in the new published model `BillingUsageNotice` and sent by the
+  new `usageNotices` task (15 min); an app decides how with
+  `setUsageNoticeHandler()` from `initAppBilling()` (it runs as the org), and with none the org's
+  owners get the new `usage-notice` email. `OrgBillingSubscription` gains
+  `endedAt`; `GET /api/v1/orgs/[id]/billing` gains `allowances`, shown on the
+  billing page; `countMeterWithin()` in `lib/tenancy/meters.ts` counts a
+  meter in a given window. Nothing changes until an app registers a plan
+  with metered items. **Stripe setup:** each soft-capped meter must use the
+  `Last` aggregation. See
+  [`.context/billing/billing.md`](./.context/billing/billing.md#what-t-1097-built).
+- **`AiKnowledgeChunk.position` (t-1106).** A nullable `Int`: the chunk's
+  0-based place in its document, written whenever chunks are (upload, rechunk,
+  the patterns seeder). Knowledge search returns it on each chunk, and
+  `rebuildTextFromChunks` orders a document by it, so a multi-section document
+  downloads in document order. Rows written before the migration are null; such
+  a document is rebuilt with each section's chunks together in numeric order
+  and its sections in slug order. **A fork that inserts chunk rows itself**
+  should write `position`; a document with any null row falls back.
+
+### Changed
+
+- **Component tests read the strings an app registers (#1363).** The next-intl
+  test helper (`tests/helpers/i18n.ts`, which `tests/setup.ts` applies to every
+  file) now serves `catalogueFor('en')`: `en.json` plus the app's
+  `registerAppMessages` strings, read on every call. A test rendering an
+  `app.…` string shows its English instead of the key. With no app strings
+  the catalogue is `en.json` alone, so existing tests are unchanged. **A fork
+  that re-pointed the helper, or mocked next-intl with `catalogueFor` in its
+  own tests,** can drop that edit. A test that mocks `@/lib/i18n/registry` and
+  renders text must give the mock a `catalogueFor`.
+
+- **`McpAuthContext.createdBy` is `string`, no longer `string | null`
+  (#1358 follow-up).** Since an MCP key is refused once its creator is erased
+  or leaves the key's org, an authenticated context always has one. Code that
+  reads it can drop its null branch. **A fork's test double that sets
+  `createdBy: null`** no longer type-checks; give it a user id. A resource
+  handler's `ResourceCallContext.userId` stays nullable for such doubles,
+  but the transport always fills it.
+
+- **Billing audit rows record the plan as `metadata.plan` (§139 t-1096).**
+  `org.billing.checkout` wrote it as `planKey`, which the audit logger's secret
+  rule (a name ending in `key`) stored as `[REDACTED]`, so the row never said
+  which plan. A reader of `metadata.planKey` reads `metadata.plan` instead.
+- **The billing page says "set by platform staff" of a priced plan only
+  (§139 t-1096).** `OrgBilling.subscription.assignedByHand` is now false for a
+  plan with no price, which may be the one the founder chose at signup.
+- **A switch with no `upgradeUrl` now links to the billing page while billing
+  is on (§139 t-1095).** The 403's `details.upgradeUrl`, and a locked item and
+  page, carry `/admin/billing` for a viewer admitted to the org tier (the
+  org's OWNER and ADMIN by default) when the app registered no link. A
+  named-tier holder and the install org get none, and the app's own link
+  always wins. With billing off nothing changes.
+- **A `package.json` script edit no longer runs the whole suite under
+  `vitest --changed`, and CI's `test-changed` job runs `ALWAYS_RUN_TESTS`
+  (t-1089, #1331, #1351).** `vitest.config.ts` now sets `forceRerunTriggers`
+  to `package-lock.json`, `{vitest,vite}.config.*`, `tests/setup.ts` and
+  `tsconfig.json`, which replaces Vitest's default (`package.json` and the
+  config). A dependency bump still runs everything, by way of the lockfile.
+  The `test-changed` job (forks on `CI_TEST_SCOPE=changed`) now calls
+  `scripts/ci/run-scoped-tests.ts`, so the tests in `ALWAYS_RUN_TESTS`, and a
+  fork's own in `lib/app/ci.ts`, run on PRs as well as locally. The runner
+  now strips the `[name] ` prefix `vitest list` adds under a `projects`
+  config, which it used to refuse. **A fork that
+  has edited `ci.yml` to make this change itself** will see a conflict on that
+  step and can take Sunrise's. **A fork with a test that reads `package.json`
+  from disk** should declare it in `lib/app/ci.ts`, or a script edit that
+  breaks it passes the PR. See `.context/testing/scoped-runs.md`.
+- **Chunk keys for a repeated heading get a `~N` suffix (t-1102, #1215;
+  recorded by t-1112).** `chunkMarkdownDocument` makes every chunk id unique
+  within its document: the first chunk keeps its id, a later chunk with the
+  same id becomes `…~2`, `…~3`, and so on. These ids are stored as
+  `AiKnowledgeChunk.chunkKey`. Before this, a document with a heading repeated
+  in it failed to upload on the unique key. **A fork that matches or parses
+  chunk keys** should allow a trailing `~N`, after the `-N` index when there
+  is one (`sortByKeySections` in `lib/orchestration/knowledge/document-text.ts`
+  reads both).
+- **Chunk keys carry the whole document id (t-1110).** They used its first 8
+  characters, which for a `cuid()` are `c` plus the high digits of its
+  timestamp, so two same-named documents created within a few tens of
+  milliseconds (a bulk upload, a script, a fork's importer) got the same keys
+  and the second one's upload failed. New keys are
+  `<name-slug>-<document id>-<section>…`; stored keys keep the 8-character
+  form until the document is rechunked. **A fork that builds or parses chunk
+  keys** should not assume an 8-character id segment.
+
+### Fixed
+
+- **Adding an org member with `tiers` says which tiers were actually granted
+  (t-1126).** `POST /api/v1/orgs/[id]/members` (and `addMember()`) now return
+  `tiers` beside the membership row: the tiers its grant lists once the add
+  commits. When no `role` is asked and the newcomer becomes `OWNER` by the
+  first-owner bootstrap, or `ADMIN` by a healed signup record, the add still
+  succeeds with `tiers: []` instead of reading as if the tiers were granted.
+  The write runs SERIALIZABLE whenever it writes tiers (t-1127), and is retried
+  up to three times when that fails it on a conflict (`P2034`).
+
+- **The MCP audit log no longer keeps the arguments of a tool that processes
+  personal data (#1349).** `McpAuditLog.requestParams` for a `tools/call` now
+  holds only `{ name, arguments: WITHHELD_TOOL_ARGUMENTS }` unless the slug the
+  call ran is a registered capability that does not declare `processesPii`; a
+  call that never resolved to a tool withholds its name as well. The result
+  code and timing are kept. **Changed:** `McpAuditLog.toolSlug` now holds the
+  capability slug the call ran rather than the name it was sent as (a
+  `customName`), and is empty for a call that never resolved, rate-limited
+  calls included. Other methods' params are unchanged.
+  `toolArgumentsAuditable(slug)` (`lib/orchestration/mcp/tool-registry.ts`)
+  answers the question, and `callMcpTool()` takes an optional fourth
+  `onResolved(slug)` callback that reports which slug it ran. **A fork
+  carrying this as a divergence** can take ours and retire the row. Rows
+  written before this change are not rewritten: they are pruned under the MCP
+  audit retention setting (90 days by default, never when it is `0`), or an
+  admin can purge them from the audit page.
+
+- **A fork's authorization policy and sealed stores no longer run inside
+  Sunrise's own tests (#1361, #1359).** **A fork's tests**: `tests/setup.ts`
+  now pins `initAppAuthorizationPolicy` and `initAppSealedStores` to no-ops, as
+  it does the other lazy `lib/app/*` inits. A test of your filled policy or
+  stores goes in `tests/unit/lib/app/authorization.test.ts` or
+  `sealed-stores.test.ts` (or `<seam>.<aspect>.test.ts`) and restores the seam
+  with `vi.mock(…, (importOriginal) => importOriginal())`; anywhere else, mock
+  the init yourself, as `authorization-safe-mode.test.ts` does. A local
+  `vi.mock('@/lib/app/sealed-stores')` you carry in `org-provider-keys.test.ts`
+  can go.
+- **A self-serve signup at `TENANCY_MODE=multi` writes its founder's
+  membership (§134 t-1062, found in §139 t-1096).** The batch that writes it
+  removes the signup org's awaiting-founder mark with raw SQL, on an auth
+  hook's stack that entered no org, and the data layer refuses raw SQL with
+  no tenant context at `multi`: the founder was left in no org, and the
+  sign-in heal failed the same way. The batch now runs in its own system
+  scope, `runAsFounderJoin()` (`lib/tenancy/context.ts`), with one caller,
+  `writeNewUserMemberships()`, pinned by `founder-release-sites.test.ts`.
+- **`runStructuredCompletion` keeps the cost of a call that fails (t-1105,
+  #1260).** When neither attempt parses, the default error is now a
+  `ProviderError` (code `structured_output_invalid`) whose `usage` is the
+  tokens both attempts were billed, and `onFinalFailure` receives that usage
+  as `(usage?: LlmUsage) => Error`. An existing `() => Error` still fits. When
+  the retry throws a `ProviderError`, a copy with the same prototype is
+  thrown, so a subclass still matches `instanceof`, with the first attempt's
+  tokens added to its `usage`; the caught instance is left as it was, so one
+  thrown again is not billed twice (t-1109). Any other retry error is wrapped
+  as the adapters wrap it (`toProviderError`: code, HTTP status and
+  `retriable` from the error, the original as `cause`; a cancel gets code
+  `aborted`) when the first attempt was billed, and keeps its `name` and stack, so a check for
+  `err.name === 'TimeoutError'` or a retry on a 429 still matches (t-1109).
+  The evaluation summary now logs
+  that cost on failure. **A fork caller that logs cost** should read
+  `err instanceof ProviderError ? err.usage : undefined` on its error path, as
+  `completeEvaluationSession` does.
+- **URL import lets the server's content type decide when the address's last
+  segment has an unsupported extension (t-1101, #1214; recorded by t-1113).**
+  `fetchDocumentFromUrl` treated any dot in the last path segment as a file
+  extension, so `/docs/phones.agentMessages` was refused. A supported
+  extension in the URL still wins. Otherwise the content type maps to one
+  (`text/html` → `phones.agentMessages.html`), and an unmapped `text/*` falls
+  back to `.txt`. This widens what imports: `/payload.js` served as
+  `text/plain`, refused before as `Unsupported file type ".js"`, now imports
+  as `payload.js.txt` and is read as plain text.
+- **The admin chunk viewer lists a document's chunks in document order
+  (t-1111).** `GET /api/v1/admin/orchestration/knowledge/documents/:id/chunks`
+  sorted by `chunkKey`, which is lexicographic, so a 12-chunk section listed
+  as `-0, -1, -10, -11, -2, …`. It now uses the order a download rebuilds the
+  text in: `position`, else each section's chunks in numeric order. The
+  response shape is unchanged.
+- **`runStructuredCompletion`'s `tokenUsage.serviceTier` is set when the
+  attempts were served at different tiers (t-1108).** It was left off, so a
+  caller re-pricing the summed tokens with `logCost` priced a priority attempt
+  at standard. It is now `'priority'` if any attempt was, else standard (no
+  tier), the same rule the failure exits use. `costUsd` is unchanged: it still
+  prices each attempt at its own tier.
+
+### Security
+
+- **An event-hook send for a customer org connects only to a checked address
+  (t-1122, #1371).** `postHook` used a plain fetch, so at `multi` a customer
+  org's hook URL was checked as text but not where its host resolved. Its
+  sends, first attempts and retries, now go through
+  `withOutboundDispatcher()` as webhook subscriptions' do; a refused address
+  fails the delivery at once rather than retrying, and its `lastError` names
+  no internal host. Nothing changes at `single`.
+
+- **An MCP key stops working once its creator could no longer mint it
+  (t-1132).** Beyond membership (#1358), `authenticateMcpRequest` now asks the
+  mint route's own admission (`MCP_KEY_MINT_ROUTE`, via `adminRouteAdmits()`)
+  for the creator's session, inside the key's org, on every request. An org
+  ADMIN demoted to MEMBER, a platform ADMIN made a USER at `single`, or a fork
+  policy that narrows minting refuses the key (`401`). Restoring the standing
+  restores it. Rotation keeps the key's creator while they can still use it.
+  A key they can no longer use passes to the rotating admin when that admin
+  could use it in the key's org, and is refused with `409` otherwise, so a
+  rotation brings a refused key back without changing a working key's
+  identity. The rotate response returns `createdBy`, its audit row records
+  `previousCreatedBy` and `createdBy`, and rotation is refused inside a
+  support session, as minting is. The rule is `mcpKeyUserStanding()` in
+  `lib/orchestration/mcp/auth.ts`, for a fork's own key flows. **A fork that widened or
+  narrowed who may mint MCP keys** through its policy now gets the same rule
+  for existing keys.
+
+- **An MCP key stops working once its creator leaves the key's org (#1358).**
+  `authenticateMcpRequest` now reads the creator's `OrgMembership` on every
+  request, as an `sk_` key's owner's already is, and refuses (`401`) when it is
+  gone. Re-adding the creator restores the key. A key whose creator was erased
+  (`createdBy` null) is refused in every mode. The install org at `single` is
+  not membership-checked. **A fork with a tool-level membership check for this**
+  can drop it.
+
 ## [0.21.0] — 2026-11-26
 
 > **Alpha release.** Twenty-eighth tagged Sunrise release. **MINOR bump**: one
@@ -12938,7 +13579,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.18.0...v0.19.0

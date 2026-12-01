@@ -138,6 +138,16 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: "a review request's budget check and the hold it writes run under `pg_advisory_xact_lock(hashtextextended(key, 0))`, keyed on the workspace's id, so requests arriving together cannot each pass on the same remainder (t-50); a rewrite's check and the row it writes take the same lock (t-81). Prisma has no call for it, and it touches no table, so RLS has nothing to filter",
   },
   {
+    file: 'lib/billing/signup-plan.ts',
+    calls: 1,
+    why: "the signupPlans job (§139 t-1096): the select of the ACTIVE orgs with a registered free plan waiting from their signup (`settings->>'signupPlan' = ANY(…)`), not awaiting their founder (`settings ? …`) and owing no org-created hook this process runs (`settings->'orgCreated'->'owed' ?| …`): JSON key and array tests Prisma cannot express. Touches only `org`, a system table with no row policy; every value is a bound parameter, and the job runs once, not per org",
+  },
+  {
+    file: 'lib/billing/subscriptions.ts',
+    calls: 2,
+    why: 'a plan assignment’s two locks (§139 t-1093): the per-org billing lock, `pg_advisory_xact_lock(hashtextextended(key, 0))`, so two assignments (and t-1094’s webhook, on the same key) run one after the other, which touches no table; and the org row `SELECT "id" FROM "org" WHERE "id" = $1 FOR UPDATE`, so another route’s settings write waits for it. Prisma has no call for either. `org` is a system table with no RLS policy, and the read is by the one id being assigned',
+  },
+  {
     file: 'lib/db/drift-probes.ts',
     calls: 6,
     why: 'catalog queries (pg_indexes/pg_constraint/pg_class/pg_policies/information_schema) — reads system catalogs, never tenant rows',

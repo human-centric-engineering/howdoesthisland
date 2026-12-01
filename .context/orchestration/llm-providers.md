@@ -786,6 +786,13 @@ Because the adapters raise `truncated_no_output` before returning, the runner tr
 
 The caller's `onFinalFailure` hook is deliberately **not** consulted on a truncation, because that hook exists to phrase "the model broke my contract" and on a truncation that premise is false.
 
+The other two failure exits keep the bill too (#1260):
+
+- **Neither attempt parses.** The default error is a `ProviderError` with code `structured_output_invalid` and `usage` set to both attempts' tokens. `onFinalFailure` receives the same usage (`(usage?: LlmUsage) => Error`), so a caller's own error can carry it.
+- **The retry throws.** A `ProviderError` is thrown as a copy with the same prototype, with the first attempt's tokens added to its own `usage`, so a subclass such as `SpendCapExceededError` or `PrivacyRefusedError` still matches the caller's `instanceof`. It is a copy because one instance can be thrown more than once (a memoised refusal, a breaker-held error), and editing it would add the first attempt's tokens again on each pass. Any other error is wrapped as the adapters wrap it (`toProviderError`: `http_<status>` or `provider_error`, the status, `retriable`, the original as `cause`) and keeps its `name`, message and stack, so `err.name === 'TimeoutError'` and a retry on a 429 still match. If nothing was billed, it is rethrown unchanged.
+
+In each case `usage` is left off, not zeroed, when the host reported none, and its `serviceTier` is the one every attempt shared. When they differ, priority wins if any attempt was served at it, otherwise standard, so a failed call's cost errs over. A successful call's `tokenUsage.serviceTier` follows the same rule, so a caller that re-prices the summed tokens with `logCost` never prices a priority attempt at standard; its `costUsd` still prices each attempt at its own tier (t-1108). A caller that logs cost reads `err instanceof ProviderError ? err.usage : undefined` on its error path, as the evaluation summary in `complete-session.ts` does.
+
 `StructuredCompletionResult.finishReason` carries the finish reason of the attempt that produced the value. Check it for `'length'` even on success: a lenient `parse` can accept content that happened to be well-formed where it was cut — a truncated array of results reads as a complete short one. Caveat: on an Anthropic model that takes the extraction tool, a `responseSchema` call can never read `'length'`, because that adapter reports `'stop'` for a structured extraction (having already thrown on the truncating case).
 
 ### Reasoning-token observability
@@ -1031,7 +1038,10 @@ for the provider the call was made on. Omitted, the row is the platform's.
 channel send, a marker row). A chat turn's rows ask the provider serving the
 turn, which moves on a failover; its attachment row asks the provider the turn
 picked, which it is billed with. A batched embedding run writes one row, marked only
-if every batch went out on the org's own key. **A fork's own `logCost` calls**
+if every batch went out on the org's own key. `embedText` and `embedBatch` return
+the same flag as `ownKey` on their results (#1369), so a caller keeping its own
+tally of `costUsd` can tell own-key spend from platform spend without the
+provider. **A fork's own `logCost` calls**
 are not on the roster: pass `ownKey` from the provider you called, or the
 org's own spend counts against the platform's caps.
 

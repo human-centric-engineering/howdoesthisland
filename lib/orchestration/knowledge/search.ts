@@ -159,6 +159,12 @@ export interface KnowledgeSearchEmbedding {
   provider: string;
   inputTokens: number;
   costUsd: number;
+  /**
+   * Whether the query's embedding went out on the org's own provider key
+   * (§137): the same spend as `costUsd`, as `embedText` reports it (#1369).
+   * Optional for `EmbedTextResult.ownKey`'s reason; read absent as `false`.
+   */
+  ownKey?: boolean;
 }
 
 /** Full return shape for `searchKnowledgeWithEmbedding`. */
@@ -295,6 +301,7 @@ export async function searchKnowledgeWithEmbedding(
       provider: embedResult.provider,
       inputTokens: embedResult.inputTokens,
       costUsd: embedResult.costUsd,
+      ...(embedResult.ownKey === undefined ? {} : { ownKey: embedResult.ownKey }),
     },
   };
 }
@@ -344,6 +351,7 @@ async function runVectorOnlySearch({
       c."embeddingDimension",
       c."embeddedAt",
       c."orgId",
+      c.position,
       d.name AS "documentName",
       d."fileHash" AS "documentContentHash",
       (c.embedding <=> $1::vector) AS distance,
@@ -447,6 +455,7 @@ async function runHybridSearch({
         c."embeddingDimension",
         c."embeddedAt",
         c."orgId",
+        c.position,
         d.name AS "documentName",
         d."fileHash" AS "documentContentHash",
         (c.embedding <=> $1::vector) AS distance,
@@ -521,6 +530,7 @@ function pickChunk(row: AiKnowledgeChunk): AiKnowledgeChunk {
     embeddedAt: row.embeddedAt,
     metadata: row.metadata,
     orgId: row.orgId,
+    position: row.position,
   };
 }
 

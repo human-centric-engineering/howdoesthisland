@@ -18,6 +18,7 @@ vi.mock('@/lib/logging', () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   orgMembership: { count: vi.fn() },
+  orgSubdomain: { count: vi.fn() },
   verification: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
 }));
@@ -34,12 +35,16 @@ import {
   SEATS_METER_KEY,
   allMeters,
   checkMeterQuota,
+  countMeterWithin,
   countSeats,
   loadOrgMeterUsage,
   meterLimitMessage,
   meterOf,
   meterWindow,
   refuseOverSeatsLimit,
+  countSubdomainsForClaim,
+  subdomainsLimit,
+  SUBDOMAINS_DEFAULT_LIMIT,
 } from '@/lib/tenancy/meters';
 import {
   __resetEntitlementRegistryForTests,
@@ -97,17 +102,19 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(initAppEntitlements).mockImplementation(() => {});
   mockPrisma.orgMembership.count.mockResolvedValue(0);
+  mockPrisma.orgSubdomain.count.mockResolvedValue(0);
   mockPrisma.verification.findMany.mockResolvedValue([]);
   mockPrisma.user.findMany.mockResolvedValue([]);
   mockLoadLimits.mockResolvedValue({});
 });
 
 describe('allMeters / meterOf', () => {
-  it('is the core seats meter alone on vanilla Sunrise', () => {
+  it('is the core seats and subdomains meters alone on vanilla Sunrise', () => {
     const all = allMeters();
 
-    expect(all.map((m) => m.key)).toEqual(['seats']);
+    expect(all.map((m) => m.key)).toEqual(['seats', 'subdomains']);
     expect(all[0]).toMatchObject({ core: true, label: 'Seats', period: 'standing' });
+    expect(all[1]).toMatchObject({ core: true, label: 'Subdomains', period: 'standing' });
     expect(meterOf('seats')).toBe(all[0]);
     expect(meterOf('nope')).toBeUndefined();
   });
@@ -132,8 +139,8 @@ describe('allMeters / meterOf', () => {
 
     const all = allMeters();
 
-    expect(all.map((m) => m.key)).toEqual(['seats', 'reports']);
-    expect(all.map((m) => m.core)).toEqual([false, false]);
+    expect(all.map((m) => m.key)).toEqual(['seats', 'subdomains', 'reports']);
+    expect(all.map((m) => m.core)).toEqual([false, true, false]);
     expect(all[0].label).toBe('Label seats');
   });
 
@@ -145,9 +152,62 @@ describe('allMeters / meterOf', () => {
 
     expect(allMeters().map((m) => [m.key, m.core])).toEqual([
       ['seats', true],
+      ['subdomains', true],
       ['zeta', false],
       ['alpha', false],
     ]);
+  });
+});
+
+describe('the subdomains meter (§140 t-1136)', () => {
+  it('counts the org’s names through the client it is given', async () => {
+    mockPrisma.orgSubdomain.count.mockResolvedValue(4);
+    expect(await meterOf('subdomains')!.count({ orgId: ORG, from: null, to: null })).toBe(4);
+    expect(mockPrisma.orgSubdomain.count).toHaveBeenCalledWith({ where: { orgId: ORG } });
+
+    const count = vi.fn().mockResolvedValue(2);
+    const tx = { orgSubdomain: { count } } as unknown as Parameters<
+      typeof countSubdomainsForClaim
+    >[1];
+    expect(await countSubdomainsForClaim(ORG, tx)).toBe(2);
+    expect(count).toHaveBeenCalledWith({ where: { orgId: ORG } });
+  });
+
+  it('counts through the app’s count when the app registers subdomains', async () => {
+    appRegisters(meter('subdomains', () => 7));
+    const count = vi.fn();
+    const tx = { orgSubdomain: { count } } as unknown as Parameters<
+      typeof countSubdomainsForClaim
+    >[1];
+    expect(await countSubdomainsForClaim(ORG, tx)).toBe(7);
+    expect(count).not.toHaveBeenCalled();
+  });
+
+  it('is limited to one when no limit is set, and to the limit set otherwise', async () => {
+    expect(SUBDOMAINS_DEFAULT_LIMIT).toBe(1);
+    mockLoadLimits.mockResolvedValue({});
+    expect(await subdomainsLimit(ORG)).toBe(1);
+    mockLoadLimits.mockResolvedValue({ subdomains: 4, seats: 9 });
+    expect(await subdomainsLimit(ORG)).toBe(4);
+  });
+
+  it('reads no limit set as one in checkMeterQuota, so the check and the claim agree', async () => {
+    mockLoadLimits.mockResolvedValue({});
+    mockPrisma.orgSubdomain.count.mockResolvedValue(1);
+    expect(await checkMeterQuota(ORG, 'subdomains')).toMatchObject({
+      allowed: false,
+      used: 1,
+      limit: 1,
+    });
+    // Seats keep "no limit set means no cap".
+    expect(await checkMeterQuota(ORG, 'seats')).toMatchObject({ allowed: true, limit: null });
+  });
+
+  it('throws, rather than answering a default, when the limit cannot be read', async () => {
+    mockLoadLimits.mockResolvedValue(null);
+    await expect(subdomainsLimit(ORG)).rejects.toThrow();
+    mockLoadLimits.mockRejectedValue(new Error('db down'));
+    await expect(subdomainsLimit(ORG)).rejects.toThrow('db down');
   });
 });
 
@@ -803,6 +863,8 @@ describe('loadOrgMeterUsage', () => {
         used: 2,
         countFailed: false,
       }),
+      // No limit set reads as the platform's default of one (§140 t-1136).
+      expect.objectContaining({ key: 'subdomains', core: true, limit: 1, used: 0 }),
       {
         key: 'reports',
         label: 'Label reports',
@@ -837,7 +899,7 @@ describe('loadOrgMeterUsage', () => {
       limit: 5,
       countFailed: false,
     });
-    expect(result!.meters[1]).toMatchObject({
+    expect(result!.meters[2]).toMatchObject({
       key: 'broken',
       used: null,
       window: null,
@@ -867,7 +929,7 @@ describe('loadOrgMeterUsage', () => {
     const result = await loadOrgMeterUsage(ORG, NOW);
 
     expect(result!.unregistered).toEqual({ retired: 9, gone: 0 });
-    expect(result!.meters.map((m) => m.key)).toEqual(['seats']);
+    expect(result!.meters.map((m) => m.key)).toEqual(['seats', 'subdomains']);
   });
 
   it('reports period custom for a function period and passes now to it', async () => {
@@ -884,5 +946,40 @@ describe('loadOrgMeterUsage', () => {
       used: 1,
     });
     expect(period).toHaveBeenCalledWith({ orgId: ORG, now: NOW });
+  });
+});
+
+describe('countMeterWithin (§139 t-1097)', () => {
+  const window = {
+    from: new Date('2026-02-10T00:00:00.000Z'),
+    to: new Date('2026-03-10T00:00:00.000Z'),
+  };
+
+  it('counts within the window it is given, not the meter’s own month, as the org', async () => {
+    let scope: unknown;
+    const count = vi.fn(async () => {
+      scope = getTenantContext();
+      return 12;
+    });
+    appRegisters(meter('reports', count, 'month'));
+
+    expect(await countMeterWithin(ORG, 'reports', window)).toBe(12);
+    expect(count).toHaveBeenCalledWith({ orgId: ORG, from: window.from, to: window.to });
+    expect(scope).toMatchObject({ orgId: ORG });
+  });
+
+  it('counts a standing meter as it is now, whatever the window', async () => {
+    const count = vi.fn(async () => 4);
+    appRegisters(meter('docs', count, 'standing'));
+
+    expect(await countMeterWithin(ORG, 'docs', window)).toBe(4);
+    expect(count).toHaveBeenCalledWith({ orgId: ORG, from: null, to: null });
+  });
+
+  it('throws, rather than answering allowed, for a meter nothing registers or a count that fails', async () => {
+    appRegisters(meter('bad', () => -1, 'month'));
+
+    await expect(countMeterWithin(ORG, 'nope', window)).rejects.toThrow(/No meter "nope"/);
+    await expect(countMeterWithin(ORG, 'bad', window)).rejects.toThrow(/not a whole number/);
   });
 });

@@ -7,6 +7,16 @@
  * invited (an ADMIN cannot invite an OWNER, the install org takes no
  * invitations from here) and the form shows its answer as given. When an
  * invitation is already pending for the email, the form offers to re-send it.
+ *
+ * When the app lets org admins grant named tiers (t-1123), a MEMBER invitation
+ * can carry some: ticks under the role, shown only while the role is Member,
+ * and written as the member's grant when they accept.
+ *
+ * "Send it again" sends what the form shows (t-1125). When the API answers
+ * that an invitation is already pending, the role and ticks are set to that
+ * invitation's, so a resend left untouched keeps it as it is, and one the
+ * admin changed (a tick added, every tick removed, another role) is sent
+ * as shown.
  */
 
 import { useMemo, useState } from 'react';
@@ -31,6 +41,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormError, SaveError } from '@/components/forms/form-error';
 import { OrgRoleHelp } from '@/components/admin/members/org-role-help';
+import { TierChecklist, type GrantableTier } from '@/components/admin/members/tier-checklist';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
@@ -59,30 +70,32 @@ const SERVER_FIELDS: Partial<Record<string, keyof InviteFormData>> = {
 
 interface OrgInvitationResponse {
   message: string;
-  invitation: { email: string; name: string; orgRole?: string | null };
+  invitation: { email: string; name: string; orgRole?: string | null; tiers?: string[] };
   emailStatus: 'sent' | 'failed' | 'disabled' | 'pending';
 }
 
 export interface MemberInviteFormProps {
   orgId: string;
+  /** The tiers an org admin may grant here (t-1123); empty shows no ticks. */
+  grantableTiers?: GrantableTier[];
 }
 
-export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
+export function MemberInviteForm({ orgId, grantableTiers = [] }: MemberInviteFormProps) {
   const t = useTranslations('admin.members');
   const tv = useTranslations('validation');
   const inviteFormSchema = useMemo(() => inviteFormSchemaFor(tv), [tv]);
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<OrgInvitationResponse | null>(null);
-  // Who the API said already has a pending invitation. "Send it again"
-  // re-sends that invitation by name and email, with no role, so the API keeps
-  // the role it was issued with rather than taking whatever the field holds.
+  // Who the API said already has a pending invitation: "Send it again"
+  // re-sends to that name and email, with the role and ticks the form shows.
   const [pending, setPending] = useState<{ name: string; email: string } | null>(null);
 
   const {
     register,
     handleSubmit,
     setValue,
+    getValues,
     setError,
     watch,
     reset,
@@ -90,9 +103,18 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
   } = useForm<InviteFormData>({
     resolver: zodResolver(inviteFormSchema),
     mode: 'onTouched',
-    defaultValues: { name: '', email: '', orgRole: DEFAULT_ORG_ROLE },
+    defaultValues: { name: '', email: '', orgRole: DEFAULT_ORG_ROLE, tiers: [] },
   });
   const orgRole = watch('orgRole');
+  const tiers = watch('tiers') ?? [];
+  // Tiers widen a Member only; any other role sends none.
+  const offersTiers = grantableTiers.length > 0 && orgRole === DEFAULT_ORG_ROLE;
+  // The notice names console access only when the pending invitation carries a
+  // tier the form can show: one the app no longer offers is not ticked, and a
+  // resend does not keep it.
+  const pendingHasAccess = (result?.invitation.tiers ?? []).some((name) =>
+    grantableTiers.some((tier) => tier.name === name)
+  );
   // One failure for both sends: "Send it again" is a save of the same form.
   const save = useSaveFailure({
     fallback: t('invite.failed'),
@@ -115,7 +137,17 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
       setPending(
         response.emailStatus === 'pending' ? { name: data.name, email: data.email } : null
       );
-      if (response.emailStatus !== 'pending') {
+      if (response.emailStatus === 'pending') {
+        // Show the pending invitation's own role and ticks, so the form is
+        // what "Send it again" will send.
+        const pendingRole = response.invitation.orgRole;
+        setValue('orgRole', pendingRole && isOrgRole(pendingRole) ? pendingRole : DEFAULT_ORG_ROLE);
+        const offered = new Set(grantableTiers.map((tier) => tier.name));
+        setValue(
+          'tiers',
+          (response.invitation.tiers ?? []).filter((name) => offered.has(name))
+        );
+      } else {
         reset();
         router.refresh();
       }
@@ -137,7 +169,18 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
       <CardContent>
         <form
           method="post"
-          onSubmit={save.submit(handleSubmit((data) => send(data, false), save.invalid))}
+          onSubmit={save.submit(
+            handleSubmit(
+              ({ tiers: picked, ...data }) =>
+                send(
+                  data.orgRole === DEFAULT_ORG_ROLE && picked && picked.length > 0
+                    ? { ...data, tiers: picked }
+                    : data,
+                  false
+                ),
+              save.invalid
+            )
+          )}
           className="space-y-4"
           noValidate
         >
@@ -186,6 +229,25 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
             </Button>
           </div>
 
+          {offersTiers && (
+            <fieldset className="space-y-2">
+              <legend className="flex items-center gap-1 text-sm font-medium">
+                {t('tiers.label')}{' '}
+                <FieldHelp title={t('tiers.helpTitle')}>
+                  <p>{t('tiers.help')}</p>
+                  <p className="mt-2">{t('tiers.memberOnly')}</p>
+                </FieldHelp>
+              </legend>
+              <TierChecklist
+                tiers={grantableTiers}
+                value={tiers}
+                onChange={(next) => setValue('tiers', next)}
+                idPrefix="invite-tier"
+                disabled={submitting}
+              />
+            </fieldset>
+          )}
+
           {/* Under Send, and above "Send it again" when that is offered */}
           <SaveError failure={save.failure} />
         </form>
@@ -193,12 +255,15 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
         {result?.emailStatus === 'pending' && pending && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>
+              {/* Console access is named only when the pending invitation carries some (t-1123). */}
               {result.invitation.orgRole && isOrgRole(result.invitation.orgRole)
-                ? t('invite.pendingAs', {
+                ? t(pendingHasAccess ? 'invite.pendingAsWithAccess' : 'invite.pendingAs', {
                     email: result.invitation.email,
                     role: t(`roles.${result.invitation.orgRole}`),
                   })
-                : t('invite.pending', { email: result.invitation.email })}
+                : t(pendingHasAccess ? 'invite.pendingWithAccess' : 'invite.pending', {
+                    email: result.invitation.email,
+                  })}
             </span>
             <Button
               variant="outline"
@@ -206,7 +271,20 @@ export function MemberInviteForm({ orgId }: MemberInviteFormProps) {
               disabled={submitting}
               onClick={() => {
                 save.clear();
-                void send(pending, true);
+                // The role always, and the ticks exactly as shown while they
+                // are (an empty list removes them). With no ticks on offer,
+                // or another role, none are sent and the API keeps none.
+                const { orgRole: role, tiers: picked } = getValues();
+                void send(
+                  {
+                    ...pending,
+                    orgRole: role,
+                    ...(grantableTiers.length > 0 && role === DEFAULT_ORG_ROLE
+                      ? { tiers: picked ?? [] }
+                      : {}),
+                  },
+                  true
+                );
               }}
             >
               {t('invite.sendAgain')}

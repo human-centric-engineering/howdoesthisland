@@ -141,11 +141,17 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     section: 'members',
     disposition: 'export',
     description:
-      'Who belongs to the organisation and with what role. Each member’s id, name and email ride along so the roster reads as people rather than ids; the members’ other data is theirs, not the org’s, and is not included.',
+      'Who belongs to the organisation, with what role, and which parts of the console each member was granted. Each member’s id, name and email ride along so the roster reads as people rather than ids; the members’ other data is theirs, not the org’s, and is not included.',
+    // The named-tier grant (`OrgMembershipGrant`, t-1123) is part of the
+    // membership and carries no `orgId`, so it rides along here rather than
+    // as a source of its own.
     fetch: ({ orgId }) =>
       prisma.orgMembership.findMany({
         where: { orgId },
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+          grant: { select: { tiers: true, createdAt: true, updatedAt: true } },
+        },
         orderBy: byCreatedAt,
       }),
   },
@@ -164,6 +170,35 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
         },
         orderBy: byCreatedAt,
       }),
+  },
+  {
+    model: 'OrgSubdomain',
+    section: 'subdomains',
+    disposition: 'export',
+    description:
+      'The names the organisation holds on the platform’s domain: each name, whether it is live or awaiting review, which is primary, when it went live, and who claimed and who reviewed it.',
+    // §140 t-1136. `orgId` is required. The people ride along as names only.
+    fetch: ({ orgId }) =>
+      prisma.orgSubdomain.findMany({
+        where: { orgId },
+        include: {
+          claimedBy: { select: { id: true, name: true } },
+          reviewedBy: { select: { id: true, name: true } },
+        },
+        orderBy: byCreatedAt,
+      }),
+  },
+  {
+    model: 'OrgSubdomainHold',
+    section: 'subdomainHolds',
+    disposition: 'export',
+    description:
+      'Names the organisation released, or had removed by platform staff, that are held so no other organisation can claim them yet: each name, until when, and whether the organisation may take it back.',
+    // §140 t-1136. A system model whose `orgId` is the last holder; a hold
+    // whose org was erased carries none, so it is no org's and is never read
+    // here.
+    fetch: ({ orgId }) =>
+      prisma.orgSubdomainHold.findMany({ where: { orgId }, orderBy: byCreatedAt }),
   },
   {
     model: 'Verification',
@@ -721,6 +756,54 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
         omit: { sealedKey: true },
         orderBy: byCreatedAt,
       }),
+  },
+  {
+    model: 'OrgBillingSubscription',
+    section: 'billingSubscription',
+    disposition: 'export',
+    description:
+      'Which plan the organisation is on, and the payment provider’s customer and subscription references behind it, so the organisation can ask the provider for its invoices.',
+    // One row per org, and `orgId` is required, so there is no NULL-org row.
+    // It names no person (t-1093); the admin audit log records who assigned it.
+    fetch: ({ orgId }) =>
+      prisma.orgBillingSubscription.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+  },
+  {
+    model: 'BillingWebhookEvent',
+    section: 'billingWebhookEvents',
+    disposition: 'export',
+    description:
+      'Each event the payment provider sent about the organisation’s subscription: the provider’s event id and type, when it arrived, and what was done with it.',
+    // §139 t-1094. `orgId` is required on this table, so there is no NULL-org
+    // row; it names no person. Erased with the org by the cascade.
+    fetch: ({ orgId }) =>
+      prisma.billingWebhookEvent.findMany({ where: { orgId }, orderBy: { receivedAt: 'asc' } }),
+  },
+  {
+    model: 'BillingUsageReport',
+    section: 'billingUsageReports',
+    disposition: 'export',
+    description:
+      'What the organisation used of each metered item in each billing period, what was reported to the payment provider as usage past the allowance, and when.',
+    // §139 t-1097. `orgId` is required on this table, so there is no NULL-org
+    // row; it names no person. Erased with the org by the cascade.
+    fetch: ({ orgId }) =>
+      prisma.billingUsageReport.findMany({
+        where: { orgId },
+        orderBy: [{ periodStart: 'asc' }, { meterKey: 'asc' }],
+      }),
+  },
+  {
+    model: 'BillingUsageNotice',
+    section: 'billingUsageNotices',
+    disposition: 'export',
+    description:
+      'Each time the organisation was told it was near, or at, the allowance of a metered item, with its usage then.',
+    // §139 t-1097. `orgId` is required, so there is no NULL-org row; it names
+    // no person (the owners it was emailed to are not recorded). Erased with
+    // the org by the cascade.
+    fetch: ({ orgId }) =>
+      prisma.billingUsageNotice.findMany({ where: { orgId }, orderBy: { notifiedAt: 'asc' } }),
   },
 ];
 

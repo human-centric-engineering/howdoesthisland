@@ -13,9 +13,13 @@ interface OAuthButtonProps {
   provider: 'google'; // Can add more providers later: 'github' | 'facebook' etc.
   children: React.ReactNode;
   callbackUrl?: string;
+  /** Origins an absolute `callbackUrl` may name (§140 t-1139); see `safeCallbackUrl()`. */
+  returnOrigins?: readonly string[];
   errorCallbackUrl?: string;
   invitationToken?: string;
   invitationEmail?: string;
+  /** The plan a signup link chose (§139 t-1096), carried in the OAuth state. */
+  signupPlan?: string;
 }
 
 /**
@@ -52,16 +56,19 @@ export function OAuthButton({
   provider,
   children,
   callbackUrl,
+  returnOrigins,
   errorCallbackUrl,
   invitationToken,
   invitationEmail,
+  signupPlan,
 }: OAuthButtonProps) {
   const t = useTranslations('forms.oauth');
   const [isLoading, setIsLoading] = useState(false);
   const searchParams = useSearchParams();
   const redirect = safeCallbackUrl(
     callbackUrl || searchParams.get('callbackUrl'),
-    AUTH_LANDING_ROUTE
+    AUTH_LANDING_ROUTE,
+    returnOrigins
   );
 
   const handleOAuthSignIn = async () => {
@@ -74,8 +81,9 @@ export function OAuthButton({
         callbackURL: string;
         errorCallbackURL?: string;
         additionalData?: {
-          invitationToken: string;
-          invitationEmail: string;
+          invitationToken?: string;
+          invitationEmail?: string;
+          signupPlan?: string;
         };
       } = {
         provider,
@@ -94,6 +102,10 @@ export function OAuthButton({
           invitationToken,
           invitationEmail,
         };
+      } else if (signupPlan) {
+        // The plan a signup link chose (§139 t-1096). Never with an
+        // invitation: an invited signup joins an org already on a plan.
+        oauthRequest.additionalData = { signupPlan };
       }
 
       // Mark OAuth attempt in sessionStorage for tracking after redirect

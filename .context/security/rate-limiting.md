@@ -25,7 +25,8 @@ Two layers, each owning a distinct responsibility:
 ┌─ Request hits proxy.ts ──────────────────────────────────┐
 │                                                          │
 │  1. Origin validation (CSRF defense)                     │
-│  2. applyRateLimit(request)  ← SECTION CAP applied here  │
+│     Host routing: an org host's org, or 404/503/redirect │
+│  2. applyRateLimit(request, namedOrgId) ← SECTION CAP    │
 │       └─ getEffectiveRateLimitPolicy() → base + app rules│
 │       └─ findRateLimitRule(pathname, policy) → rule      │
 │       └─ resolveIdentifier(key, request) → token         │
@@ -66,11 +67,12 @@ Single source of truth. First match wins; rules are evaluated top to bottom.
 | 6   | `/api/v1/webhooks/`            | `api`           | `api-key`      | 100/min keyed on the verified API key                 |
 | 7   | `/api/v1/embed/`               | `api`           | `embed-token`  | 100/min keyed on the verified embed token + IP        |
 | 8   | `/api/v1/inbound/`             | `api`           | `ip`           | 100/min — server-to-server (Slack, Postmark, etc.)    |
-| 9   | `/api/v1/contact`              | `api`           | `ip`           | 100/min — unauthenticated public submission           |
-| 10  | `/api/v1/waitlist`             | `api`           | `ip`           | 100/min — the public waitlist routes (§125)           |
-| 11  | `/api/v1/` (catch-all)         | `api`           | `session-user` | 100/min — everything else                             |
+| 9   | `/api/v1/billing/webhook/`     | `api`           | `ip`           | 100/min — the payment provider's webhook (§139)       |
+| 10  | `/api/v1/contact`              | `api`           | `ip`           | 100/min — unauthenticated public submission           |
+| 11  | `/api/v1/waitlist`             | `api`           | `ip`           | 100/min — the public waitlist routes (§125)           |
+| 12  | `/api/v1/` (catch-all)         | `api`           | `session-user` | 100/min — everything else                             |
 
-**Order matters.** The orchestration rule (1) must come before the broader admin rule (2) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (5) and the consumer-specific rules (6–10) must come before the catch-all (11) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
+**Order matters.** The orchestration rule (1) must come before the broader admin rule (2) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (5) and the consumer-specific rules (6–11) must come before the catch-all (12) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
 
 Tests in `tests/unit/lib/security/rate-limit-policy.test.ts` lock the order in place.
 
@@ -127,13 +129,13 @@ Per-caller fairness inside the org still applies, because both counters must pas
 
 **Where the org comes from: a verified principal, never a header.** `applyRateLimit` runs before the proxy strips and rewrites `x-sunrise-org`, so that header at this point is whatever the client sent, and it is ignored. The org is:
 
-| Strategy                       | Org counted                                                                                                                                  |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session-user`                 | the org the guard will enter: the fork's tenant resolver's answer, computed from the request here, else the session's `activeOrgId`          |
-| `api-key` (`sk_`)              | the key row's `orgId`; an `admin`-scoped key, and an unbound key at `multi`, have none                                                       |
-| `api-key` (MCP)                | the key row's `orgId`, from the same lookup that checks the org can be entered                                                               |
-| `embed-token`                  | none: the token is public (it is in the embedding page), so counting it would let anyone hold the tenant at its cap and lock out its members |
-| `ip`, any fallback, custom key | none, so the request is not counted                                                                                                          |
+| Strategy                       | Org counted                                                                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session-user`                 | the org the guard will enter: the org the proxy resolved (an org subdomain's own, §140, else the fork's tenant resolver's answer), else the session's `activeOrgId` |
+| `api-key` (`sk_`)              | the key row's `orgId`; an `admin`-scoped key, and an unbound key at `multi`, have none                                                                              |
+| `api-key` (MCP)                | the key row's `orgId`, from the same lookup that checks the org can be entered                                                                                      |
+| `embed-token`                  | none: the token is public (it is in the embedding page), so counting it would let anyone hold the tenant at its cap and lock out its members                        |
+| `ip`, any fallback, custom key | none, so the request is not counted                                                                                                                                 |
 
 The credential lookups already read these rows, so working out the org costs no extra query.
 

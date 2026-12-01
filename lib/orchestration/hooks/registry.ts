@@ -29,9 +29,11 @@ import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
 import { loggableUrl } from '@/lib/logging/redact-path';
-// FORK (HowDoesThisLand): see the pin in `postHook`.
-// Ledger: .context/app/platform-divergences.md row 37.
-import { describeOutboundFailure, withOutboundDispatcher } from '@/lib/security/safe-dispatcher';
+import {
+  describeOutboundFailure,
+  isUnsafeAddressRefusal,
+  withOutboundDispatcher,
+} from '@/lib/security/safe-dispatcher';
 import {
   HookEventPayloadSchema,
   WebhookActionSchema,
@@ -547,7 +549,9 @@ async function attemptDelivery(
 
   const uncounted = posted.uncounted === true && checkFailureUncounted(delivery.createdAt);
   const newAttempts = delivery.attempts + (uncounted ? 0 : 1);
-  const exhausted = newAttempts >= MAX_ATTEMPTS;
+  // A refused address is terminal, as for webhook subscriptions: no retry can
+  // change where the host resolves, only a new URL can.
+  const exhausted = posted.terminal === true || newAttempts >= MAX_ATTEMPTS;
   const retryDelay = RETRY_DELAYS_MS[Math.max(newAttempts, 1) - 1];
   const nextRetryAt = exhausted || !retryDelay ? null : new Date(Date.now() + retryDelay);
 
@@ -601,8 +605,12 @@ type AttemptRecord = DeliveryLike & {
 /** How one POST to a hook went. */
 type HookPostResult =
   | { ok: true; statusCode: number }
-  /** `uncounted`: nothing was posted, as the dispatcher's outcome (t-886). */
-  | { ok: false; statusCode?: number; error: string; uncounted?: boolean };
+  /**
+   * `uncounted`: nothing was posted, as the dispatcher's outcome (t-886).
+   * `terminal`: the checked dispatcher refused the address (#1371), so the row
+   * is exhausted rather than retried.
+   */
+  | { ok: false; statusCode?: number; error: string; uncounted?: boolean; terminal?: boolean };
 
 /** POST `payload` to the hook, signed when it has a secret. Never throws. */
 async function postHook(
@@ -620,11 +628,10 @@ async function postHook(
       signingHeaders[SIGNATURE_HEADER] = signature;
     }
 
-    // FORK (HowDoesThisLand, t-99): pinned to a checked address when acting
-    // for a customer org, as the webhook dispatcher is (§111 t-811). The URL
-    // guards read its text, not where it resolves, and a workspace owner can
-    // now choose a hook's URL. No dispatcher (unchanged) for the install org,
-    // the system scope and `single`. Ledger row 37.
+    // Pinned to a checked address when acting for a customer org (#1371), as
+    // webhook subscriptions are (§111 t-811): the `WebhookActionSchema`
+    // re-parse at dispatch reads the URL's text, not where its host resolves.
+    // First attempts and retries both come through here.
     const res = await fetch(
       url,
       withOutboundDispatcher({
@@ -655,10 +662,14 @@ async function postHook(
       : { ok: false, statusCode: res.status, error: `HTTP ${res.status}` };
   } catch (err: unknown) {
     // undici renders a refused redirect, a DNS failure and a connection reset
-    // all as a bare "fetch failed"; the reason lives on `cause`. For a
-    // customer org, a refused or unresolvable address reads the same, so
-    // `lastError` maps nothing of the operator's network (FORK, t-99).
-    return { ok: false, error: describeOutboundFailure(err) };
+    // all as a bare "fetch failed"; the reason lives on `cause`. For a customer
+    // org, a refused address and a name that does not exist read the same, so
+    // `lastError` maps no internal hostnames.
+    return {
+      ok: false,
+      ...(isUnsafeAddressRefusal(err) ? { terminal: true } : {}),
+      error: describeOutboundFailure(err),
+    };
   }
 }
 

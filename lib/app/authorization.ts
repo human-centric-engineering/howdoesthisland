@@ -2,8 +2,10 @@ import {
   DEFAULT_AUTHORIZATION_POLICY,
   registerAuthorizationPolicy,
   type AuthorizationPolicy,
+  type AuthorizationScope,
 } from '@/lib/auth/authorization';
 import { isPlatformAdmin } from '@/lib/auth/roles';
+import { getTenantContext } from '@/lib/tenancy/context';
 
 /**
  * App authorization policy registration.
@@ -250,7 +252,53 @@ export function platformAdminOnlyPolicy(): AuthorizationPolicy {
   const base = DEFAULT_AUTHORIZATION_POLICY;
   return {
     ...base,
-    canAdminister: async (viewer, resource, scope) =>
-      isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope)),
+    canAdminister: async (viewer, resource, scope) => {
+      // The MCP key standing check (Sunrise 0.22.0, t-1132) asks, on every MCP
+      // request, whether the key's creator could still mint it. It asks this
+      // face as if for core's admin mint route, but a workspace's keys are
+      // minted on our own route (`/api/v1/workspaces/[id]/mcp-keys`), which
+      // admits the workspace's OWNER or ADMIN. Narrowed as below, every
+      // workspace owner's key would be refused. So that one question gets the
+      // default's answer, our mint route's rule; core's admin routes still
+      // see the narrowed one, since they never enter with this source.
+      // Upstream: sunrise#1403 asks for a way to say this without matching
+      // the question's shape; delete this branch once it ships.
+      if (resource === null && isMcpKeyStandingCheck(scope)) {
+        return base.canAdminister(viewer, resource, scope);
+      }
+      return isPlatformAdmin(viewer) && (await base.canAdminister(viewer, resource, scope));
+    },
   };
+}
+
+/**
+ * Does this administer question have the shape of the MCP transport's key
+ * standing check (`mcpKeyUserStanding` in `lib/orchestration/mcp/auth.ts`)?
+ * That check runs inside `runAsOrg` with the `mcp-key` source
+ * (`adminRouteAdmits`, which documents reading the source for this purpose),
+ * names no resource, and asks the mint route's tier, `org`, with no switch.
+ *
+ * It matches by shape, not by caller. Every MCP request also runs under the
+ * `mcp-key` source, so any administer question of exactly this shape asked
+ * during an MCP call gets the default's answer too (an org OWNER or ADMIN
+ * administers their own org). None does as of Sunrise 0.22.0: tool dispatch,
+ * resources and `run_workflow` ask no administer question, and
+ * `administersPlatform` (the key rate limit's) names no tier. Re-check at each
+ * sync until sunrise#1403 gives a way to say this without the shape.
+ *
+ * The install org is included on purpose: it is a workspace here too, whose
+ * OWNER or ADMIN makes keys on `/settings/workspace` (our route), so keeping
+ * one needs the same standing as for any other workspace, platform role or not.
+ *
+ * It also needs the mint route to stay at the `org` tier: closing its core
+ * section in `lib/app/admin-tier.ts` would drop the tier and refuse every
+ * workspace owner's key. `tests/unit/lib/app/admin-tier.mcp-key-mint.test.ts`
+ * reads the real admin-tier seam and fails first.
+ */
+function isMcpKeyStandingCheck(scope: AuthorizationScope | undefined): boolean {
+  return (
+    getTenantContext()?.source === 'mcp-key' &&
+    scope?.tier === 'org' &&
+    scope.requires === undefined
+  );
 }

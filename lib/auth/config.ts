@@ -13,6 +13,8 @@ import { resolveEmailTemplate } from '@/lib/email/registry';
 import { emailLocaleForUser } from '@/lib/email/locale';
 import { emailTranslator, type EmailLocale } from '@/lib/email/translate';
 import { logger } from '@/lib/logging';
+import { SIGNUP_NEXT_PARAM } from '@/lib/billing/routes';
+import { signupContinuationForUser } from '@/lib/billing/signup-plan';
 import { dispatchUserCreated, type RedeemedInvitation } from '@/lib/auth/user-created-hooks';
 import { linkWaitlistEntryToAccount } from '@/lib/waitlist/link';
 import type { InvitationMetadata } from '@/lib/validations/admin';
@@ -33,7 +35,7 @@ import { asksSignupOrg, signupOrgMemberships } from '@/lib/tenancy/signup-org';
 import { completeSignupOrg, completeFoundedSignupOrgs } from '@/lib/tenancy/lifecycle';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
 import { requiresEmailVerification } from '@/lib/auth/verification-status';
-import { isMultiTenant, runAsSystem } from '@/lib/tenancy/context'; // FORK (t-91): runAsSystem
+import { isMultiTenant } from '@/lib/tenancy/context';
 import {
   getPendingSignup,
   getRedeemedInvitation,
@@ -55,6 +57,7 @@ import {
 } from '@/lib/auth/signup-mode';
 import { parseEmailChangeToken, getVerificationTokenFromRequest } from '@/lib/auth/change-email';
 import { revokeUserSessions } from '@/lib/auth/sessions';
+import { orgSubdomainAuthOptions } from '@/lib/auth/org-subdomain-session';
 import { isPlatformAdmin, PLATFORM_ADMIN_ROLE, DEFAULT_USER_ROLE } from '@/lib/auth/roles';
 
 /**
@@ -102,7 +105,7 @@ export type UserCreateData = {
  * Context passed to database hooks. `null` when better-auth invokes the hook
  * outside a request context; optional `path` identifies OAuth callbacks.
  */
-export type DatabaseHookContext = { path?: string } | null;
+export type DatabaseHookContext = { path?: string; body?: unknown } | null;
 
 /**
  * Session shape passed to `databaseHooks.session.create.before` by better-auth
@@ -173,7 +176,8 @@ async function recordPendingMembership(
   user: UserCreateData,
   invitation: InvitationMetadata | null,
   viaInvitation: boolean,
-  signupMethod: 'email' | 'oauth'
+  signupMethod: 'email' | 'oauth',
+  signupPlan: unknown = null
 ): Promise<SignupRecord> {
   // Three steps, each with its own failure: the fallback below is for a
   // decision that failed, and must not narrow a role when only recording did.
@@ -193,10 +197,12 @@ async function recordPendingMembership(
     // A self-serve signup at `multi` is asked where it lands (§134 t-1062):
     // by default an org of their own. `null` is the decision below, as before.
     const selfServe = asksSignupOrg(user, invitation, viaInvitation)
-      ? await signupOrgMemberships(user, {
-          signupMethod,
-          waitlistEntryId: invitation?.waitlistEntryId ?? null,
-        })
+      ? await signupOrgMemberships(
+          user,
+          { signupMethod, waitlistEntryId: invitation?.waitlistEntryId ?? null },
+          // The plan a signup link chose (§139 t-1096), checked there.
+          { plan: signupPlan }
+        )
       : null;
     memberships = selfServe ?? (await membershipsForNewUser(user, invitation));
   } catch (error) {
@@ -222,6 +228,7 @@ async function recordPendingMembership(
 const signupRecordSchema = z.object({
   signupOrgId: z.string().min(1).nullish(),
   signupOrgRole: z.enum(ORG_ROLES).nullish(),
+  signupOrgTiers: z.array(z.string()).nullish(),
 });
 
 /**
@@ -236,6 +243,7 @@ function membershipsFromCreatedRow(user: UserCreateData): NewUserMemberships | n
   return membershipsFromSignupRecord(user, {
     signupOrgId: parsed.data.signupOrgId ?? null,
     signupOrgRole: parsed.data.signupOrgRole ?? null,
+    signupOrgTiers: parsed.data.signupOrgTiers ?? [],
   });
 }
 
@@ -265,6 +273,31 @@ function membershipsWithoutRecord(
   if (isInvitedSignup()) return undecidedMembershipsForNewUser(user, invitedSignupInvitation());
   if (isOAuthSignup && isMultiTenant()) return null;
   return { membership: initialMembershipFor(user) };
+}
+
+/** The plan a signup link chose, as the sign-up request carries it. */
+const carriedPlanSchema = z.object({ signupPlan: z.string().max(64) });
+
+/**
+ * The plan a signup link chose (§139 t-1096), unchecked, or `null`: the email
+ * form sends it in the sign-up body, and a Google signup in the OAuth state
+ * (`additionalData`). Whether it names a plan is decided where it is used
+ * (`signupPlanOf()`). Never throws: a plan never refuses a signup.
+ */
+async function carriedSignupPlan(
+  ctx: DatabaseHookContext,
+  isOAuthSignup: boolean
+): Promise<string | null> {
+  try {
+    const source = isOAuthSignup ? await getOAuthState() : ctx?.body;
+    const parsed = carriedPlanSchema.safeParse(source);
+    return parsed.success ? parsed.data.signupPlan : null;
+  } catch (error) {
+    logger.warn('Could not read the plan a signup carried; ignored', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
 }
 
 /**
@@ -503,7 +536,8 @@ export async function userCreateBeforeHook(
     user,
     invitedSignupInvitation(),
     oauthInvitationAccepted || isInvitedSignup(),
-    signupMethod
+    signupMethod,
+    await carriedSignupPlan(ctx, isOAuthSignup)
   );
   return { data: { ...user, ...record } };
 }
@@ -589,13 +623,7 @@ export async function userCreateAfterHook(
     // membership at all — so a floor skipped beside a written primary would
     // never be repaired.
     try {
-      // FORK (t-91): at `multi` the write carries raw SQL (the founder's
-      // awaiting-founder release), which the data layer refuses on an auth
-      // hook's stack, which entered no org. Ledger row 36, sunrise#1366.
-      const write = () => writeNewUserMemberships(user.id, memberships);
-      const { founded } = isMultiTenant()
-        ? await runAsSystem('auth: write a new user’s memberships', write)
-        : await write();
+      const { founded } = await writeNewUserMemberships(user.id, memberships);
       // An org of their own, made by the before hook (§134 t-1062): its app
       // setup and platform agents waited for its founder, who is now in it
       // and can act there (an unverified address keeps it waiting, for the
@@ -983,9 +1011,16 @@ export async function sendVerificationEmailHook({
   // A change is marked, because the page cannot say "verified" or redirect for
   // one: the click may leave the user signed out, and on an unverified account
   // it moves the address without verifying it.
+  // A signup that chose a paid plan goes on to its checkout from the link
+  // (§139 t-1096), decided here from the org so a resend keeps it.
+  const next = emailChange ? null : await signupContinuationForUser(user.id);
   const callbackPath = emailChange
     ? '%2Fverify-email%2Fcallback%3FemailChanged%3D1'
-    : '%2Fverify-email%2Fcallback';
+    : next
+      ? encodeURIComponent(
+          `/verify-email/callback?${SIGNUP_NEXT_PARAM}=${encodeURIComponent(next)}`
+        )
+      : '%2Fverify-email%2Fcallback';
   // Only the default: a caller's own callback is left alone, not prefixed.
   const verificationUrl = url.replace(/callbackURL=%2F(?=&|$)/, `callbackURL=${callbackPath}`);
 
@@ -1163,12 +1198,7 @@ export async function sessionCreateBeforeHook(
       return { data: { activeOrgId: pending.membership.orgId } };
     }
 
-    // FORK (t-91): the heal inside writes with raw SQL, refused at `multi` on
-    // an auth hook's stack, which entered no org. Ledger row 36, sunrise#1366.
-    const choose = () => activeOrgForSession(session.userId);
-    const { orgId, healed, founded } = isMultiTenant()
-      ? await runAsSystem('auth: choose a new session’s org', choose)
-      : await choose();
+    const { orgId, healed, founded } = await activeOrgForSession(session.userId);
     // A signup org whose setup waited for its founder (§134 t-1062): one the
     // heal just gave them, and any they own still marked, which a session
     // proves they can now act in (an accepted invitation, an OAuth address the
@@ -1233,6 +1263,10 @@ export async function sessionCreateBeforeHook(
  *
  * @see .context/environment/reference.md for complete environment variable reference
  */
+// With org subdomains on, one session cookie on the parent domain and the org
+// hosts as trusted origins (§140 t-1139); both absent when they are off.
+const orgSubdomainOptions = orgSubdomainAuthOptions();
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: 'postgresql',
@@ -1240,6 +1274,13 @@ export const auth = betterAuth({
 
   // Base URL for the application
   baseURL: env.BETTER_AUTH_URL,
+
+  // The org hosts, so a session read or sign-out there passes better-auth's
+  // origin check, and a sign-in on the install host may return to one. Sign-in
+  // itself is refused on an org host by the proxy (lib/tenancy/host-proxy.ts).
+  ...(orgSubdomainOptions.trustedOrigins
+    ? { trustedOrigins: orgSubdomainOptions.trustedOrigins }
+    : {}),
 
   // Secret for JWT signing
   secret: env.BETTER_AUTH_SECRET,
@@ -1367,6 +1408,14 @@ export const auth = betterAuth({
         input: false,
         returned: false,
       },
+      // The named tiers that membership's grant lists (t-1123). As above: a
+      // body-settable list would let anyone sign up holding any tier.
+      signupOrgTiers: {
+        type: 'string[]',
+        required: false,
+        input: false,
+        returned: false,
+      },
     },
 
     // Email changes go through approval at the OLD address (#489).
@@ -1403,6 +1452,12 @@ export const auth = betterAuth({
        */
       generateId: () => false,
     },
+    // The session cookie on ORG_SUBDOMAINS_PARENT, so a member signed in on the
+    // install host is signed in on every org subdomain. Still HttpOnly, Secure
+    // over HTTPS and SameSite=Lax; the `__Secure-` prefix allows a Domain.
+    ...(orgSubdomainOptions.crossSubDomainCookies
+      ? { crossSubDomainCookies: orgSubdomainOptions.crossSubDomainCookies }
+      : {}),
   },
 
   // Endpoint hooks. `hooks.before` runs for every better-auth endpoint —

@@ -253,6 +253,13 @@ export async function resolveAppFrameAncestors(request: Request): Promise<string
   browser's original request, not the proxy's, and a client can send that
   header itself.) Listing a prefix frames nothing by itself — the proxy still
   sends `DENY` there unless the resolver answers.
+- **It is told the org the platform resolved**, as a second argument
+  (§140 t-1138): `{ orgId, hostKind }` (`ResolvedRequestOrg`,
+  `lib/tenancy/host-routing.ts`). `orgId` is an org subdomain's org, else the
+  fork's tenant resolver's answer, else `null`. Read the org from there,
+  never from `request`: those are the inbound headers, whatever the client
+  sent. The scaffold ships with one parameter; add
+  `context: ResolvedRequestOrg` to yours when you answer per org.
 - **The resolver decides per request, under a listed prefix only.** `proxy.ts`
   awaits it for a request whose path starts with a listed prefix (exact case),
   and never calls it for any other path, then calls
@@ -449,15 +456,15 @@ import {
 
 ### Function Reference
 
-| Function                | Purpose                       | Example                        |
-| ----------------------- | ----------------------------- | ------------------------------ |
-| `escapeHtml()`          | HTML entity encoding          | `<script>` → `&lt;script&gt;`  |
-| `stripHtml()`           | Remove all HTML tags          | `<p>Hello</p>` → `Hello`       |
-| `sanitizeUrl()`         | Block dangerous protocols     | `javascript:...` → `''`        |
-| `sanitizeRedirectUrl()` | Prevent open redirects        | External URLs → `/`            |
-| `sanitizeObject()`      | Recursive object sanitization | Escapes all string values      |
-| `sanitizeFilename()`    | Prevent path traversal        | `../etc/passwd` → `etc_passwd` |
-| `safeCallbackUrl()`     | Safe relative URL extraction  | External URLs → fallback       |
+| Function                | Purpose                       | Example                                                            |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| `escapeHtml()`          | HTML entity encoding          | `<script>` → `&lt;script&gt;`                                      |
+| `stripHtml()`           | Remove all HTML tags          | `<p>Hello</p>` → `Hello`                                           |
+| `sanitizeUrl()`         | Block dangerous protocols     | `javascript:...` → `''`                                            |
+| `sanitizeRedirectUrl()` | Prevent open redirects        | External URLs → `/`                                                |
+| `sanitizeObject()`      | Recursive object sanitization | Escapes all string values                                          |
+| `sanitizeFilename()`    | Prevent path traversal        | `../etc/passwd` → `etc_passwd`                                     |
+| `safeCallbackUrl()`     | Safe relative URL extraction  | External URLs → fallback, unless on a passed allowed origin (§140) |
 
 ### Examples
 
@@ -515,7 +522,7 @@ Private / metadata ranges stay blocked even with `allowLoopback: true` — local
 
 **Limitation — by design:** no DNS resolution. Defending against DNS rebinding would require pinning the resolved IP through the subsequent fetch, which the OpenAI / Anthropic SDKs don't expose. The build-time re-check narrows the rebinding window but does not close it.
 
-**Where a customer chooses the URL, the resolved address is checked too (§111 t-811).** At `multi` an org OWNER/ADMIN sets the URL for a knowledge URL import, a webhook subscription and its test, and the outbound calls of their workflows and agents (bound to `ORCHESTRATION_ALLOWED_HOSTS`, which is install-wide), and the operator's network is not theirs to reach. A fetch made for a customer org connects through `withOutboundDispatcher()` (`lib/security/safe-dispatcher.ts`). That is an undici `Agent` whose `lookup` resolves the host, refuses if any address it resolved to is loopback, link-local, private, CGNAT or unique-local (`checkSafeAddress()`), and connects to the address it checked. Because the check runs at connect time, DNS rebinding and redirect hops are covered as well. The install org, a system scope and `single` installs connect as before; a call stack with no tenant context at `multi` is pinned. The refusal names the host, never the address; for a customer org a refused host and a missing one read the same (`describeOutboundFailure`), and a webhook delivery refused this way is terminal. `executeHttpRequest` has no URL check before the fetch, and an IP literal is never looked up, so for a customer org it refuses an allowlisted literal the address rules refuse (`literalHostRefusedHere`). Both checks unwrap the IPv4 address inside NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, and a trailing dot no longer slips a denylisted name past the URL check (`metadata.google.internal.`).
+**Where a customer chooses the URL, the resolved address is checked too (§111 t-811).** At `multi` an org OWNER/ADMIN sets the URL for a knowledge URL import, a webhook subscription and its test, an event hook's action (#1371), and the outbound calls of their workflows and agents (bound to `ORCHESTRATION_ALLOWED_HOSTS`, which is install-wide), and the operator's network is not theirs to reach. A fetch made for a customer org connects through `withOutboundDispatcher()` (`lib/security/safe-dispatcher.ts`). That is an undici `Agent` whose `lookup` resolves the host, refuses if any address it resolved to is loopback, link-local, private, CGNAT or unique-local (`checkSafeAddress()`), and connects to the address it checked. Because the check runs at connect time, DNS rebinding and redirect hops are covered as well. The install org, a system scope and `single` installs connect as before; a call stack with no tenant context at `multi` is pinned. The refusal names the host, never the address; for a customer org a refused host and a missing one read the same (`describeOutboundFailure`), and a webhook delivery refused this way is terminal. `executeHttpRequest` has no URL check before the fetch, and an IP literal is never looked up, so for a customer org it refuses an allowlisted literal the address rules refuse (`literalHostRefusedHere`). Both checks unwrap the IPv4 address inside NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, and a trailing dot no longer slips a denylisted name past the URL check (`metadata.google.internal.`).
 
 ## Input Validation
 

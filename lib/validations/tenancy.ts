@@ -333,6 +333,18 @@ export const orgEntitlementsInputSchema = z
 export type OrgEntitlementsInput = z.infer<typeof orgEntitlementsInputSchema>;
 
 /**
+ * `PATCH /api/v1/admin/orgs/[id]/plan` (§139 t-1093): the plan to put the org
+ * on, by key, or `null` to take it off its hand-assigned plan.
+ */
+export const orgPlanInputSchema = z.object({ planKey: entitlementKeySchema.nullable() }).strict();
+
+/**
+ * `POST /api/v1/orgs/[id]/billing/checkout` (§139 t-1094): the plan the org's
+ * owner is buying, by key.
+ */
+export const billingCheckoutInputSchema = z.object({ planKey: entitlementKeySchema }).strict();
+
+/**
  * A meter's key (§135 t-1035): the same spelling as a switch key, such as
  * `completed_conversations`. It is what an org's limit is stored under, so it
  * must not change once orgs hold a limit for it.
@@ -510,10 +522,21 @@ export const updateOrgSchema = z
 export type UpdateOrgInput = z.infer<typeof updateOrgSchema>;
 
 /** `POST /api/v1/orgs/[id]/members` body — add an existing user. */
+/**
+ * The named admin tiers a MEMBER is granted (t-1123): tier names as
+ * `registerAdminTier()` takes them. Whether each is registered and grantable
+ * is the lifecycle's check (`setMemberTiers`), which names any that is not.
+ */
+export const orgTierListSchema = z
+  .array(z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/, 'Not a tier name'))
+  .max(32);
+
 export const addOrgMemberSchema = z.object({
   userId: cuidSchema,
   /** Defaults to MEMBER. Refused on the install org, whose roles follow the platform role. */
   role: z.enum(ORG_ROLES).optional(),
+  /** Named tiers granted with the membership (t-1123); written only beside a MEMBER. */
+  tiers: orgTierListSchema.optional(),
 });
 
 export type AddOrgMemberInput = z.infer<typeof addOrgMemberSchema>;
@@ -525,6 +548,13 @@ export const updateOrgMemberSchema = z.object({
 
 export type UpdateOrgMemberInput = z.infer<typeof updateOrgMemberSchema>;
 
+/** `PUT /api/v1/orgs/[id]/members/[userId]/tiers` body (t-1123). An empty list removes the grant. */
+export const setOrgMemberTiersSchema = z.object({
+  tiers: orgTierListSchema,
+});
+
+export type SetOrgMemberTiersInput = z.infer<typeof setOrgMemberTiersSchema>;
+
 /**
  * `POST /api/v1/orgs/[id]/invitations` body (§111 t-813). No platform role and
  * no org: the invitee joins the org the URL names, as a platform USER. Keys
@@ -534,6 +564,7 @@ type InviteOrgMemberShape = {
   name: z.ZodString;
   email: z.ZodString;
   orgRole: z.ZodOptional<z.ZodEnum<{ [K in (typeof ORG_ROLES)[number]]: K }>>;
+  tiers: z.ZodOptional<typeof orgTierListSchema>;
 };
 
 /** The invitation body, with its messages from `t` (§138 t-1074): the form passes its translator. */
@@ -543,6 +574,11 @@ export function createInviteOrgMemberSchema(t: ValidationT): z.ZodObject<InviteO
     email: createEmailSchema(t),
     /** Absent ⇒ MEMBER on acceptance. OWNER needs the inviter's owner standing. */
     orgRole: z.enum(ORG_ROLES).optional(),
+    /**
+     * Named tiers the invitee holds once they join (t-1123). A MEMBER
+     * invitation only; absent on a resend ⇒ the pending invitation's.
+     */
+    tiers: orgTierListSchema.optional(),
   });
 }
 export const inviteOrgMemberSchema = createInviteOrgMemberSchema(englishValidation);
@@ -668,3 +704,48 @@ export function createSaveProviderKeySchema(t: ValidationT): z.ZodObject<{ apiKe
   });
 }
 export const saveProviderKeySchema = createSaveProviderKeySchema(englishValidation);
+
+// ── Subdomains (§140 t-1136) ────────────────────────────────────────────
+
+/**
+ * A subdomain name as a request carries it. Only a bound on its length: the
+ * format is one of the name rules (`lib/tenancy/subdomain-names.ts`), which
+ * a claim applies in order, so a malformed name is refused as "not allowed"
+ * like any other, rather than told apart by a validation error.
+ */
+export const subdomainNameInputSchema = z.string().max(253, 'Name is too long');
+
+/** `POST /api/v1/orgs/[id]/subdomains` body. */
+export const claimSubdomainSchema = z.object({ name: subdomainNameInputSchema });
+
+/** `[id]/subdomains/[subdomainId]` segments. */
+export const orgSubdomainParamsSchema = z.object({ id: orgIdSchema, subdomainId: cuidSchema });
+
+/** `PATCH /api/v1/orgs/[id]/subdomains/[subdomainId]` body: make it the primary. */
+export const updateSubdomainSchema = z.object({ primary: z.literal(true) });
+
+/** `/api/v1/admin/subdomains/[subdomainId]/*` segment. */
+export const subdomainIdParamSchema = z.object({ subdomainId: cuidSchema });
+
+/**
+ * `GET /api/v1/admin/subdomains` query: the review queue unless `status=LIVE`,
+ * across every org unless `orgId` names one.
+ */
+export const listStaffSubdomainsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(['HELD_FOR_REVIEW', 'LIVE']).default('HELD_FOR_REVIEW'),
+  orgId: orgIdSchema.optional(),
+});
+
+/** `POST /api/v1/admin/subdomains/[subdomainId]/refuse` body: why, for the audit log. */
+export const refuseSubdomainSchema = z.object({
+  reason: z.string().trim().min(1, 'Say why the name is refused').max(500, 'Reason is too long'),
+});
+
+/** `POST /api/v1/admin/subdomains/blocked` body. */
+export const blockSubdomainNameSchema = z.object({
+  name: subdomainNameInputSchema,
+  reason: z.string().trim().min(1, 'Say why the name is blocked').max(500, 'Reason is too long'),
+});
+
+/** `/api/v1/admin/subdomains/{blocked,holds}/[name]` segment. */
+export const subdomainNameParamSchema = z.object({ name: subdomainNameInputSchema.min(1) });

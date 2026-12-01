@@ -53,8 +53,8 @@ import {
   type SubjectFilter,
 } from '@/lib/auth/authorization';
 import { resolveUnattributedReads, type UnattributedReads } from '@/lib/auth/orphan-reads';
-import { effectiveRouteTier, type DeclaredAdminTier } from '@/lib/auth/admin-tier';
-import { closedCoreOrgTierSections } from '@/lib/auth/org-tier-admin-pages';
+import { type DeclaredAdminTier } from '@/lib/auth/admin-tier';
+import { tierScope } from '@/lib/auth/route-admission';
 import { env } from '@/lib/env';
 import { runAsOrg } from '@/lib/tenancy/context';
 import { runAsSubject } from '@/lib/auth/subject-context';
@@ -65,7 +65,7 @@ import {
   type OrgEntry,
   type OrgRefusal,
 } from '@/lib/tenancy/entry';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { refuseCredentialOffHost, requestOrg } from '@/lib/tenancy/request-org';
 import {
   presentedRole,
   presentedSession,
@@ -84,6 +84,7 @@ import {
   switchUnverifiedMessage,
   switchUpgradeUrl,
 } from '@/lib/tenancy/entitlements';
+import { upgradeUrlFor } from '@/lib/billing/upgrade-url';
 
 /**
  * Session type from better-auth (matches AuthSession in utils.ts)
@@ -456,28 +457,6 @@ export interface WithAdminAuthOptions<TParams = Record<string, string>> {
 }
 
 /**
- * The `tier` a route passes the policy: what it declared, unless the fork
- * closed the core section the route is in (t-929,
- * `closeCoreOrgTierSection()`), when it is the platform's like any undeclared
- * route. Read from the same registration as the pages and the nav, so the
- * three agree. With nothing closed it is the declaration, unchanged.
- */
-function tierScope(
-  declared: DeclaredAdminTier | undefined,
-  requires: string | undefined,
-  pathname: string | undefined
-): { tier?: DeclaredAdminTier; requires?: string } {
-  // An undeclared route is the platform's whatever is closed: no need to run
-  // the fork's init to learn that.
-  if (!declared) return {};
-  const tier = effectiveRouteTier(declared, pathname, closedCoreOrgTierSections());
-  if (!tier) return {};
-  // A requirement narrows the tier, so it goes where the tier goes: a route
-  // that is the platform's (undeclared, or in a closed section) carries none.
-  return requires === undefined ? { tier } : { tier, requires };
-}
-
-/**
  * Describe the caller to the authorization policy.
  *
  * The credential kind is passed rather than sniffed, because the guard already
@@ -527,17 +506,6 @@ function refuseOrgEntry(
 }
 
 /**
- * The org the proxy resolved for this request, if a fork registered a
- * resolver. The proxy is the header's sole writer — it strips any inbound
- * copy — which is the only reason a header is trusted for WHICH org; whether
- * the caller may enter it is still verified against their membership.
- */
-async function resolvedTenantHeader(): Promise<string | null> {
-  const requestHeaders = await headers();
-  return requestHeaders.get(TENANT_HEADER_NAME) || null;
-}
-
-/**
  * Decide the org a cookie session acts for, for both guards. Throws the 403
  * on a refusal; answers `null` only for a route that declared it does not
  * enter an org (see `WithAuthOptions.tenancy`).
@@ -559,7 +527,10 @@ async function sessionEntryFor(
   const entry = await enterSessionOrg(
     { id: session.user.id, role: session.user.role },
     session.session?.activeOrgId ?? null,
-    await resolvedTenantHeader()
+    // The org the request names before its session (§140 t-1138): the host's
+    // on an org host, derived from `Host` and never from a header, else the
+    // fork resolver's. Only WHICH org; membership is still verified.
+    await requestOrg()
   );
   if (isOrgRefusal(entry)) {
     refuseOrgEntry(guard, request, principalOf(session, 'session'), entry);
@@ -1017,6 +988,10 @@ export function withAuth(
             keyEntry
           );
         }
+        // A key acts in the org it was minted in; on an org host that must be
+        // the host's org, or the request would act in one org under another's
+        // address (§140 t-1138). An unbound platform key has no org host.
+        await refuseCredentialOffHost(request as NextRequest, keyEntry?.orgId ?? null);
         entry = keyEntry;
         principal = principalOf(session, 'api-key', apiKey.scopes, entry);
       } else {
@@ -1415,6 +1390,8 @@ export function withAdminAuth(
         // An admin key is a platform credential: no org is entered (§106,
         // finding 13). `enterApiKeyOrg` answers null for it by the same rule.
         entry = null;
+        // No org host serves a platform credential (§140 t-1138).
+        await refuseCredentialOffHost(request as NextRequest, null);
         principal = principalOf(session, 'api-key', apiKey.scopes);
       } else {
         const requestHeaders = await headers();
@@ -1488,7 +1465,17 @@ export function withAdminAuth(
               if (state === 'off') {
                 // The app's own words and upgrade link when it registered
                 // them (t-1053); said only here, where the switch reads off.
-                const upgradeUrl = switchUpgradeUrl(required);
+                // The billing page when the app gave no link (t-1095), to a
+                // viewer the policy admits to its tier: the question the
+                // sidebar's locked items ask too (`lockedSwitchesIn()`).
+                // Asked only when the app gave no link, which would win anyway.
+                const registered = switchUpgradeUrl(required);
+                const upgradeUrl = upgradeUrlFor(registered, {
+                  orgId: principal.orgId,
+                  holdsOrgTier:
+                    registered === null &&
+                    (await canAdminister(principal, null, { org: principal.orgId, tier: 'org' })),
+                });
                 throw new APIError(switchRequiredMessage(required), ErrorCodes.FORBIDDEN, 403, {
                   reason: SWITCH_REQUIRED_REASON,
                   requires: required,

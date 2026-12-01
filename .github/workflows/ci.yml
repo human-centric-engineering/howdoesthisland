@@ -557,7 +557,9 @@ jobs:
       needs.config.outputs.test_scope == 'changed' &&
       github.event_name == 'pull_request'
     # Capped for the same reason as `test-full` (#843), at twice the default:
-    # a lockfile or vitest-config change makes `--changed` select the whole
+    # a change to any `forceRerunTriggers` file (vitest.config.ts: the
+    # lockfile, the vitest config, tests/setup.ts, tsconfig.json), or to any
+    # module vitest.config.ts imports, makes `--changed` select the whole
     # suite, unsharded, in this one job.
     timeout-minutes: ${{ fromJSON(vars.CI_TEST_TIMEOUT_MINUTES || '60') }}
     # No Postgres service — see the note on `test-full`. DATABASE_URL is kept
@@ -581,9 +583,15 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
       - run: npm ci
-      # --passWithNoTests: a diff that touches no test-reachable code (e.g. CI
-      # config) is a valid pass, not a failure.
-      - run: npx vitest run --changed ${{ github.event.pull_request.base.sha }} --passWithNoTests
+      # The same scoped runner as the local `npm run test:changed` gate: what
+      # `vitest --changed` selects, plus `ALWAYS_RUN_TESTS`
+      # (`scripts/ci/scoped-tests.ts`) — the tests that read the tree as text,
+      # which no import chain reaches (#1351). A bare `vitest --changed` here
+      # skipped them, so a PR adding a model with a user FK passed CI without
+      # `export-sources.test.ts` ever running. `--no-fetch` is for clarity only:
+      # the runner already skips the fetch when `--base` is given, and checkout
+      # fetched full history.
+      - run: npx tsx scripts/ci/run-scoped-tests.ts --base ${{ github.event.pull_request.base.sha }} --no-fetch
 
   # ---- Real-DB invariants the Prisma-mocked vitest suite can't cover: the
   # DB-enforced erasure behavior, plus a drift check for the raw-SQL objects
@@ -648,6 +656,10 @@ jobs:
       # cannot reach and the one the 001 seed exists to keep true
       # (see .context/tenancy/identity.md).
       - run: npx tsx scripts/smoke/tenancy.ts
+      # Two orgs racing for one subdomain, and one org racing past its limit
+      # of one: the unique index and the SERIALIZABLE count decide, which the
+      # unit suite's in-memory store only imitates (§140 t-1136).
+      - run: npx tsx scripts/smoke/subdomain-claims.ts
 
   smoke-multi:
     name: Smoke — two orgs at TENANCY_MODE=multi (RLS enforced, restricted role)
@@ -668,6 +680,13 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # Stripe's API as an OpenAPI-validating mock, for the billing smoke's
+      # adapter section (§139 t-1094). It keeps no state and sends no
+      # webhooks, so it checks only that each request is well formed.
+      stripe-mock:
+        image: stripe/stripe-mock:v0.206.0
+        ports:
+          - 12111:12111
     env:
       # The OWNER connection: migrations, the seed, the role and the switch
       # all run as it. The app role below is what every code path is tested
@@ -729,6 +748,16 @@ jobs:
           SEALED_SECRET_KEYS: 'ci:ci-sealed-secret-key-not-a-secret-0123456789'
           SEALED_SECRET_ACTIVE_KEY: 'ci'
         run: npx tsx scripts/smoke/tenancy-isolation.ts
+      # The billing webhook's ledger, locks and rollback on real Postgres with
+      # RLS forced, erasure cancelling at the provider first, and the Stripe
+      # adapter's requests against stripe-mock (§139 t-1094).
+      - name: Billing webhook smoke, as the app role
+        env:
+          DATABASE_URL: ${{ env.APP_URL }}
+          TENANCY_MODE: multi
+          BILLING_PROVIDER: smoke
+          STRIPE_MOCK_URL: 'http://localhost:12111'
+        run: npx tsx scripts/smoke/billing-webhook.ts
       # Idempotence: the switch reports "no change" and exits 0 either way.
       - name: Enable is idempotent; disable and re-enable round-trip
         env:

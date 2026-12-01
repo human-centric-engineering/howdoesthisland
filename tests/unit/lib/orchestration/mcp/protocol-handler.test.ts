@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@/lib/logging', () => ({
   logger: {
@@ -305,11 +305,13 @@ describe('handleMcpRequest', () => {
       expect(result?.error?.message).toBe('Rate limit exceeded');
     });
 
-    it('includes toolSlug in rate-limited audit entry for tools/call', async () => {
+    // #1349: nothing has resolved the name before the limiter refuses, and an
+    // unresolved name is free text the client chose, so it is not recorded.
+    it('records no tool name in a rate-limited audit entry for tools/call', async () => {
       const blockedLimiter = makeRateLimiter(false);
       const req = makeRequest({
         method: 'tools/call',
-        params: { name: 'search_kb', arguments: {} },
+        params: { name: 'sarah.jones@acme.example', arguments: {} },
       });
       await handleMcpRequest(req, {
         auth,
@@ -320,11 +322,11 @@ describe('handleMcpRequest', () => {
 
       const { logMcpAudit } = await import('@/lib/orchestration/mcp/audit-logger');
       expect(logMcpAudit).toHaveBeenCalledWith(
-        expect.objectContaining({
-          responseCode: 'rate_limited',
-          toolSlug: 'search_kb',
-        })
+        expect.objectContaining({ responseCode: 'rate_limited', method: 'tools/call' })
       );
+      const entry = vi.mocked(logMcpAudit).mock.calls.at(-1)?.[0];
+      expect(entry?.toolSlug).toBeUndefined();
+      expect(JSON.stringify(entry)).not.toContain('sarah');
     });
   });
 
@@ -695,29 +697,42 @@ describe('handleMcpRequest', () => {
         {
           userId: 'user-1',
           scopedAgentId: null,
-        }
+        },
+        expect.any(Function)
       );
     });
 
-    describe('what the audit log keeps of the arguments', () => {
-      const call = (args: Record<string, unknown>) =>
-        handleMcpRequest(
-          makeRequest({
-            method: 'tools/call',
-            params: { name: 'assess_draft', arguments: args },
-          }),
-          { auth, protocolVersion, serverState, rateLimiter }
-        );
+    describe('what the audit log keeps of the arguments (#1349)', () => {
+      const call = (params: Record<string, unknown>) =>
+        handleMcpRequest(makeRequest({ method: 'tools/call', params }), {
+          auth,
+          protocolVersion,
+          serverState,
+          rateLimiter,
+        });
+      const callWith = (args: Record<string, unknown>) =>
+        call({ name: 'assess_draft', arguments: args });
+      // callMcpTool reports the slug it ran, then answers (or throws).
+      const runsAs = (slug: string, outcome: 'ok' | 'throws' = 'ok') =>
+        vi.mocked(callMcpTool).mockImplementation(async (_name, _args, _caller, onResolved) => {
+          onResolved?.(slug);
+          if (outcome === 'throws') throw new Error('boom');
+          return { content: [{ type: 'text', text: 'ok' }] };
+        });
       const audited = async () => {
         const { logMcpAudit } = await import('@/lib/orchestration/mcp/audit-logger');
         return vi.mocked(logMcpAudit).mock.calls.at(-1)?.[0];
       };
+      afterEach(() => {
+        vi.mocked(callMcpTool).mockReset();
+        vi.mocked(toolArgumentsAuditable).mockReset();
+      });
 
       it('keeps them as sent for a tool cleared as holding no personal data', async () => {
-        vi.mocked(toolArgumentsAuditable).mockResolvedValue(true);
-        vi.mocked(callMcpTool).mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+        vi.mocked(toolArgumentsAuditable).mockReturnValue(true);
+        runsAs('assess_draft');
 
-        await call({ q: 'test' });
+        await callWith({ q: 'test' });
 
         expect(toolArgumentsAuditable).toHaveBeenCalledWith('assess_draft');
         expect((await audited())?.requestParams).toEqual({
@@ -726,13 +741,26 @@ describe('handleMcpRequest', () => {
         });
       });
 
-      it('withholds them for a tool that processes personal data, keeping the name', async () => {
-        vi.mocked(toolArgumentsAuditable).mockResolvedValue(false);
-        vi.mocked(callMcpTool).mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+      it('judges, and records, the slug the call ran, not the name it was sent as', async () => {
+        vi.mocked(toolArgumentsAuditable).mockReturnValue(true);
+        runsAs('search_knowledge');
 
-        await call({ text: 'Sarah at Acme saved four hours a week.' });
+        await callWith({ q: 'test' });
+
+        expect(toolArgumentsAuditable).toHaveBeenCalledWith('search_knowledge');
+        expect(toolArgumentsAuditable).not.toHaveBeenCalledWith('assess_draft');
+        expect((await audited())?.toolSlug).toBe('search_knowledge');
+      });
+
+      it('withholds them for a tool that processes personal data, keeping the name', async () => {
+        vi.mocked(toolArgumentsAuditable).mockReturnValue(false);
+        runsAs('assess_draft');
+
+        await callWith({ text: 'Sarah at Acme saved four hours a week.' });
 
         const entry = await audited();
+        expect(entry?.toolSlug).toBe('assess_draft');
+        expect(entry?.responseCode).toBe('success');
         expect(entry?.requestParams).toEqual({
           name: 'assess_draft',
           arguments: WITHHELD_TOOL_ARGUMENTS,
@@ -740,15 +768,69 @@ describe('handleMcpRequest', () => {
         expect(JSON.stringify(entry)).not.toContain('Sarah');
       });
 
-      it('withholds them on the error path too', async () => {
-        vi.mocked(toolArgumentsAuditable).mockResolvedValue(false);
-        vi.mocked(callMcpTool).mockRejectedValue(new Error('boom'));
+      it('drops every other key a client sent alongside withheld arguments', async () => {
+        vi.mocked(toolArgumentsAuditable).mockReturnValue(false);
+        runsAs('assess_draft');
 
-        await call({ text: 'Sarah at Acme saved four hours a week.' });
+        await call({
+          name: 'assess_draft',
+          arguments: { text: 'x' },
+          _meta: { progressToken: 't1', note: 'sarah@acme.example' },
+        });
+
+        expect((await audited())?.requestParams).toEqual({
+          name: 'assess_draft',
+          arguments: WITHHELD_TOOL_ARGUMENTS,
+        });
+      });
+
+      it('withholds them on the error path too', async () => {
+        vi.mocked(toolArgumentsAuditable).mockReturnValue(false);
+        runsAs('assess_draft', 'throws');
+
+        await callWith({ text: 'Sarah at Acme saved four hours a week.' });
 
         const entry = await audited();
         expect(entry?.responseCode).toBe('error');
+        expect(entry?.requestParams).toEqual({
+          name: 'assess_draft',
+          arguments: WITHHELD_TOOL_ARGUMENTS,
+        });
         expect(JSON.stringify(entry)).not.toContain('Sarah');
+      });
+
+      it('withholds a name that is not a valid tool name, in params and in toolSlug', async () => {
+        await call({
+          name: { text: 'Sarah at Acme, sarah@acme.example' },
+          arguments: { text: 'x' },
+        });
+
+        const entry = await audited();
+        expect(entry?.responseCode).toBe('error');
+        expect(entry?.toolSlug).toBeUndefined();
+        expect(entry?.requestParams).toEqual({
+          name: WITHHELD_TOOL_ARGUMENTS,
+          arguments: WITHHELD_TOOL_ARGUMENTS,
+        });
+        expect(JSON.stringify(entry)).not.toContain('Sarah');
+      });
+
+      it('withholds the name and arguments of a call that never resolved to a tool', async () => {
+        vi.mocked(callMcpTool).mockResolvedValue({
+          content: [{ type: 'text', text: 'Unknown tool' }],
+          isError: true,
+        });
+
+        await call({ name: 'sarah.jones@acme.example', arguments: { text: 'x' } });
+
+        const entry = await audited();
+        expect(toolArgumentsAuditable).not.toHaveBeenCalled();
+        expect(entry?.toolSlug).toBeUndefined();
+        expect(entry?.requestParams).toEqual({
+          name: WITHHELD_TOOL_ARGUMENTS,
+          arguments: WITHHELD_TOOL_ARGUMENTS,
+        });
+        expect(JSON.stringify(entry)).not.toContain('sarah');
       });
 
       it('leaves the params of every other method as they are', async () => {
@@ -784,7 +866,8 @@ describe('handleMcpRequest', () => {
         {
           userId: 'user-1',
           scopedAgentId: 'agent-scoped',
-        }
+        },
+        expect.any(Function)
       );
     });
 
@@ -807,7 +890,8 @@ describe('handleMcpRequest', () => {
           userId: 'user-1',
           scopedAgentId: null,
           scope: { projectId: 'proj-42' },
-        }
+        },
+        expect.any(Function)
       );
     });
 

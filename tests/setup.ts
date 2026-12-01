@@ -413,16 +413,18 @@ vi.mock('@/lib/app/waitlist-config', () => ({ waitlistConfig: null }));
  * real init with `vi.importActual` only to check the pin replaces it. A test that needs a seam filled mocks it itself, as
  * `org-tier-admin-pages.test.ts`, `user-created-hooks.test.ts`,
  * `erasure-hooks-seam.test.ts`, `org-created-hooks.test.ts`,
- * `signup-org.test.ts` and `app-pins.test.ts` do.
+ * `signup-org.test.ts`, `app-pins.test.ts`, `authorization-safe-mode.test.ts`,
+ * `authorization-async.test.ts` and `sealed-stores.test.ts` do.
  * A fork tests its own filled seam in `tests/unit/lib/app/<seam>.test.ts`,
  * which may read the real seam too. `defaults.test.ts` fails any other file
  * that reads a pinned seam past its pin, or unmocks one.
  *
- * Twelve seams are pinned in this file, not every lazy init in `lib/app/`:
- * the four above (llm-providers, brand, emails, waitlist-config) and the eight
+ * Sixteen seams are pinned in this file, not every lazy init in `lib/app/`:
+ * the four above (llm-providers, brand, emails, waitlist-config) and the twelve
  * inits below (admin-tier, user-created, erasure, org-created, signup-org,
- * model-pins, entitlements, access-explainer). The rest are #636's sweep.
- * `tests/unit/setup-seam-pins.test.ts` fails if one of the eight inits stops
+ * model-pins, entitlements, access-explainer, billing, authorization,
+ * sealed-stores, subdomains). The rest are #636's sweep.
+ * `tests/unit/setup-seam-pins.test.ts` fails if one of the twelve inits stops
  * being replaced.
  */
 // Each keeps the module's other exports, as the brand pin derives its keys: a
@@ -444,22 +446,6 @@ vi.mock('@/lib/app/erasure', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   initAppErasureHooks: () => {
     // Registers no hook and declares no writer: Sunrise's shipped default.
-  },
-}));
-// FORK (HowDoesThisLand): the authorization seam pinned the same way (t-64).
-// Our policy narrows `canAdminister` to platform admins, and live inside the
-// CORE suite it failed 158 cases in 36 files that judge Sunrise's default (an
-// org OWNER/ADMIN administering their own org) or register a policy of their
-// own. `tests/unit/lib/app/authorization.test.ts` and `defaults.test.ts` read
-// the real seam. So every other test runs under Sunrise's default policy, in
-// which a workspace OWNER administers: a test of who may use an admin surface
-// belongs in `tests/unit/lib/app/authorization.<aspect>.test.ts`, the one
-// place the escape guard lets the real seam be read. Ledger:
-// .context/app/platform-divergences.md row 35; upstream: sunrise#1361.
-vi.mock('@/lib/app/authorization', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  initAppAuthorizationPolicy: () => {
-    // Registers no policy: Sunrise's shipped default.
   },
 }));
 // Not from a measured fill: pinned when the seam was added (t-1061), because a
@@ -506,6 +492,46 @@ vi.mock('@/lib/app/access-explainer', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   initAppAccessExplainer: () => {
     // Registers no area, surface, audience or section: Sunrise's shipped default.
+  },
+}));
+// Pinned when the seam was added (§139 t-1093): a filled one registers plans
+// that check their switches and meters against the entitlement registry, which
+// the switches pin above leaves empty, so a fork's plans would fail to register
+// in every core test, and the "no plan registered" assertions would not hold.
+vi.mock('@/lib/app/billing', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  initAppBilling: () => {
+    // Registers no plan: Sunrise's shipped default.
+  },
+}));
+// From a fork's fill (#1361): `getAuthorizationPolicy()` runs the app's init at
+// the top of every guarded path, so a fork's policy decided who could reach
+// what in core tests that assert Sunrise's own decision (about 158 cases across
+// 36 files in the reporting fork).
+vi.mock('@/lib/app/authorization', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  initAppAuthorizationPolicy: () => {
+    // Registers no policy: Sunrise's shipped default.
+  },
+}));
+// From a fork's fill (#1359): the sealed-stores registry runs the app's init on
+// its first read, so a fork's stores were walked by `resealSealedStores()` in
+// `org-provider-keys.test.ts`, whose mocks cannot know the fork's tables.
+vi.mock('@/lib/app/sealed-stores', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  initAppSealedStores: () => {
+    // Registers no store: Sunrise's shipped default.
+  },
+}));
+
+// Pinned when the seam was added (§140 t-1136): a filled one reserves names
+// and holds or refuses claims that the subdomain tests make and assert. The
+// reserved list is a value, not an init, so it is pinned too.
+vi.mock('@/lib/app/subdomains', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  appReservedSubdomains: [],
+  initAppSubdomains: () => {
+    // Registers no name check: Sunrise's shipped default.
   },
 }));
 

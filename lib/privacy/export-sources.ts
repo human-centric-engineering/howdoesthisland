@@ -150,14 +150,19 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     section: 'orgMemberships',
     disposition: 'export',
     description:
-      'The organisations the subject belongs to, and their role in each. The org itself is not personal data; the membership is.',
+      'The organisations the subject belongs to, their role in each, and any parts of the console they were granted there. The org itself is not personal data; the membership is.',
     // The org's name rides along so the row reads as "member of X" rather than
     // an opaque id — one column of a row the subject is entitled to anyway,
-    // not the org's settings.
+    // not the org's settings. The membership's named-tier grant
+    // (`OrgMembershipGrant`, t-1123) is part of it, so it rides along too: it
+    // has no `userId` of its own, and is reached only through the membership.
     fetch: ({ userId }) =>
       prisma.orgMembership.findMany({
         where: { userId },
-        include: { org: { select: { id: true, slug: true, name: true } } },
+        include: {
+          org: { select: { id: true, slug: true, name: true } },
+          grant: { select: { tiers: true, createdAt: true, updatedAt: true } },
+        },
         orderBy: byCreatedAt,
       }),
   },
@@ -559,6 +564,67 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
         }
       }
       return acts.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    },
+  },
+  {
+    // `SetNull`: the name is the org's (§140 t-1136). What the subject
+    // receives is that they claimed or reviewed it.
+    model: 'OrgSubdomain',
+    section: 'subdomains',
+    disposition: 'attribution',
+    description:
+      'Subdomains the subject claimed for an organisation, or reviewed as platform staff.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.orgSubdomain.findMany({
+        where: { OR: [{ claimedById: userId }, { reviewedById: userId }] },
+        select: {
+          id: true,
+          name: true,
+          createdAt: true,
+          reviewedAt: true,
+          claimedById: true,
+          reviewedById: true,
+          org: { select: { name: true } },
+        },
+        orderBy: byCreatedAt,
+      });
+      const acts: AttributionRow[] = [];
+      for (const row of rows) {
+        if (row.claimedById === userId) {
+          acts.push({
+            id: `${row.id}:claimed`,
+            label: `Claimed the subdomain ${row.name} for ${row.org.name}`,
+            createdAt: row.createdAt,
+          });
+        }
+        if (row.reviewedById === userId && row.reviewedAt) {
+          acts.push({
+            id: `${row.id}:reviewed`,
+            label: `Reviewed the subdomain ${row.name} for ${row.org.name}`,
+            createdAt: row.reviewedAt,
+          });
+        }
+      }
+      return acts.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    },
+  },
+  {
+    // `SetNull`: a block is the platform's (§140 t-1136).
+    model: 'OrgSubdomainBlockedName',
+    section: 'subdomainNamesBlocked',
+    disposition: 'attribution',
+    description: 'Subdomain names the subject blocked as platform staff.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.orgSubdomainBlockedName.findMany({
+        where: { blockedById: userId },
+        select: { id: true, name: true, createdAt: true },
+        orderBy: byCreatedAt,
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `Blocked the subdomain name ${row.name}`,
+        createdAt: row.createdAt,
+      }));
     },
   },
   {

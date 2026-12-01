@@ -12,7 +12,7 @@
  * is asserted on the same mocks. `revokeUserSessions` is mocked at the
  * module — its own test covers the filter.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import { INSTALL_ORG_ID, INSTALL_ORG_SLUG } from '@/lib/tenancy/constants';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
@@ -30,6 +30,8 @@ const db = vi.hoisted(() => ({
     upsert: vi.fn(),
   },
   user: { findUnique: vi.fn(), update: vi.fn() },
+  // A member's named-tier grant (t-1123).
+  orgMembershipGrant: { deleteMany: vi.fn(), upsert: vi.fn() },
   $transaction: vi.fn(),
   // A healed signup record removes its org's awaiting-founder mark (t-1062).
   $executeRaw: vi.fn(),
@@ -71,6 +73,22 @@ vi.mock('@/lib/tenancy/org-created-hooks', () => ({
   runOrgCreatedHooks: mockRunHooks,
 }));
 
+// The take-up's own rules are signup-plan.test.ts; here, when setup asks it.
+const mockApplyFreePlan = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/billing/signup-plan', () => ({ applyFreeSignupPlan: mockApplyFreePlan }));
+
+// The host cache (§140 t-1138): a status change drops the org's names.
+const hostCache = vi.hoisted(() => ({
+  forgetSubdomainHost: vi.fn(),
+  liveSubdomainNamesOf: vi.fn(),
+}));
+vi.mock('@/lib/tenancy/host-routing', () => ({
+  forgetSubdomainHost: hostCache.forgetSubdomainHost,
+}));
+vi.mock('@/lib/tenancy/subdomains', () => ({
+  liveSubdomainNamesOf: hostCache.liveSubdomainNamesOf,
+}));
+
 import {
   addMember,
   changeMemberRole,
@@ -82,6 +100,7 @@ import {
   OrgLifecycleError,
   removeMember,
   resolveOrgResource,
+  setMemberTiers,
   syncInstallMembershipRole,
   updateOrg,
   updateOrgReportingPrevious,
@@ -427,6 +446,43 @@ describe('createSignupOrg (§134 t-1062)', () => {
     expect(order).toEqual(['hooks', 'agents']);
   });
 
+  it('records the plan the signup chose in the same INSERT (§139 t-1096)', async () => {
+    db.org.findUnique.mockResolvedValue(null);
+    db.org.create.mockResolvedValue(orgRow());
+
+    await createSignupOrg({ slug: 'org-1a2b3c4d', name: 'My organisation', signupPlanKey: 'pro' });
+
+    expect(db.org.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          slug: 'org-1a2b3c4d',
+          name: 'My organisation',
+          settings: { awaitingFounder: true, signupPlan: 'pro', awaitingOnboarding: true },
+        },
+      })
+    );
+  });
+
+  it('completeSignupOrg applies a free signup plan after the app’s hooks, so a default they write does not replace it', async () => {
+    const order: string[] = [];
+    mockRunHooks.mockImplementation(async () => {
+      order.push('hooks');
+      return { succeeded: 1, failed: 0, unregistered: 0 };
+    });
+    mockReconcile.mockImplementation(async () => {
+      order.push('agents');
+      return {};
+    });
+    mockApplyFreePlan.mockImplementation(async () => {
+      order.push('plan');
+    });
+
+    await completeSignupOrg(ORG, OWNER);
+
+    expect(mockApplyFreePlan).toHaveBeenCalledWith(ORG, OWNER, { fromSetup: true });
+    expect(order).toEqual(['hooks', 'agents', 'plan']);
+  });
+
   it('completeFoundedSignupOrgs sets up each org the release hands back, with its owner', async () => {
     mockRunHooks.mockResolvedValue({ succeeded: 1, failed: 0, unregistered: 0 });
     mockReconcile.mockResolvedValue({});
@@ -454,6 +510,30 @@ describe('createSignupOrg (§134 t-1062)', () => {
 });
 
 describe('updateOrg', () => {
+  it('drops the org’s names from the host cache when its status changes (§140 t-1138)', async () => {
+    db.org.findUnique.mockResolvedValue(orgRow());
+    db.org.update.mockResolvedValue(orgRow({ status: 'SUSPENDED' }));
+    hostCache.liveSubdomainNamesOf.mockResolvedValue(['acme', 'acme-two']);
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await updateOrg(ORG, { status: 'SUSPENDED' });
+
+    expect(hostCache.liveSubdomainNamesOf).toHaveBeenCalledWith(ORG);
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['acme-two']]);
+  });
+
+  it('leaves the host cache alone when the status does not change', async () => {
+    db.org.findUnique.mockResolvedValue(orgRow());
+    db.org.update.mockResolvedValue(orgRow());
+    hostCache.liveSubdomainNamesOf.mockClear();
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await updateOrg(ORG, { name: 'Renamed', status: 'ACTIVE' });
+
+    expect(hostCache.liveSubdomainNamesOf).not.toHaveBeenCalled();
+    expect(hostCache.forgetSubdomainHost).not.toHaveBeenCalled();
+  });
+
   it('renames, re-slugs and suspends an ordinary org', async () => {
     db.org.findUnique.mockResolvedValueOnce(orgRow()).mockResolvedValueOnce(null); // the org; slug free
     db.org.update.mockResolvedValue(orgRow({ slug: 'renamed', status: 'SUSPENDED' }));
@@ -575,7 +655,7 @@ describe('addMember', () => {
     );
     expect(db.user.update).toHaveBeenCalledWith({
       where: { id: OTHER },
-      data: { signupOrgId: null, signupOrgRole: null },
+      data: { signupOrgId: null, signupOrgRole: null, signupOrgTiers: [] },
     });
   });
 
@@ -1156,6 +1236,14 @@ describe('only an OWNER confers or revokes OWNER — the takeover an ADMIN canno
     }
   });
 
+  it('a role change is logged by its route, not here as well (t-1128)', async () => {
+    const { logger } = await import('@/lib/logging');
+    db.orgMembership.findUnique.mockResolvedValue({ role: ORG_OWNER_ROLE });
+    db.orgMembership.count.mockResolvedValue(2);
+    await changeMemberRole(ORG, OWNER, ORG_ADMIN_ROLE, AS_OWNER);
+    expect(logger.info).not.toHaveBeenCalledWith('Org member role changed', expect.anything());
+  });
+
   it('the owner-count transactions run SERIALIZABLE', async () => {
     db.orgMembership.findUnique.mockResolvedValue({ role: ORG_OWNER_ROLE });
     await changeMemberRole(ORG, OWNER, ORG_ADMIN_ROLE, AS_OWNER);
@@ -1355,4 +1443,350 @@ describe('checkInvitationInto (§111 t-813)', () => {
       });
     }
   );
+});
+
+/**
+ * Named-tier grants (t-1123). Real registrations, so the grantable check is
+ * the registry's own: `media` and `brand` are held by the grant, `reports`
+ * answers with its own holds() and is not grantable.
+ */
+describe('named-tier grants (t-1123)', () => {
+  // Named tiers admit anyone only at multi, so only there is one grantable.
+  let previousMode: string;
+  beforeEach(async () => {
+    const { env } = await import('@/lib/env');
+    previousMode = env.TENANCY_MODE;
+    env.TENANCY_MODE = 'multi';
+    const { registerAdminTier, restoreNamedAdminTiers } = await import('@/lib/auth/admin-tier');
+    restoreNamedAdminTiers([]);
+    registerAdminTier('media', {});
+    registerAdminTier('brand', {});
+    registerAdminTier('reports', { holds: () => false });
+  });
+
+  afterEach(async () => {
+    const { restoreNamedAdminTiers } = await import('@/lib/auth/admin-tier');
+    restoreNamedAdminTiers([]);
+    const { env } = await import('@/lib/env');
+    env.TENANCY_MODE = previousMode as typeof env.TENANCY_MODE;
+  });
+
+  describe('setMemberTiers', () => {
+    it('refuses every tier at single, where a grant would open nothing', async () => {
+      const { env } = await import('@/lib/env');
+      env.TENANCY_MODE = 'single';
+      db.orgMembership.findUnique.mockResolvedValue({ id: 'm1', role: DEFAULT_ORG_ROLE });
+
+      const error = await refusal(() => setMemberTiers(ORG, OTHER, ['media']));
+
+      expect(error.code).toBe('TIER_NOT_GRANTABLE');
+      expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+    });
+
+    it('writes exactly the tiers asked, in registration order, on the membership', async () => {
+      db.orgMembership.findUnique.mockResolvedValue({ id: 'm1', role: DEFAULT_ORG_ROLE });
+
+      const record = await setMemberTiers(ORG, OTHER, ['brand', 'media', 'brand']);
+
+      expect(record).toEqual({ orgId: ORG, userId: OTHER, tiers: ['media', 'brand'] });
+      expect(db.orgMembershipGrant.upsert).toHaveBeenCalledWith({
+        where: { membershipId: 'm1' },
+        create: { membershipId: 'm1', tiers: ['media', 'brand'] },
+        update: { tiers: ['media', 'brand'] },
+      });
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      });
+    });
+
+    it('removes the grant for an empty list, and writes none', async () => {
+      db.orgMembership.findUnique.mockResolvedValue({ id: 'm1', role: DEFAULT_ORG_ROLE });
+
+      const record = await setMemberTiers(ORG, OTHER, []);
+
+      expect(record.tiers).toEqual([]);
+      expect(db.orgMembershipGrant.deleteMany).toHaveBeenCalledWith({
+        where: { membershipId: 'm1' },
+      });
+      expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a tier that is not registered, or not grantable, naming it, and writes nothing', async () => {
+      db.orgMembership.findUnique.mockResolvedValue({ id: 'm1', role: DEFAULT_ORG_ROLE });
+
+      const error = await refusal(() => setMemberTiers(ORG, OTHER, ['media', 'reports', 'nope']));
+
+      expect(error.code).toBe('TIER_NOT_GRANTABLE');
+      expect(error.status).toBe(400);
+      expect(error.message).toContain('reports, nope');
+      expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+      expect(db.orgMembershipGrant.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it.each([ORG_ADMIN_ROLE, ORG_OWNER_ROLE])(
+      'refuses a grant beside %s, whose role already opens every tier',
+      async (role) => {
+        db.orgMembership.findUnique.mockResolvedValue({ id: 'm1', role });
+
+        const error = await refusal(() => setMemberTiers(ORG, OTHER, ['media']));
+
+        expect(error.code).toBe('GRANT_NEEDS_MEMBER');
+        expect(error.status).toBe(409);
+        expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+      }
+    );
+
+    it('refuses someone who is not a member (404)', async () => {
+      db.orgMembership.findUnique.mockResolvedValue(null);
+
+      const error = await refusal(() => setMemberTiers(ORG, OTHER, ['media']));
+
+      expect(error.code).toBe('NOT_A_MEMBER');
+      expect(error.status).toBe(404);
+    });
+
+    it('refuses the install org before reading anything', async () => {
+      const error = await refusal(() => setMemberTiers(INSTALL_ORG_ID, OTHER, ['media']));
+
+      expect(error.code).toBe('INSTALL_ORG_MEMBERSHIP');
+      expect(db.orgMembership.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('changeMemberRole clears the grant when the role leaves MEMBER', () => {
+    beforeEach(() => {
+      db.orgMembership.update.mockImplementation(({ data }: { data: { role: string } }) =>
+        Promise.resolve({
+          id: 'm1',
+          orgId: ORG,
+          userId: OTHER,
+          role: data.role,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+      );
+    });
+
+    it.each([ORG_ADMIN_ROLE, ORG_OWNER_ROLE])(
+      'deletes the grant on a move to %s, in the same transaction',
+      async (role) => {
+        db.orgMembership.findUnique.mockResolvedValue({ role: DEFAULT_ORG_ROLE });
+
+        await changeMemberRole(ORG, OTHER, role, AS_OWNER);
+
+        expect(db.orgMembershipGrant.deleteMany).toHaveBeenCalledWith({
+          where: { membershipId: 'm1' },
+        });
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('keeps the grant when the role stays MEMBER', async () => {
+      db.orgMembership.findUnique.mockResolvedValue({ role: DEFAULT_ORG_ROLE });
+
+      await changeMemberRole(ORG, OTHER, DEFAULT_ORG_ROLE, AS_OWNER);
+
+      expect(db.orgMembershipGrant.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('addMember with tiers', () => {
+    beforeEach(() => {
+      db.org.findUnique.mockResolvedValue(orgRow());
+      db.user.findUnique.mockResolvedValue(human(OTHER));
+      db.orgMembership.findUnique.mockResolvedValue(null);
+      db.orgMembership.create.mockImplementation(({ data }: { data: object }) =>
+        Promise.resolve({ id: 'm1', createdAt: new Date(), updatedAt: new Date(), ...data })
+      );
+    });
+
+    it('writes the grant with a MEMBER membership', async () => {
+      await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, {
+        tiers: ['brand', 'media'],
+      });
+
+      expect(db.orgMembershipGrant.upsert).toHaveBeenCalledWith({
+        where: { membershipId: 'm1' },
+        create: { membershipId: 'm1', tiers: ['media', 'brand'] },
+        update: { tiers: ['media', 'brand'] },
+      });
+    });
+
+    it('refuses tiers asked beside an ADMIN role, writing nothing', async () => {
+      const error = await refusal(() =>
+        addMember(ORG, OTHER, ORG_ADMIN_ROLE, AS_OWNER, undefined, { tiers: ['media'] })
+      );
+
+      expect(error.code).toBe('GRANT_NEEDS_MEMBER');
+      expect(db.orgMembership.create).not.toHaveBeenCalled();
+      expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses tiers in the install org before reading anything', async () => {
+      const error = await refusal(() =>
+        addMember(INSTALL_ORG_ID, OTHER, undefined, AS_PLATFORM, undefined, { tiers: ['media'] })
+      );
+
+      expect(error.code).toBe('INSTALL_ORG_MEMBERSHIP');
+      expect(db.org.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('writes no grant when the first-owner bootstrap makes the newcomer OWNER, and says so: tiers [] (t-1126)', async () => {
+      db.orgMembership.count.mockResolvedValue(0);
+
+      const membership = await addMember(ORG, OTHER, undefined, AS_OWNER, undefined, {
+        tiers: ['media'],
+      });
+
+      expect(membership.role).toBe(ORG_OWNER_ROLE);
+      expect(membership.tiers).toEqual([]);
+      expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+    });
+
+    it('answers the tiers it wrote beside a MEMBER', async () => {
+      const membership = await addMember(ORG, OTHER, undefined, AS_ADMIN, undefined, {
+        tiers: ['brand', 'media'],
+      });
+
+      expect(membership).toMatchObject({ role: DEFAULT_ORG_ROLE, tiers: ['media', 'brand'] });
+    });
+
+    it('runs SERIALIZABLE when it writes tiers, so a concurrent role change cannot slip between the role read and the grant (t-1127)', async () => {
+      await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, { tiers: ['media'] });
+
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect(db.$transaction.mock.calls[0]?.[1]).toEqual({ isolationLevel: 'Serializable' });
+    });
+
+    it('re-runs the add when SERIALIZABLE fails it, instead of answering 500', async () => {
+      const conflict = new Prisma.PrismaClientKnownRequestError('write conflict', {
+        code: 'P2034',
+        clientVersion: '7.0.0',
+      });
+      const run = db.$transaction.getMockImplementation();
+      db.$transaction.mockRejectedValueOnce(conflict).mockImplementation(run as never);
+
+      const membership = await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, {
+        tiers: ['media'],
+      });
+
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
+      expect(membership.tiers).toEqual(['media']);
+    });
+
+    it('gives up after three conflicts and passes the last one on', async () => {
+      const conflict = new Prisma.PrismaClientKnownRequestError('write conflict', {
+        code: 'P2034',
+        clientVersion: '7.0.0',
+      });
+      db.$transaction.mockRejectedValue(conflict);
+
+      await expect(
+        addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, { tiers: ['media'] })
+      ).rejects.toBe(conflict);
+      expect(db.$transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('is logged by its caller, not here as well (t-1128)', async () => {
+      const { logger } = await import('@/lib/logging');
+      await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, { tiers: ['media'] });
+      expect(logger.info).not.toHaveBeenCalledWith('Org member added', expect.anything());
+    });
+
+    it('keeps the default isolation when no tiers are asked', async () => {
+      await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN);
+
+      expect(db.$transaction.mock.calls[0]?.[1]).toBeUndefined();
+    });
+
+    it('refuses a tier that cannot be granted before writing the membership', async () => {
+      const error = await refusal(() =>
+        addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_ADMIN, undefined, { tiers: ['reports'] })
+      );
+
+      expect(error.code).toBe('TIER_NOT_GRANTABLE');
+      expect(db.orgMembership.create).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('addMember over a healed membership (t-1123)', () => {
+  beforeEach(() => {
+    db.org.findUnique.mockResolvedValue(orgRow());
+    db.user.findUnique.mockResolvedValue(human(OTHER));
+    db.orgMembership.update.mockImplementation(({ data }: { data: { role: string } }) =>
+      Promise.resolve({
+        id: 'm1',
+        orgId: ORG,
+        userId: OTHER,
+        role: data.role,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+    );
+  });
+
+  const healedAs = (role: string, grant: { tiers: string[] } | null = null) =>
+    db.orgMembership.findUnique
+      .mockResolvedValueOnce(null) // the ALREADY_MEMBER check, before the heal
+      .mockResolvedValueOnce({
+        id: 'm1',
+        orgId: ORG,
+        userId: OTHER,
+        role,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        grant,
+      });
+
+  it('a membership healed at ADMIN takes no grant, and answers tiers [] rather than as granted (t-1126)', async () => {
+    const { env } = await import('@/lib/env');
+    const previousMode = env.TENANCY_MODE;
+    env.TENANCY_MODE = 'multi';
+    const { registerAdminTier, restoreNamedAdminTiers } = await import('@/lib/auth/admin-tier');
+    restoreNamedAdminTiers([]);
+    registerAdminTier('media', {});
+    onTestFinished(() => {
+      restoreNamedAdminTiers([]);
+      env.TENANCY_MODE = previousMode;
+    });
+    healedAs(ORG_ADMIN_ROLE);
+
+    const membership = await addMember(ORG, OTHER, undefined, AS_OWNER, undefined, {
+      tiers: ['media'],
+    });
+
+    expect(membership.role).toBe(ORG_ADMIN_ROLE);
+    expect(membership.tiers).toEqual([]);
+    expect(db.orgMembershipGrant.upsert).not.toHaveBeenCalled();
+    // The answer carries no `grant` relation, only the tiers.
+    expect(membership).not.toHaveProperty('grant');
+  });
+
+  it('answers the grant a healed MEMBER already holds when no tiers are asked', async () => {
+    healedAs(DEFAULT_ORG_ROLE, { tiers: ['media'] });
+
+    const membership = await addMember(ORG, OTHER, undefined, AS_OWNER);
+
+    expect(membership.tiers).toEqual(['media']);
+  });
+
+  it('deletes the grant when the role asked for moves the healed membership off MEMBER', async () => {
+    healedAs(DEFAULT_ORG_ROLE);
+
+    await addMember(ORG, OTHER, ORG_ADMIN_ROLE, AS_OWNER);
+
+    expect(db.orgMembership.update).toHaveBeenCalled();
+    expect(db.orgMembershipGrant.deleteMany).toHaveBeenCalledWith({
+      where: { membershipId: 'm1' },
+    });
+  });
+
+  it('keeps it when the healed membership stays MEMBER', async () => {
+    healedAs(DEFAULT_ORG_ROLE);
+
+    await addMember(ORG, OTHER, DEFAULT_ORG_ROLE, AS_OWNER);
+
+    expect(db.orgMembershipGrant.deleteMany).not.toHaveBeenCalled();
+  });
 });

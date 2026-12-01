@@ -128,6 +128,7 @@ function mockEmbedResult(embeddings: number[][]): EmbedBatchResult {
       dimensions: 1536,
       embeddedAt: new Date('2026-01-01'),
     },
+    ownKey: false,
   };
 }
 
@@ -400,6 +401,7 @@ describe('materialisePatternsKnowledge', () => {
         {
           chunkKey: chunk.id,
           documentId: 'doc-b',
+          position: 0,
           content: chunk.content,
           chunkType: chunk.metadata.type,
           patternNumber: chunk.metadata.pattern_number,

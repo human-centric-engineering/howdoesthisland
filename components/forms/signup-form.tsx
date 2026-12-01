@@ -38,7 +38,23 @@ import { normalizeRootRelativePath } from '@/lib/security/sanitize';
  *   - If session created (no verification required) → redirect to dashboard
  *   - If no session (verification required) → redirect to verify-email page
  */
-export function SignupForm() {
+export interface SignupFormProps {
+  /**
+   * The plan the signup link chose, already checked by the page (§139
+   * t-1096), or `null`. Sent with the signup, in the body or the OAuth state;
+   * the server checks it again.
+   */
+  signupPlan?: string | null;
+  /**
+   * Where the signup goes on to once the person is signed in, instead of the
+   * landing route: the page that starts a paid plan's checkout (§139
+   * t-1096), for the form and the OAuth callback. The verification link's
+   * own continuation is decided on the server, from the org (resends too).
+   */
+  continueTo?: string | null;
+}
+
+export function SignupForm({ signupPlan = null, continueTo = null }: SignupFormProps = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { track, identify } = useAnalytics();
@@ -51,11 +67,15 @@ export function SignupForm() {
   // verification email. Without one, or with one that is not a same-origin
   // path, nothing changes: the landing route, and no `callbackURL`, so the
   // email keeps the platform's verification page. Checked as safeCallbackUrl
-  // checks it. Ledger: .context/app/platform-divergences.md row 22.
+  // checks it. When the page passes Sunrise's own `continueTo` (a paid plan's
+  // checkout, §139), that wins everywhere, the email included: no
+  // `callbackURL` is sent, so the server's verification link keeps its own
+  // continuation. Ledger: .context/app/platform-divergences.md row 22.
   const callbackParam = searchParams.get('callbackUrl');
   const acceptedCallback = callbackParam ? normalizeRootRelativePath(callbackParam.trim()) : null;
   const callbackUrl = acceptedCallback ?? AUTH_LANDING_ROUTE;
-  const verificationCallback = acceptedCallback ? { callbackURL: acceptedCallback } : {};
+  const verificationCallback =
+    acceptedCallback && !continueTo ? { callbackURL: acceptedCallback } : {};
 
   const [isLoading, setIsLoading] = useState(false);
   const {
@@ -99,6 +119,8 @@ export function SignupForm() {
           email: data.email,
           password: data.password,
           name: data.name,
+          // Not a user field: the user-create hook reads it from the body.
+          ...(signupPlan ? { signupPlan } : {}),
           ...verificationCallback,
         },
         {
@@ -118,7 +140,7 @@ export function SignupForm() {
 
             if (session) {
               // Session created → verification not required or auto-verified (OAuth)
-              router.push(callbackUrl);
+              router.push(continueTo ?? callbackUrl);
             } else {
               // No session → verification required, show "check email" page
               router.push('/verify-email?email=' + encodeURIComponent(data.email));
@@ -143,7 +165,7 @@ export function SignupForm() {
       <NoScriptNotice />
 
       {/* OAuth Buttons */}
-      <OAuthButtons callbackUrl={callbackUrl} />
+      <OAuthButtons callbackUrl={continueTo ?? callbackUrl} signupPlan={signupPlan} />
 
       {/* Email/Password Form */}
       <form

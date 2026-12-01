@@ -11,12 +11,18 @@ import {
   type OrgEntitlementsView,
 } from '@/components/admin/orgs/org-entitlements-form';
 import { OrgMetersForm, type OrgMetersView } from '@/components/admin/orgs/org-meters-form';
+import { OrgPlanForm, type OrgPlanView } from '@/components/admin/orgs/org-plan-form';
 import { OrgPrivacyForm, type OrgPrivacyView } from '@/components/admin/orgs/org-privacy-form';
 import { OrgUsageSummary } from '@/components/admin/orgs/org-usage-summary';
+import {
+  StaffSubdomainsTable,
+  type StaffSubdomainRow,
+} from '@/components/admin/subdomains/staff-subdomains-table';
 import { Badge } from '@/components/ui/badge';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
+import { isMultiTenant } from '@/lib/tenancy/context';
 import type { OrgUsageReport } from '@/lib/orchestration/llm/cost-reports';
 import { parsePaginationMeta } from '@/lib/validations/common';
 
@@ -95,6 +101,41 @@ async function getAllProviders(): Promise<OrgProviderOption[] | null> {
 }
 
 /**
+ * Every one of the org's names in one status, across pages. `null` if any
+ * page fails, or says nothing of how many there are.
+ */
+async function getOrgSubdomainsIn(
+  id: string,
+  status: 'HELD_FOR_REVIEW' | 'LIVE'
+): Promise<StaffSubdomainRow[] | null> {
+  const all: StaffSubdomainRow[] = [];
+  for (let page = 1; ; page++) {
+    const result = await loadServerData<StaffSubdomainRow[]>(
+      `${API.ADMIN.SUBDOMAINS}?orgId=${encodeURIComponent(id)}&status=${status}&page=${page}&limit=100`
+    );
+    if (!result.ok || !Array.isArray(result.data)) return null;
+    all.push(...result.data.filter((row) => !all.some((seen) => seen.id === row.id)));
+    const meta = parsePaginationMeta(result.meta);
+    if (!meta) return null;
+    if (page >= meta.totalPages || result.data.length === 0) return all;
+  }
+}
+
+/**
+ * The org's subdomains: live, primary first, as the org's own page lists
+ * them, then those awaiting review. `null` if either list fails, so the
+ * section never shows part of the org's names as if it were all of them.
+ */
+async function getOrgSubdomains(id: string): Promise<StaffSubdomainRow[] | null> {
+  const [live, held] = await Promise.all([
+    getOrgSubdomainsIn(id, 'LIVE'),
+    getOrgSubdomainsIn(id, 'HELD_FOR_REVIEW'),
+  ]);
+  if (!live || !held) return null;
+  return [...live.sort((a, b) => Number(b.primary) - Number(a.primary)), ...held];
+}
+
+/**
  * Admin — one organisation (§120 t-745).
  *
  * Server shell: the org (`GET /api/v1/admin/orgs/[id]`), its provider policy
@@ -102,11 +143,18 @@ async function getAllProviders(): Promise<OrgProviderOption[] | null> {
  * t-1010), the provider list and its usage this month against its cap
  * (`GET /api/v1/admin/orchestration/costs/orgs?orgId=`) and its entitlement
  * switches (`GET …/entitlements`, §135 t-1033) and its meters against their
- * limits (`GET …/meters`, §135 t-1035), in parallel. Seats is always a meter,
+ * limits (`GET …/meters`, §135 t-1035) and its billing plan (`GET …/plan`,
+ * §139 t-1093), in parallel. Seats is always a meter,
  * so the limits section always shows. The switches
  * section shows only when the API reports at least one registered switch, or
  * that the app's registration failed, so vanilla Sunrise shows nothing new; a
- * failed load says so, since the page cannot tell whether there were any. The approved providers, the privacy
+ * failed load says so, since the page cannot tell whether there were any. The
+ * plan section follows the same rule: it shows when the app registers a plan
+ * (saying so when they do not apply at `single`), when the app's plans failed
+ * to register, or when the load failed, so vanilla Sunrise shows nothing new.
+ * At `multi`, its subdomains (§140 t-1137), from the staff list narrowed to
+ * it, with approve and refuse on a name awaiting review and revoke on a live
+ * one. The approved providers, the privacy
  * settings, the switches and the limits are editable here; rename, suspend and members
  * stay API-only. A
  * missing org is a 404, and any other failure to load it goes to the error
@@ -115,19 +163,33 @@ async function getAllProviders(): Promise<OrgProviderOption[] | null> {
  */
 export default async function OrgPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [org, policy, privacy, providers, usage, entitlements, meters] = await Promise.all([
-    getOrg(id),
-    loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
-    loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
-    getAllProviders(),
-    getOrgUsage(id),
-    loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
-    loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
-  ]);
+  const multiTenant = isMultiTenant();
+  const [org, policy, privacy, providers, usage, entitlements, meters, plan, subdomains] =
+    await Promise.all([
+      getOrg(id),
+      loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
+      loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
+      getAllProviders(),
+      getOrgUsage(id),
+      loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
+      loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
+      loadOrNull<OrgPlanView>(API.ADMIN.orgPlan(id)),
+      multiTenant ? getOrgSubdomains(id) : Promise.resolve(null),
+    ]);
   // No app switch registered: nothing to show, as on vanilla Sunrise. A
   // registration that failed is shown, since every org has lost its switches.
   const showSwitches =
     entitlements === null || entitlements.switches.length > 0 || entitlements.registrationFailed;
+  // No plan registered: nothing to show, as on vanilla Sunrise. Plans
+  // registered at `single` are shown with why they do not apply, and a
+  // registration that failed is shown, since no plan can be assigned.
+  const showPlan =
+    plan === null || plan.enabled || plan.registrationFailed || plan.plans.length > 0;
+  // The switches and limits forms hold what they loaded in client state, so
+  // after a plan is assigned (which writes both, then refreshes this page)
+  // they are remounted on the new values rather than left showing the old.
+  // The record's `updatedAt` moves on every assignment that changed anything.
+  const planVersion = plan?.subscription?.updatedAt ?? 'no-plan';
 
   return (
     <div className="space-y-6">
@@ -170,11 +232,24 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
         )}
       </section>
 
+      {showPlan && (
+        <section className="space-y-3 rounded-md border p-4">
+          <h2 className="text-lg font-medium">Plan</h2>
+          {plan ? (
+            <OrgPlanForm orgId={org.id} plan={plan} />
+          ) : (
+            <p className="text-destructive text-sm">
+              The plan could not be loaded. Reload the page to try again.
+            </p>
+          )}
+        </section>
+      )}
+
       {showSwitches && (
         <section className="space-y-3 rounded-md border p-4">
           <h2 className="text-lg font-medium">Entitlements</h2>
           {entitlements ? (
-            <OrgEntitlementsForm orgId={org.id} entitlements={entitlements} />
+            <OrgEntitlementsForm key={planVersion} orgId={org.id} entitlements={entitlements} />
           ) : (
             <p className="text-destructive text-sm">
               The switches could not be loaded. Reload the page to try again.
@@ -186,13 +261,30 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
       <section className="space-y-3 rounded-md border p-4">
         <h2 className="text-lg font-medium">Limits</h2>
         {meters ? (
-          <OrgMetersForm orgId={org.id} meters={meters} />
+          <OrgMetersForm key={planVersion} orgId={org.id} meters={meters} />
         ) : (
           <p className="text-destructive text-sm">
             The limits could not be loaded. Reload the page to try again.
           </p>
         )}
       </section>
+
+      {multiTenant && (
+        <section className="space-y-3 rounded-md border p-4">
+          <h2 className="text-lg font-medium">Subdomains</h2>
+          {subdomains ? (
+            <StaffSubdomainsTable
+              rows={subdomains}
+              showOrg={false}
+              empty="This organisation has no subdomains."
+            />
+          ) : (
+            <p className="text-destructive text-sm">
+              The subdomains could not be loaded. Reload the page to try again.
+            </p>
+          )}
+        </section>
+      )}
 
       <section className="space-y-3 rounded-md border p-4">
         <h2 className="text-lg font-medium">Approved providers</h2>

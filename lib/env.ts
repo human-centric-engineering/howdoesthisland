@@ -115,6 +115,30 @@ const serverEnvSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
 
+  // Billing (see .context/billing/billing.md). Unset: billing is off.
+  BILLING_PROVIDER: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,39}$/, 'a provider key: lower-case letters, digits, _ and -')
+    .optional()
+    .describe(
+      'The payment provider: "stripe", or the key of a provider the app registers in ' +
+        'lib/app/billing.ts. Unset: billing is off. Applies only at TENANCY_MODE=multi.'
+    ),
+  STRIPE_SECRET_KEY: z
+    .string()
+    .regex(/^(sk|rk)_(test|live)_/, 'a Stripe secret or restricted key: sk_test_..., sk_live_...')
+    .optional()
+    .describe(
+      'Stripe secret key (sk_test_... or sk_live_...). Required when BILLING_PROVIDER=stripe.'
+    ),
+  STRIPE_WEBHOOK_SECRET: z
+    .string()
+    .regex(/^whsec_/, "the webhook endpoint's signing secret: whsec_...")
+    .optional()
+    .describe(
+      "The Stripe webhook endpoint's signing secret (whsec_...). Required when BILLING_PROVIDER=stripe."
+    ),
+
   // Email (optional for Phase 1, required in Phase 3)
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().email().optional(),
@@ -148,6 +172,22 @@ const serverEnvSchema = z.object({
         'scope every operation to the org the request entered and refuse one that entered none; it is ' +
         'correct only with the RLS policies enabled (npm run db:tenancy:enable) and the app connecting as a ' +
         'NOBYPASSRLS role — see .context/architecture/multi-tenancy-design.md.'
+    ),
+
+  // Org subdomains (see .context/tenancy/domains.md). Unset: host routing is off.
+  ORG_SUBDOMAINS_PARENT: z
+    .string()
+    .max(253)
+    .regex(
+      /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/,
+      'a bare domain name such as example.com: no scheme, port, path or wildcard'
+    )
+    .optional()
+    .describe(
+      'The domain org subdomains sit under ("example.com" routes acme.example.com to the org ' +
+        'holding "acme"). Unset: no host names an org and every request is handled as before. ' +
+        'Applies only at TENANCY_MODE=multi. Needs a wildcard DNS record and certificate for ' +
+        '*.<parent>; see .context/tenancy/domains.md.'
     ),
 
   // Capability authorization model (see lib/orchestration/capabilities/dispatcher.ts)
@@ -358,6 +398,53 @@ function checkSealedSecretKeyring(
   return errors;
 }
 
+/**
+ * The org-subdomain parent must have a dot, and the install host must be the
+ * parent or a host under it (§140 t-1139). With `ORG_SUBDOMAINS_PARENT` set, the session cookie is set on the
+ * parent at sign-in, which happens on the install host only. A browser
+ * refuses a cookie for a domain the host is not under, so with the install
+ * elsewhere nobody could stay signed in on an org host. That would show up
+ * only once someone tried it, so it is refused at boot instead.
+ *
+ * Checked beside the schema rather than as a refinement, for the reasons
+ * given on {@link checkSealedSecretKeyring}.
+ */
+export function checkOrgSubdomainsParent(
+  values: Record<string, string | undefined>
+): Record<string, string[]> {
+  const parent = values.ORG_SUBDOMAINS_PARENT?.trim().toLowerCase();
+  // At single the parent does nothing (hostRoutingConfig()), so a leftover
+  // value is no reason to refuse to start.
+  if (!parent || values.TENANCY_MODE !== 'multi') return {};
+  // Browsers refuse a cookie whose Domain is a single label, `localhost`
+  // included: sign-in answers 200 and stores no session, on any host.
+  if (!parent.includes('.')) {
+    return {
+      ORG_SUBDOMAINS_PARENT: [
+        `${parent} is a single label, and browsers refuse a session cookie set on one, so ` +
+          'nobody could stay signed in. Use a name with a dot: locally, sunrise.localhost with ' +
+          'BETTER_AUTH_URL=http://app.sunrise.localhost:3000. See .context/tenancy/domains.md.',
+      ],
+    };
+  }
+  if (!values.BETTER_AUTH_URL) return {};
+  let installHost: string;
+  try {
+    // Without a trailing dot, as hostRoutingConfig() reads it.
+    installHost = new URL(values.BETTER_AUTH_URL).hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return {};
+  }
+  if (installHost === parent || installHost.endsWith(`.${parent}`)) return {};
+  return {
+    ORG_SUBDOMAINS_PARENT: [
+      `The install host (${installHost}, from BETTER_AUTH_URL) must be ${parent} or a host under ` +
+        'it, because the session cookie is set on the parent domain at sign-in. See ' +
+        '.context/tenancy/domains.md, "Sign in once".',
+    ],
+  };
+}
+
 // Check if we're running in a browser
 /**
  * Drop blank `NEXT_PUBLIC_*` values, so "set but empty" means "unset" (#662).
@@ -429,12 +516,21 @@ const parsed = isBrowser
 
 // Server-only: the browser never sees the keyring's variables.
 const keyringErrors = isBrowser ? {} : checkSealedSecretKeyring(process.env);
+const subdomainErrors = isBrowser ? {} : checkOrgSubdomainsParent(process.env);
 
-if (!parsed.success || Object.keys(keyringErrors).length > 0) {
+if (
+  !parsed.success ||
+  Object.keys(keyringErrors).length > 0 ||
+  Object.keys(subdomainErrors).length > 0
+) {
   const fieldErrors: Record<string, string[] | undefined> = {
     ...(parsed.success ? {} : parsed.error.flatten().fieldErrors),
     ...keyringErrors,
   };
+  // A parent the schema already refused is left to the schema's message.
+  for (const [key, messages] of Object.entries(subdomainErrors)) {
+    fieldErrors[key] ??= messages;
+  }
   // eslint-disable-next-line no-console -- Startup logging before logger is initialized
   console.error('❌ Invalid environment variables:');
   // eslint-disable-next-line no-console -- Startup logging before logger is initialized

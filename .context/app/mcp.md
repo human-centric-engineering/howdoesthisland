@@ -165,8 +165,9 @@ keeps which placeholders were answered, never the answers. Its result preview is
 call's params to `McpAuditLog`, an install-wide table that platform admins read
 and that no workspace's erasure reaches. A `tools/call`'s `arguments` are now
 withheld there unless the tool's capability declares no personal data
-(`toolArgumentsAuditable`, `WITHHELD_TOOL_ARGUMENTS`). That is a change we carry
-in core (ledger row 31), filed as sunrise#1349.
+(`toolArgumentsAuditable`, `WITHHELD_TOOL_ARGUMENTS`), judged on the slug the
+call ran. Sunrise has done this since 0.22.0 (sunrise#1349, which we carried
+until then).
 
 ## Who can make a key
 
@@ -200,7 +201,7 @@ routes do (`lib/app/workspaces/mcp-keys-access.ts`): someone acting in another
 workspace is refused, and so is an API key. A platform admin under a support
 grant can list and revoke but not make one (`orgForMint` refuses a support
 session): the key would outlive the session and act as someone who is not a
-member, which MCP authentication refuses (row 34). Making and
+member, which MCP authentication refuses. Making and
 revoking write `mcp_api_key.create` and `mcp_api_key.update` to the admin
 audit log, as core's routes do.
 
@@ -216,26 +217,36 @@ workspace key and spend outside CopyCredits ([`credits.md`](./credits.md#paths-t
 
 A key acts as its creator, and removing them from the workspace does not revoke
 it: only erasure touches the key, by nulling `createdBy`. Two checks, at two
-layers, make it stop working:
+layers, make it stop working, and the first also stops it when its creator
+could no longer make it:
 
-- **At authentication, for every MCP call.** `authenticateMcpRequest`
-  (`lib/orchestration/mcp/auth.ts`) refuses a key whose creator is not a member
-  of the key's workspace, or who has gone, with the transport's `401`. That
+- **At authentication, for every MCP call.** Core's `authenticateMcpRequest`
+  (`lib/orchestration/mcp/auth.ts`, Sunrise 0.22.0) refuses, with the
+  transport's `401`, a key whose creator has gone, is not a member of the key's
+  workspace, or could no longer mint it there (`mcpKeyUserStanding`). That
   covers core's tools and resources too, and a workflow the key starts with
   `run_workflow`, which no tool can tell apart from a member's. It is read per
-  request, as an `sk_` key's owner is (`enterApiKeyOrg`), so it covers keys made
-  before t-96, and the key works again if its creator is added back. Skipped for
-  the install org at `single`, exactly where `enterApiKeyOrg` skips it. This is
-  an edit to core that we carry (divergence row 34, sunrise#1358) until
-  Sunrise answers it.
+  request, so the key works again once its creator's standing is restored. We
+  carried the membership half as an edit to core (sunrise#1358) until then.
+
+  "Could mint" is asked of the authorization policy as if for core's admin
+  mint route, which our policy keeps to platform admins. So
+  `lib/app/authorization.ts` answers that one question (the `mcp-key` source,
+  no resource, the `org` tier, no switch) with Sunrise's default rule: the
+  workspace's `OWNER` or `ADMIN`, who are the people our own mint route
+  admits. Tested in `tests/unit/lib/app/authorization.mcp-key-standing.test.ts`.
+  It recognises the question by its shape, which is fragile; sunrise#1403 asks
+  Sunrise for a way to say what "could mint" means in a fork.
+
 - **In each of our tools, with a code an assistant can read.** The spending
   tools check every caller (`run/spender.ts`). The four that do not spend check
-  an MCP call's creator (`run/caller.ts`) and answer `KEY_HAS_NO_OWNER`. While
-  row 34 stands, authentication refuses such a key first. The tool check is ours
-  and stays when row 34 is retired, whatever shape Sunrise's own fix takes.
+  an MCP call's creator (`run/caller.ts`) and answer `KEY_HAS_NO_OWNER`.
+  Authentication refuses such a key first; the tool check stays as the
+  backstop with a readable code.
 
-A member whose role changes keeps a working key: any member may read the
-workspace's reviews and spend its credits, as over the API. Revoking a departed
+A creator whose role drops to `MEMBER` loses their keys (Sunrise 0.22.0,
+t-1132): a `MEMBER` cannot make a key, so cannot keep using one. Making them
+an `OWNER` or `ADMIN` again restores the keys. Revoking a departed
 member's keys on settings (where the list shows each key's creator) is still
 worth doing, so they stop showing as live.
 
