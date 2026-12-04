@@ -43,11 +43,12 @@ describe('sitemap', () => {
 
     // FORK (HowDoesThisLand): our scaffold is filled (t-132), so Sunrise's
     // pages are pinned to come first and ours, as the seam gives them, after.
-    // Ledger: .context/app/platform-divergences.md row 11.
+    // This pins the order only; which paths the seam gives is pinned in
+    // tests/unit/lib/app/defaults.test.ts. Ledger: .context/app/platform-divergences.md row 11.
     const ours = (await appSitemapEntries()).map((e) => `${BASE}${e.path}`);
     expect(ours.length).toBeGreaterThan(0);
     expect(entries.map((e) => e.url)).toEqual([...CORE_URLS, ...ours]);
-    expect(logger.error).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the empty scaffold must not log a failure
+    expect(logger.error).not.toHaveBeenCalled(); // test-review:accept no_arg_called — FORK: the scaffold as we fill it must not log a failure
   });
 
   it('appends the app’s pages after Sunrise’s, on this site’s URL', async () => {

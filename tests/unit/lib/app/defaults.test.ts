@@ -56,6 +56,7 @@ import { appDisallowedPaths } from '@/lib/app/robots';
 import { appSitemapEntries } from '@/lib/app/sitemap';
 // FORK (HowDoesThisLand): the explainer's chapters, for the sitemap pin. Ledger row 2.
 import { CHAPTERS } from '@/lib/app/explainer/chapters';
+import { isQuickScanEnabled } from '@/lib/app/quick-scan/switch';
 import { appCredentialPaths } from '@/lib/app/credential-paths';
 import { appEnvSchema } from '@/lib/app/env';
 import { footerCopyright } from '@/lib/app/footer';
@@ -747,7 +748,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         '/model',
         ...CHAPTERS.map((c) => `/model/${c.slug}`),
         '/model/sources',
-        '/quick-scan',
+        // Follows the live switch, as the seam does: on unless set false.
+        ...(isQuickScanEnabled() ? ['/quick-scan'] : []),
         '/example-review',
       ]),
   },

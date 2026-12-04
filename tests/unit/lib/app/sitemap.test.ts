@@ -66,9 +66,9 @@ describe('the sitemap Sunrise serves', () => {
     const urls = (await sitemap()).map((e) => e.url);
     expect(urls).toContain('https://howdoesthisland.example/developers');
     expect(urls).toContain('https://howdoesthisland.example/example-review');
-    expect(urls.indexOf('https://howdoesthisland.example/developers')).toBeGreaterThan(
-      urls.indexOf('https://howdoesthisland.example/terms')
-    );
+    const terms = urls.indexOf('https://howdoesthisland.example/terms');
+    expect(terms).toBeGreaterThanOrEqual(0);
+    expect(urls.indexOf('https://howdoesthisland.example/developers')).toBeGreaterThan(terms);
   });
 
   it('falls back to localhost when no address is set', async () => {
