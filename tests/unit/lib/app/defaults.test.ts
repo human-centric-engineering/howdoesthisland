@@ -54,6 +54,8 @@ import { appAgentFields } from '@/lib/app/agent-fields';
 import { appProtectedRoutes } from '@/lib/app/protected-routes';
 import { appDisallowedPaths } from '@/lib/app/robots';
 import { appSitemapEntries } from '@/lib/app/sitemap';
+// FORK (HowDoesThisLand): the explainer's chapters, for the sitemap pin. Ledger row 2.
+import { CHAPTERS } from '@/lib/app/explainer/chapters';
 import { appCredentialPaths } from '@/lib/app/credential-paths';
 import { appEnvSchema } from '@/lib/app/env';
 import { footerCopyright } from '@/lib/app/footer';
@@ -736,7 +738,18 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   {
     seam: 'lib/app/sitemap.ts',
     risk: 'a stray entry would list pages that do not exist in every install’s sitemap',
-    assert: async () => expect(await appSitemapEntries()).toEqual([]),
+    // FORK (HowDoesThisLand): pinned to our public pages, which t-132 moved
+    // here from app/sitemap.ts (tested in tests/unit/lib/app/sitemap.test.ts).
+    // Ledger: .context/app/platform-divergences.md row 2.
+    assert: async () =>
+      expect((await appSitemapEntries()).map((e) => e.path)).toEqual([
+        '/developers',
+        '/model',
+        ...CHAPTERS.map((c) => `/model/${c.slug}`),
+        '/model/sources',
+        '/quick-scan',
+        '/example-review',
+      ]),
   },
   {
     seam: 'lib/app/protected-routes.ts',
@@ -841,8 +854,14 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // .context/app/platform-divergences.md row 2.
       expect(getErasureCleanupHooks().map((hook) => hook.name)).toEqual(['app.feedback-scrub']);
       // The same init declares stale writers and scrubbed columns too.
-      expect(getAppStaleWriters()).toEqual([]);
-      expect(getAppScrubbedColumns()).toEqual([]);
+      // FORK (HowDoesThisLand): pinned to the feedback report's scrubbed
+      // columns and its three writers (t-132, tested in the same file).
+      expect(getAppStaleWriters().map((w) => w.file)).toEqual([
+        'lib/app/feedback/reports.ts',
+        'lib/app/feedback/admin.ts',
+        'lib/app/feedback/erasure.ts',
+      ]);
+      expect(getAppScrubbedColumns().map((m) => m.model)).toEqual(['FeedbackReport']);
     },
   },
   {

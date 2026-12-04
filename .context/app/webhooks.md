@@ -81,7 +81,7 @@ The rules, each refused with 400 `VALIDATION_ERROR` unless it says otherwise:
 - `url` starts `https://` and is a public address (`isSafeProviderUrl`), since
   the server posts to it. That check reads the address as text, so each delivery
   is also pinned to a checked address when it connects
-  (`withOutboundDispatcher` in core's `postHook`, ledger row 37). A name whose DNS
+  (`withOutboundDispatcher` in core's `postHook`, Sunrise's since 0.22.0). A name whose DNS
   answer is private is refused. Its `lastError` then reads the same as a name that
   does not exist, so the deliveries list maps nothing of the operator's network.
 - `headers`: at most 10, valid names, values of printable Latin-1 with no line
@@ -119,8 +119,8 @@ admins only, including the one that rotates a secret, so the workspace's routes
 query names the workspace and the app's event types, so a hook a platform admin
 made in the same org for a core event is never listed, changed or deleted here.
 Core's `loadHooks` also names the org when it reads hooks to send to, rather
-than leaving it to row isolation alone, and so does its retry pass (ledger row
-37), so at `multi` without the policies enabled one workspace's events still
+than leaving it to row isolation alone, and so does its retry pass (carried
+here from t-99, Sunrise's own since 0.23.0, sunrise#1404), so at `multi` without the policies enabled one workspace's events still
 reach only its own hooks, and its retries are still pinned.
 
 ## The settings page
