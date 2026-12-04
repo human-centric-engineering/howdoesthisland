@@ -223,7 +223,7 @@ hand as copy. They never read the model.
 - **The pages** (`components/app/model/explainer-pages.tsx`) are guided reading: each
   chapter top to bottom, entries opening in place, sources in a popover. All of it is
   server-rendered, folded detail included, with a title, description and canonical URL
-  per page, and every page in the sitemap (ledger row 25).
+  per page, and every page in the sitemap (`lib/app/sitemap.ts`).
 - The culture review is left out while its switch is off in production.
 - `/about` is the product's rationale and the lineage of the idea, in
   `components/app/marketing/about-page.tsx` (ledger row 27).

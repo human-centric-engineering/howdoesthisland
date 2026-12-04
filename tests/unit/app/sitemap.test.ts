@@ -21,6 +21,8 @@ vi.mock('@/lib/app/sitemap', async (importOriginal) => {
 });
 
 import sitemap from '@/app/sitemap';
+// FORK (HowDoesThisLand): the filled seam, for the as-shipped pin. Ledger row 11.
+import { appSitemapEntries } from '@/lib/app/sitemap';
 import { logger } from '@/lib/logging';
 
 const BASE = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -39,7 +41,12 @@ describe('sitemap', () => {
   it('lists exactly Sunrise’s public pages with the scaffold as it ships', async () => {
     const entries = await sitemap();
 
-    expect(entries.map((e) => e.url)).toEqual(CORE_URLS);
+    // FORK (HowDoesThisLand): our scaffold is filled (t-132), so Sunrise's
+    // pages are pinned to come first and ours, as the seam gives them, after.
+    // Ledger: .context/app/platform-divergences.md row 11.
+    const ours = (await appSitemapEntries()).map((e) => `${BASE}${e.path}`);
+    expect(ours.length).toBeGreaterThan(0);
+    expect(entries.map((e) => e.url)).toEqual([...CORE_URLS, ...ours]);
     expect(logger.error).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the empty scaffold must not log a failure
   });
 
