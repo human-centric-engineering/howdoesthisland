@@ -1,7 +1,8 @@
 /**
  * Tests: core's event-hook sender pins a customer org's delivery to a checked
- * address, and says nothing of where a refused name points (t-99, ledger
- * row 37, the FORK edit in `lib/orchestration/hooks/registry.ts` `postHook`).
+ * address, and says nothing of where a refused name points (t-99; carried as
+ * a FORK edit to `lib/orchestration/hooks/registry.ts` `postHook` until
+ * Sunrise 0.22.0 shipped the pin, and the org scoping until 0.23.0).
  *
  * Until t-99 only platform admins chose a hook's URL. A workspace owner can
  * now, and the URL guards read the URL's text, not where it resolves, so a

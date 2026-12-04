@@ -1,52 +1,62 @@
 import type { MetadataRoute } from 'next';
-// FORK (HowDoesThisLand, t-63): the model explainer's chapters. Ledger row 25.
-import { CHAPTERS } from '@/lib/app/explainer/chapters';
-// FORK (HowDoesThisLand, t-68): the quick-scan switch. Ledger row 25.
-import { isQuickScanEnabled } from '@/lib/app/quick-scan/switch';
+import { appSitemapEntries } from '@/lib/app/sitemap';
+import { logger } from '@/lib/logging';
 
 /**
  * Sitemap Configuration
  *
  * Generates a sitemap for search engine discovery.
- * Lists all public pages with their last modified dates and change frequencies.
+ * Lists all public pages with their last modified dates and change frequencies,
+ * then the app's own pages from `lib/app/sitemap.ts` (#683).
  *
  * @see https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap
  *
  * Phase 3.5: Landing Page & Marketing
  */
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
-  // Public pages - add new public pages here
+  // Sunrise's public pages. An app adds its own in lib/app/sitemap.ts.
   const publicPages = [
     { path: '', priority: 1.0, changeFrequency: 'weekly' as const },
     { path: '/about', priority: 0.8, changeFrequency: 'monthly' as const },
     { path: '/contact', priority: 0.8, changeFrequency: 'monthly' as const },
-    // FORK (HowDoesThisLand, t-62): the developer docs. Ledger: .context/app/platform-divergences.md row 25.
-    { path: '/developers', priority: 0.7, changeFrequency: 'weekly' as const },
-    // FORK (HowDoesThisLand, t-63): how a review works, its chapters and its sources. Ledger row 25.
-    { path: '/model', priority: 0.8, changeFrequency: 'monthly' as const },
-    ...CHAPTERS.map((c) => ({
-      path: `/model/${c.slug}`,
-      priority: 0.7,
-      changeFrequency: 'monthly' as const,
-    })),
-    { path: '/model/sources', priority: 0.5, changeFrequency: 'monthly' as const },
-    // FORK (HowDoesThisLand, t-68): the free quick scan, while its switch is on. Ledger row 25.
-    // The sitemap is generated at build, so it follows the switch as deployed.
-    ...(isQuickScanEnabled()
-      ? [{ path: '/quick-scan', priority: 0.8, changeFrequency: 'monthly' as const }]
-      : []),
-    // FORK (HowDoesThisLand, t-69): the worked example. Ledger row 25.
-    { path: '/example-review', priority: 0.8, changeFrequency: 'monthly' as const },
     { path: '/privacy', priority: 0.3, changeFrequency: 'yearly' as const },
     { path: '/terms', priority: 0.3, changeFrequency: 'yearly' as const },
   ];
 
-  return publicPages.map((page) => ({
+  const core: MetadataRoute.Sitemap = publicPages.map((page) => ({
     url: `${baseUrl}${page.path}`,
     lastModified: new Date(),
     changeFrequency: page.changeFrequency,
     priority: page.priority,
   }));
+
+  // Fails soft: a contributor that throws (a database read, usually) loses
+  // the app's entries, never Sunrise's pages.
+  let appEntries: Awaited<ReturnType<typeof appSitemapEntries>> = [];
+  try {
+    appEntries = await appSitemapEntries();
+  } catch (error) {
+    logger.error('sitemap: the app’s entries failed and were left out', error);
+  }
+
+  // Compared without a trailing slash, so `/` repeats the homepage (listed
+  // as the bare base URL) and `/about/` repeats `/about`.
+  const key = (url: string) => url.replace(/\/$/, '');
+  const listed = new Set(core.map((entry) => key(entry.url)));
+  const app: MetadataRoute.Sitemap = [];
+  for (const entry of appEntries) {
+    const url = `${baseUrl}${entry.path}`;
+    if (!entry.path.startsWith('/') || listed.has(key(url))) continue;
+    listed.add(key(url));
+    app.push({
+      url,
+      ...(entry.lastModified !== undefined ? { lastModified: entry.lastModified } : {}),
+      ...(entry.changeFrequency !== undefined ? { changeFrequency: entry.changeFrequency } : {}),
+      ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
+    });
+  }
+
+  return [...core, ...app];
 }

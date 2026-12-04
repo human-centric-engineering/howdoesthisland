@@ -52,9 +52,15 @@ import { initAppGuardFloorContributors } from '@/lib/app/guard-floor-contributor
 import { initAppGuardEventContributors } from '@/lib/app/guard-event-contributors';
 import { appAgentFields } from '@/lib/app/agent-fields';
 import { appProtectedRoutes } from '@/lib/app/protected-routes';
+import { appDisallowedPaths } from '@/lib/app/robots';
+import { appSitemapEntries } from '@/lib/app/sitemap';
+// FORK (HowDoesThisLand): the explainer's chapters, for the sitemap pin. Ledger row 2.
+import { CHAPTERS } from '@/lib/app/explainer/chapters';
+import { isQuickScanEnabled } from '@/lib/app/quick-scan/switch';
 import { appCredentialPaths } from '@/lib/app/credential-paths';
 import { appEnvSchema } from '@/lib/app/env';
 import { footerCopyright } from '@/lib/app/footer';
+import { appAdminBanners } from '@/lib/app/admin-banners';
 import { appSegmentLabels } from '@/lib/app/admin-breadcrumbs';
 import { appConfigHealthChecks } from '@/lib/app/config-health';
 import { APP_API_KEY_SCOPES } from '@/lib/app/api-key-scopes';
@@ -93,6 +99,7 @@ import { __resetSealedStoresForTests, getSealedStoreNames } from '@/lib/security
 import { CORE_SEALED_STORES } from '@/lib/security/core-sealed-stores';
 import {
   getAppStaleWriters,
+  getAppScrubbedColumns,
   getErasureCleanupHooks,
   __resetErasureCleanupHooksForTests,
 } from '@/lib/privacy/erasure-hooks';
@@ -101,7 +108,11 @@ import {
   hasProviderEligibilityResolver,
   resolveEligibleProviders,
 } from '@/lib/orchestration/llm/provider-eligibility';
-import { getRegisteredNavSections, __resetNavRegistryForTests } from '@/lib/admin-nav/registry';
+import {
+  getNavArrangement,
+  getRegisteredNavSections,
+  __resetNavRegistryForTests,
+} from '@/lib/admin-nav/registry';
 import {
   listAppMcpResourceTypes,
   listAllowedMcpResourceUriSchemes,
@@ -363,7 +374,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/admin-nav.ts',
-    risk: 'a stray section would appear in every install’s admin sidebar',
+    risk: 'a stray section would appear in every install’s admin sidebar, and a stray arrangement would regroup it',
     // FORK (HowDoesThisLand): pinned to our one section: the Frameworks page
     // (t-38), the CopyCredits page (t-57), the review codes page (t-59), the
     // feedback inbox (t-117) and Insights (t-123).
@@ -384,6 +395,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
           ],
         ],
       ]);
+      expect(getNavArrangement()).toBeNull();
       __resetNavRegistryForTests();
     },
   },
@@ -470,6 +482,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     // FORK (HowDoesThisLand): pinned to our attribution line.
     // Ledger: .context/app/platform-divergences.md row 2.
     assert: () => expect(footerCopyright).toBe('© HowDoesThisLand · The art of changing minds'),
+  },
+  {
+    seam: 'lib/app/admin-banners.ts',
+    risk: 'a stray banner would draw a strip across every admin page on every install, and run its reads on every full load',
+    assert: () => expect(appAdminBanners).toEqual([]),
   },
   {
     seam: 'lib/app/emails.ts',
@@ -715,6 +732,28 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     assert: () => expect(appAgentFields).toEqual([]),
   },
   {
+    seam: 'lib/app/robots.ts',
+    risk: 'a stray path would hide pages from search engines on every install',
+    assert: () => expect(appDisallowedPaths).toEqual([]),
+  },
+  {
+    seam: 'lib/app/sitemap.ts',
+    risk: 'a stray entry would list pages that do not exist in every install’s sitemap',
+    // FORK (HowDoesThisLand): pinned to our public pages, which t-132 moved
+    // here from app/sitemap.ts (tested in tests/unit/lib/app/sitemap.test.ts).
+    // Ledger: .context/app/platform-divergences.md row 2.
+    assert: async () =>
+      expect((await appSitemapEntries()).map((e) => e.path)).toEqual([
+        '/developers',
+        '/model',
+        ...CHAPTERS.map((c) => `/model/${c.slug}`),
+        '/model/sources',
+        // Follows the live switch, as the seam does: on unless set false.
+        ...(isQuickScanEnabled() ? ['/quick-scan'] : []),
+        '/example-review',
+      ]),
+  },
+  {
     seam: 'lib/app/protected-routes.ts',
     risk: 'a stray path would put a public route behind auth on every install',
     // FORK (HowDoesThisLand): pinned to /home, the signed-in landing, and
@@ -816,8 +855,15 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // (t-114, tested in tests/unit/lib/app/erasure.test.ts). Ledger:
       // .context/app/platform-divergences.md row 2.
       expect(getErasureCleanupHooks().map((hook) => hook.name)).toEqual(['app.feedback-scrub']);
-      // The same init declares stale writers too.
-      expect(getAppStaleWriters()).toEqual([]);
+      // The same init declares stale writers and scrubbed columns too.
+      // FORK (HowDoesThisLand): pinned to the feedback report's scrubbed
+      // columns and its three writers (t-132, tested in the same file).
+      expect(getAppStaleWriters().map((w) => w.file)).toEqual([
+        'lib/app/feedback/reports.ts',
+        'lib/app/feedback/admin.ts',
+        'lib/app/feedback/erasure.ts',
+      ]);
+      expect(getAppScrubbedColumns().map((m) => m.model)).toEqual(['FeedbackReport']);
     },
   },
   {

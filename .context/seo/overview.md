@@ -6,43 +6,19 @@ Sunrise includes SEO configuration for search engine optimization, including dyn
 
 ## Files
 
-| File             | Purpose                                |
-| ---------------- | -------------------------------------- |
-| `app/robots.ts`  | Robots.txt configuration               |
-| `app/sitemap.ts` | Dynamic sitemap generation             |
-| Page `metadata`  | Per-page title, description, OG images |
+| File                 | Purpose                                         |
+| -------------------- | ----------------------------------------------- |
+| `app/robots.ts`      | Robots.txt configuration                        |
+| `app/sitemap.ts`     | Dynamic sitemap generation                      |
+| `lib/app/robots.ts`  | The app's own `Disallow` paths (ships empty)    |
+| `lib/app/sitemap.ts` | The app's own sitemap pages, async (ships `[]`) |
+| Page `metadata`      | Per-page title, description, OG images          |
 
 ## Robots.txt
 
-The `app/robots.ts` file controls crawler access:
+`app/robots.ts` allows every crawler on `/`, disallows Sunrise's own paths (`CORE_DISALLOWED_PATHS` in `lib/seo/robots.ts`), then the app's, and points at the sitemap.
 
-```typescript
-// app/robots.ts
-export default function robots(): MetadataRoute.Robots {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-
-  return {
-    rules: [
-      {
-        userAgent: '*',
-        allow: '/',
-        disallow: [
-          '/api/',
-          '/admin/',
-          '/dashboard/',
-          '/settings/',
-          '/profile/',
-          '/login',
-          '/signup',
-        ],
-      },
-    ],
-    sitemap: `${baseUrl}/sitemap.xml`,
-  };
-}
-```
-
-**Blocked paths:**
+**Sunrise's blocked paths:**
 
 - `/api/` - All API routes
 - `/admin/` - Admin panel pages
@@ -51,43 +27,44 @@ export default function robots(): MetadataRoute.Robots {
 
 > **Note:** Transactional pages like `/verify-email` and `/accept-invite` fall under the `(auth)` route group. While not explicitly listed, they are effectively blocked as non-public pages that search engines shouldn't index.
 
-## Sitemap
+### The app's own paths — `lib/app/robots.ts`
 
-The `app/sitemap.ts` dynamically generates the sitemap:
+An app lists paths crawlers must not visit in `appDisallowedPaths` (ships `[]`), for example a private share link:
 
 ```typescript
-// app/sitemap.ts
-export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+// lib/app/robots.ts
+export const appDisallowedPaths: string[] = ['/s/'];
+```
 
-  const publicPages = [
-    { path: '', priority: 1.0, changeFrequency: 'weekly' as const },
-    { path: '/about', priority: 0.8, changeFrequency: 'monthly' as const },
-    { path: '/contact', priority: 0.8, changeFrequency: 'monthly' as const },
-    { path: '/privacy', priority: 0.3, changeFrequency: 'yearly' as const },
-    { path: '/terms', priority: 0.3, changeFrequency: 'yearly' as const },
-  ];
+They are added after Sunrise's by `appDisallowedPathsToUse()`, which drops an entry that is not a `/`-prefixed path, has whitespace, or is `/` alone (which would block the whole site), and one already listed. Trailing slashes are kept: robots.txt reads a path as a prefix, so `/s/` blocks `/s/abc` but not `/s`, while `/s` also blocks `/search`.
 
-  return publicPages.map((page) => ({
-    url: `${baseUrl}${page.path}`,
-    lastModified: new Date(),
-    changeFrequency: page.changeFrequency,
-    priority: page.priority,
-  }));
+`Disallow` keeps a well-behaved crawler out. It does not hide or protect a page: anything private still needs its own auth.
+
+## Sitemap
+
+`app/sitemap.ts` is `async`. It lists Sunrise's public pages, then awaits the app's.
+
+| Path       | Priority | Change frequency |
+| ---------- | -------- | ---------------- |
+| `/`        | 1.0      | weekly           |
+| `/about`   | 0.8      | monthly          |
+| `/contact` | 0.8      | monthly          |
+| `/privacy` | 0.3      | yearly           |
+| `/terms`   | 0.3      | yearly           |
+
+### The app's own pages — `lib/app/sitemap.ts`
+
+An app adds its public pages from `appSitemapEntries()` (ships returning `[]`). It is awaited, so it may read the database:
+
+```typescript
+// lib/app/sitemap.ts
+export async function appSitemapEntries(): Promise<AppSitemapEntry[]> {
+  const rooms = await prisma.labRoom.findMany({ where: { published: true } });
+  return rooms.map((r) => ({ path: `/possibilities/${r.ref}`, lastModified: r.updatedAt }));
 }
 ```
 
-### Adding New Pages to Sitemap
-
-When adding new public pages, add them to the `publicPages` array:
-
-```typescript
-const publicPages = [
-  // ... existing pages
-  { path: '/pricing', priority: 0.9, changeFrequency: 'monthly' as const },
-  { path: '/features', priority: 0.8, changeFrequency: 'monthly' as const },
-];
-```
+Each entry is `{ path, lastModified?, changeFrequency?, priority? }` (`AppSitemapEntry` in `lib/seo/sitemap-entry.ts`); the site's URL is prefixed. An entry whose `path` does not start with `/`, or whose URL is already listed, is dropped. **It fails soft**: if it throws or rejects, the error is logged and the sitemap still lists Sunrise's pages without the app's.
 
 **Priority Guidelines:**
 
@@ -254,7 +231,20 @@ export const metadata: Metadata = {
 
 ## Environment Configuration
 
-The `NEXT_PUBLIC_APP_URL` environment variable is used for absolute URLs in sitemap and metadata:
+The `NEXT_PUBLIC_APP_URL` environment variable is used for absolute URLs in the
+sitemap (`app/sitemap.ts`) and as the root metadata's `metadataBase`
+(`app/layout.tsx`, via `resolveMetadataBase()` in `lib/seo/metadata-base.ts`).
+Next resolves relative metadata URLs against it, so an `og:image` of
+`/og.png`, or an `app/opengraph-image` file, unfurls against the live site
+rather than localhost. Unset or blank, the metadata leaves `metadataBase` to
+Next (the deployment's URL on Vercel, localhost elsewhere), and the sitemap
+uses `http://localhost:3000`; a value that is set but is not a URL fails the
+build. Because it is a `NEXT_PUBLIC_` variable it is fixed at build time, so a
+Vercel preview built with production's URL shows production's image, and a
+page served on an org's subdomain or custom domain (§140) resolves against the
+install's URL, not its own. To use another base, set `metadataBase` in
+`brandRootMetadata` (`app/brand-root.ts`): it is read first, so the app URL is
+then not used at all.
 
 ```bash
 # .env.local

@@ -16,6 +16,7 @@ vi.mock('@/lib/app/erasure', (importOriginal) => importOriginal());
 import { feedbackErasureHook } from '@/lib/app/feedback/erasure';
 import {
   __resetErasureCleanupHooksForTests,
+  getAppScrubbedColumns,
   getAppStaleWriters,
   getErasureCleanupHooks,
 } from '@/lib/privacy/erasure-hooks';
@@ -31,9 +32,23 @@ describe('initAppErasureHooks', () => {
     expect(hooks[0]?.cleanupExternal).toBeUndefined();
   });
 
-  it('declares no stale writer: only the create path writes what the scrub rewrites', () => {
+  it('declares the columns the scrub rewrites, and every other writer of them (t-132)', () => {
     __resetErasureCleanupHooksForTests();
+    getErasureCleanupHooks();
 
-    expect(getAppStaleWriters()).toEqual([]);
+    expect(getAppScrubbedColumns()).toEqual([
+      {
+        model: 'FeedbackReport',
+        table: 'app_feedback_report',
+        columns: ['message', 'summary', 'statusNote', 'calibrationNote'],
+      },
+    ]);
+    expect(
+      getAppStaleWriters().map(({ file, model, anchor }) => ({ file, model, anchor }))
+    ).toEqual([
+      { file: 'lib/app/feedback/reports.ts', model: 'FeedbackReport', anchor: 'intent' },
+      { file: 'lib/app/feedback/admin.ts', model: 'FeedbackReport', anchor: 'version' },
+      { file: 'lib/app/feedback/erasure.ts', model: 'FeedbackReport', anchor: 'erasure' },
+    ]);
   });
 });

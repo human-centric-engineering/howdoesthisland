@@ -16,6 +16,317 @@ release process.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-04
+
+> **Alpha release.** Thirty-first tagged Sunrise release. **MINOR bump**: new
+> fork seams, new public API, one migration and one changed signature. Most of
+> it lets an app change a core page without editing a core file:
+>
+> - **The admin console:** regroup the sidebar, core's pages included, and
+>   leave out core pages the app has replaced; add a banner to every admin
+>   page. The sidebar also remembers being collapsed, gains a phone layout,
+>   and has a Go to filter.
+> - **Search engines:** keep the app's pages out of `robots.txt` and add its
+>   own to the sitemap.
+> - **The footer's attribution line** can carry a link.
+> - **Erasure:** a fork declares the columns its own erasure hook scrubs, and
+>   the stale-writer test holds their writers to account as it does
+>   Sunrise's.
+> - **An org's admin can list and withdraw** their org's pending invitations.
+> - **Seeds publish workflows through the version service**, and a reseed no
+>   longer adds a version when nothing changed.
+>
+> Fixes worth knowing about: a server page's call to its own API is
+> rate-limited per visitor, not as the server; an evaluation result keeps
+> the case it was scored against; a webhook subscription delivery whose
+> process died before its first attempt is now sent; one org's event hooks
+> and retries no longer reach another org's; publishing checks each step's
+> settings; an agent step that runs out of tool calls fails instead of
+> passing on empty output; Anthropic models are called under the ids the
+> API accepts; and shared links unfurl against the configured app URL.
+>
+> Measured against `v0.22.1`: 25 PRs merged, no direct commits, 27 issues
+> closed as fixed; the suite is 1,764 files and 37,531 tests.
+>
+> ## What a fork has to do
+>
+> **Run the migration** (`npm run db:migrate:deploy`):
+> `20261203090000_eval_result_scored_case`, which adds a nullable
+> `scoredCase` column to `AiEvaluationCaseResult` and fills it for existing
+> rows where an exact copy exists. Timestamp any migration of your own after
+> `20261203090000`.
+>
+> **Run `npm run db:seed`.** The model-auditor seed and the
+> `tpl-autonomous-research` template changed; the reseed adds no workflow
+> version unless the template did. A seed of your own that writes
+> `AiWorkflowVersion` rows itself should call `publishVersion()` instead.
+>
+> **Run `npm install`.** `package.json` now asks for `dompurify` `^3.5.1`,
+> and the lockfile moves `ws` to 8.23.1 (see Security below). If you resolve a
+> lockfile conflict by keeping your own, run `npm install` after it so the
+> new `dompurify` floor takes effect. No env var changes. Keep your own
+> `version` in `package.json` and the lockfile if you set one.
+>
+> **Three new fork-owned scaffolds** ship empty: `lib/app/admin-banners.ts`,
+> `lib/app/robots.ts` and `lib/app/sitemap.ts`. Take them as they are.
+>
+> **Code a build will catch:** `loadScoredCases()` now takes
+> `(results, runs, datasetWhere)` and keys its answer by result id; a caller
+> passing case ids must pass the result rows and their runs.
+>
+> **Conflicts to expect,** if you edited them:
+>
+> - `app/sitemap.ts` is now `async`. Move your entries into
+>   `appSitemapEntries()` in `lib/app/sitemap.ts`, and your `Disallow` paths
+>   in `app/robots.ts` into `appDisallowedPaths`, then take Sunrise's files.
+> - `app/admin/layout.tsx` and `components/admin/admin-sidebar.tsx` were
+>   changed substantially. A banner you added to the layout belongs in
+>   `appAdminBanners`; a regrouping of the sidebar belongs in
+>   `registerNavArrangement()`. Take Sunrise's versions.
+> - `app/layout.tsx` now sets `metadataBase` from `NEXT_PUBLIC_APP_URL`. Drop
+>   your own `metadataBase` edit, or set it in `brandRootMetadata`.
+> - The footers draw the attribution line through one component. If
+>   `footerCopyright` becomes a list of parts, annotate it `FooterCopyright`.
+>
+> **Changes a build will not catch:**
+>
+> - An `agent_call` step still calling tools at `maxToolIterations` now fails
+>   with `agent_call_tool_loop_cap`. A workflow that relied on the old output
+>   should raise the cap or set an error strategy on the step.
+> - Publish and rollback refuse a step whose settings its executor would
+>   refuse. A stored workflow keeps running its published version, but its
+>   next publish fails until the setting is fixed.
+> - `constraintExists` is now held to `current_schema()` and fails when the
+>   name is on more than one table there. Move such a probe to
+>   `tableConstraintExists`.
+> - If you declare columns with `registerScrubbedColumns()`, the stale-writer
+>   test may name writers of them you have not declared.
+> - A webhook subscription row is written `pending` with a `nextRetryAt`
+>   lease. Code that reads `nextRetryAt` as "failed and will retry" should
+>   check `status` as well. Delivery is at least once, so receivers should
+>   tolerate a repeat.
+> - The admin sidebar adds six strings under `admin.shell` in
+>   `lib/i18n/messages/en.json`. An app shipping another language should
+>   translate them.
+
+### Security
+
+- **Two dependency advisories cleared (t-1194).**
+  `dompurify` 3.4.18 → 3.5.1, now the floor in `package.json`, fixes a `SAFE_FOR_TEMPLATES` bypass where a nested
+  `<form>` lets a template expression reassemble when sanitized output is
+  reparsed ([GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j),
+  high). Sunrise does not set `SAFE_FOR_TEMPLATES`; `dompurify` is used by
+  `lib/security/sanitize.ts` and under `mermaid`. `ws` 8.21.2 → 8.23.1 fixes
+  memory exhaustion through unbounded automatic pong responses
+  ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr),
+  high); it sits under `openai`, `react-email`'s preview server
+  (`socket.io-adapter`) and the test DOMs (`jsdom`, `happy-dom`). `npm audit`
+  reports no vulnerabilities after the update.
+
+### Added
+
+- **The signed self-call IP, for code that checks or makes one (t-1181, #967).**
+  `lib/security/ip.ts` exports `SELF_CALL_IP_HEADER` (`x-sunrise-client-ip`),
+  `signSelfCallIP(ip)` and `verifySelfCallIP(value)`. `serverFetch` and
+  `getClientIP` already use them; an app needs them only to make its own
+  server-to-self call outside `serverFetch`, or to tell a verified self-call
+  from a direct request.
+
+- **An app can leave a core page out of its admin sidebar (t-1179, #1420).**
+  `NavArrangement` in `lib/admin-nav/registry.ts` takes an optional `omit`
+  list of hrefs: core pages the app has replaced with its own. An omitted page
+  is drawn nowhere in the sidebar or its Go to filter, even where a group names
+  it; the page and its routes still open, for whoever could open them before.
+  A page the arrangement neither places nor omits still shows in its own
+  section, and no `omit` leaves the sidebar as it was.
+
+- **A drift probe held to its table (t-1178, #1288).**
+  `tableConstraintExists(table, name, definition?)` in
+  `lib/db/drift-probes.ts` looks a constraint up on its own table in
+  `current_schema()`, and holds it to the exact `pg_get_constraintdef` text
+  (a trailing ` NOT VALID` accepted) or, with `{ contains }`, a substring.
+  Use it for new constraint probes in `lib/app/db-drift.ts`; Sunrise's own
+  CHECK probes now use it with exact definitions.
+- **A fork can declare the columns its own erasure hook scrubs (t-1175,
+  #1384).** `registerScrubbedColumns({ model, table, columns })` in
+  `lib/privacy/erasure-hooks.ts`, called from `initAppErasureHooks()`, with
+  `getAppScrubbedColumns()` to read them. The stale-writer test
+  (`tests/unit/lib/privacy/stale-writers.test.ts`) now scans for writers of
+  those columns beside Sunrise's `SCRUBBED_COLUMNS` and holds each to a
+  `registerStaleWriter()` declaration, and accepts a fork writer of a fork
+  model; a fork whose `scrubInTransaction` rewrites its own columns in place
+  should declare them, and may then see the test name writers it has not
+  declared. Registering a model defined in a Sunrise schema file, or one
+  with no `@@map`, fails the test; registering a model twice (a framework
+  and its leaf) merges the columns.
+- **An org's admin can list and withdraw their org's pending invitations
+  (t-1172, #1414).** `GET /api/v1/orgs/[id]/invitations` lists the org's own
+  unexpired invitations (email, name, `orgRole`, `tiers`, `invitedBy`,
+  `invitedAt`, `expiresAt`); `DELETE /api/v1/orgs/[id]/invitations/[email]`
+  withdraws one and writes an `invitation.withdraw` audit row. Same admission
+  as the members routes, browser session only. Platform invitations into the
+  org are neither listed nor withdrawable here, and an `OWNER` invitation
+  needs owner standing to withdraw. New: `withdrawInvitation()` in
+  `lib/tenancy/lifecycle.ts` with the `INVITATION_NOT_FOUND` (404) code, and
+  `listOrgInvitations()`, `orgInvitationsFor()` and `deleteInvitationsById()`
+  in `lib/utils/invitation-token.ts`.
+- **Robots and sitemap seams (t-1163, #683).** Two fork-owned scaffolds, both
+  empty. `lib/app/robots.ts` exports `appDisallowedPaths`, which
+  `app/robots.ts` adds to `Disallow` after Sunrise's own (dropping `/` alone
+  and non-paths). `lib/app/sitemap.ts` exports `appSitemapEntries()`, an async
+  contributor `app/sitemap.ts` awaits and appends after Sunrise's public pages
+  (`AppSitemapEntry` in `lib/seo/sitemap-entry.ts`, path-based); a throw or
+  rejection is logged and the sitemap still serves Sunrise's pages.
+  `app/sitemap.ts` is now `async`, so a fork carrying an edit to it will
+  conflict once.
+
+- **Admin banners without editing the admin layout (t-1159, #1360).** A new
+  fork-owned scaffold, `lib/app/admin-banners.ts`, exports `appAdminBanners`:
+  a list of `AdminBanner` (`{ id, render }`, from `lib/admin-banners/types.ts`)
+  that the admin layout draws under the header on every admin page, in order.
+  It ships empty, and then the admin pages are unchanged. The layout runs each
+  `render()` at once after admitting the viewer; one that throws or rejects is
+  logged with its `id` and left out, so one banner cannot take the console
+  down. Only `render()` is caught: return elements that only draw.
+
+- **An app can regroup the admin sidebar, core's pages included (t-1161,
+  #1391).** `registerNavArrangement()` in `lib/admin-nav/registry.ts`, called
+  from `initAppNav()`, sets an ordered list of groups, each naming its pages by
+  `href` (core's or the app's), with optional folding subgroups and
+  `audience: 'staff'` for a group drawn to platform viewers only. It runs after
+  the sidebar's viewer, mode, capability and lock rules, so it moves pages and
+  never decides who sees them: a page it neither places nor omits (t-1179)
+  stays in its own section after the groups. Nothing set leaves the sidebar as
+  it was.
+
+- **The footer's attribution line can carry a link (t-1162, #1389).**
+  `footerCopyright` in `lib/app/footer.ts` may now be a list of text and
+  `{ label, href }` parts, typed `FooterCopyright` from
+  `lib/footer/copyright.ts`; both footers draw it with one component, so they
+  cannot disagree. The scaffold is unchanged: a fork that links the line
+  changes its own annotation to `FooterCopyright`. `resolveFooterCopyright()`
+  now returns the list as given (an empty one as `null`) as well as a string.
+
+- **Seeds publish their workflows through the version service (t-1165,
+  #1248).** `publishVersion()` in
+  `lib/orchestration/workflows/version-service.ts` publishes a definition code
+  holds as a workflow's next version: it takes erasure's locks and the row
+  lock, pins the version, clears any draft and writes the `workflow.publish`
+  audit row in the same transaction, through the `client` it is given (a seed
+  passes the one it is handed). A definition equal to the published one writes
+  nothing, so `010-model-auditor` no longer adds a version on every reseed. It
+  runs the schema, DAG and step-settings checks, not the semantic ones, which
+  read rows a seed may not have written yet. A fork seed that writes
+  `AiWorkflowVersion` rows itself should call it instead.
+  `adminAuditLogData()` in `lib/orchestration/audit/admin-audit-logger.ts`
+  returns the row `logAdminAction()` writes, for a caller writing it in its
+  own transaction.
+
+### Fixed
+
+- **Anthropic models are called and discovered under the ids Anthropic's API
+  accepts (t-1185, #1116).** OpenRouter writes a Claude version with a dot
+  (`claude-haiku-5.5`), which the API answers with a 404. The Anthropic
+  provider now sends the dashed id (`claude-haiku-5-5`), so a matrix row or
+  agent saved under a dotted id works without being edited; nothing stored is
+  rewritten. Discover offers Anthropic models only under the dashed id, and
+  marks a model `inMatrix` when a row holds the slug its add would derive. The
+  bulk add (`POST /provider-models/bulk`) now names such a slug clash in
+  `conflicts` instead of counting it as skipped with no reason.
+
+- **A workflow agent step that runs out of tool calls now fails (t-1184,
+  #957).** An `agent_call` step still calling tools when it reached
+  `maxToolIterations` completed with the last tool turn's content, often
+  empty, as its output, and the next step ran on it. It now fails with
+  `agent_call_tool_loop_cap` (not retriable), as chat does with
+  `tool_loop_cap`, so the step's error strategy decides what happens. This
+  applies in single-turn and multi-turn mode and on resume; an orchestrator
+  sees it as a failed delegation, and now counts what any failed delegation
+  billed in its totals and budget checks. A workflow that relied on the old output
+  should raise `maxToolIterations` or set an error strategy on the step.
+
+- **A webhook subscription delivery whose process ended before its first
+  attempt is now sent (t-1182, #1224).** A new `AiWebhookDelivery` row was
+  written `pending` with no `nextRetryAt`, and `processPendingRetries()` read
+  only rows that had failed once, so a serverless instance frozen or recycled
+  between the write and the attempt lost the event for good. Event hooks were
+  fixed the same way in t-1012. A row is now written holding a claim lease
+  (`nextRetryAt` five minutes on), its first attempt claims it before sending,
+  and the tick sends a `pending` row whose lease has run out. A manual retry's
+  reset takes a lease too, and a manual retry of a `pending` row still holding
+  its lease answers 409. An email recovered this way keeps its Resend
+  idempotency key. Delivery is at least once: a POST that succeeded but whose
+  outcome was never written is sent again, so a receiver should tolerate a
+  repeat. A fork that reads `nextRetryAt` as "has failed and will be retried"
+  should check `status` as well. Rows written before this release are
+  not swept up.
+
+- **A server page's call to its own API is rate-limited as the visitor, not the
+  server (t-1181, #967).** `serverFetch` now sends the visitor's IP in
+  `x-sunrise-client-ip`, signed with a key derived from `BETTER_AUTH_SECRET`
+  and valid for up to 60 seconds, and `getClientIP` (`lib/security/ip.ts`)
+  takes it before `X-Forwarded-For` / `X-Real-IP` only when the signature
+  verifies. Before, every signed-out visitor of a page that read through
+  `serverFetch` shared the server's one bucket, so a busy public page could
+  429 them all at once. Nothing to change in an app: pages calling
+  `serverFetch` and key resolvers calling `getClientIP` get the visitor's IP.
+  `serverFetch` also now keeps `init.headers` passed as a `Headers` object or
+  a tuple list; the `fetch` path used to drop them.
+
+- **An evaluation result keeps the case it was scored against (t-1180, #1249).**
+  `AiEvaluationCaseResult` gains a nullable `scoredCase` JSON column
+  (`{ input, expectedOutput, metadata, referenceCitations }`), written by the
+  run worker from the case it graded, so editing a case no longer rewrites what
+  past runs show. The migration fills it for existing rows only where the copy
+  is exact (the dataset is unchanged since the run was queued); the rest stay
+  `null`. `loadScoredCases` (`lib/orchestration/evaluations/datasets/scored-cases.ts`)
+  is now `loadScoredCases(results, runs, datasetWhere)`: it takes the result
+  rows (`{ id, runId, datasetCaseId, scoredCase }`) rather than case ids, plus
+  their runs (`{ id, datasetContentHash }`), keys its answer by result id, and
+  returns `referenceCitations` and `recorded`. `recorded: false` means the
+  current case, which may have changed since it was scored. A row with no copy
+  counts as recorded while its dataset is unchanged since its run was queued.
+  A caller passing case ids must pass the results and runs instead. The run
+  cases endpoint's `datasetCase` carries `recorded`. Pairwise verdicts refuse a
+  pair whose question changed between runs (`case_changed_between_variants`) or
+  whose scored case is unknown (`scored_case_unknown`), and failure mining
+  skips the latter. Apps reading a result's case should go through
+  `loadScoredCases`, not join `datasetCaseId` to the live case.
+
+- **`constraintExists` no longer passes on another table's constraint
+  (t-1178, #1288).** It is now scoped to `current_schema()`, and when the
+  name is on more than one table there it fails, naming them, instead of
+  reading whichever row came first: a `LIKE … INCLUDING ALL` copy keeps the
+  original's constraint names and could answer for a constraint the live
+  table had lost. Copies Postgres keeps on partitions and inheritance
+  children are not counted. Its signature is unchanged. A fork probe that
+  now fails this way should move to `tableConstraintExists`.
+- **Publishing checks each step's settings (t-1166, #1133).** Publish and
+  rollback now parse every step's `config` as the engine does when it runs:
+  the error settings every step has, and the schema its executor uses
+  (`stepConfigSchemas()` in `lib/orchestration/workflows/step-config.ts`). A
+  setting the step would refuse, such as an `agent_call` with
+  `maxToolIterations` over 20, is refused with a 400 naming the step instead
+  of failing when the step runs, and the Validate and dry-run reports list it
+  as `INVALID_STEP_CONFIG`, as does the builder's issue panel. Creating a workflow still publishes v1 without it,
+  as without the DAG and semantic checks. A stored workflow with such a
+  setting keeps running its published version, failing at that step as
+  before; its next publish, and a rollback to such a version, are refused
+  until the setting is fixed. Two built-in templates carry one:
+  `tpl-inbound-conversation-handler` until its agent is chosen, and
+  `tpl-autonomous-research`, whose guard asks for `failAction: 'retry'`, which
+  the guard has never accepted.
+
+- **Shared links resolve against the configured app URL (t-1167, #1205).** The
+  root `metadata` in `app/layout.tsx` now sets `metadataBase` from
+  `NEXT_PUBLIC_APP_URL` (`resolveMetadataBase()` in
+  `lib/seo/metadata-base.ts`), so a relative `og:image` or an
+  `app/opengraph-image` no longer unfurls against localhost. Unset, it is left
+  to Next as before. On Vercel, previews built with production's URL now show
+  production's image; set `metadataBase` in `brandRootMetadata` to choose
+  another, which is then used instead. A fork carrying a `metadataBase` edit to
+  `app/layout.tsx` can drop it.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one
@@ -13661,7 +13972,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0

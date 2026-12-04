@@ -232,12 +232,15 @@ async function runDelegation(
       agentSlug,
       error: errorMessage,
     });
+    // An ExecutorError carries what its turns billed before failing (a tool
+    // loop that hit its cap may have run several paid calls). Count it, so
+    // the orchestrator's totals and both budget checks see real spend.
     return {
       agentSlug,
       message,
       output: null,
-      tokensUsed: 0,
-      costUsd: 0,
+      tokensUsed: err instanceof ExecutorError ? err.tokensUsed : 0,
+      costUsd: err instanceof ExecutorError ? err.costUsd : 0,
       error: errorMessage,
     };
   }
@@ -304,8 +307,14 @@ export async function executeOrchestrator(
   const maxDelegationsPerRound = config.maxDelegationsPerRound ?? DEFAULT_MAX_DELEGATIONS_PER_ROUND;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  // Build planner system prompt with agent descriptions
-  const systemPrompt = buildPlannerSystemPrompt(config.plannerPrompt, agents);
+  // Build planner system prompt with agent descriptions. The planner prompt
+  // is a template like every other step's prompt: `{{step.output}}`
+  // references and a retry edge's `{{#if vars.__retryContext}}` block are
+  // resolved here, not sent to the model as literal text.
+  const systemPrompt = buildPlannerSystemPrompt(
+    interpolatePrompt(config.plannerPrompt, ctx),
+    agents
+  );
 
   // Resolve input data
   const inputStr =

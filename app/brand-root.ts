@@ -45,7 +45,6 @@
  * Full guide: CUSTOMIZATION.md §2 and `.context/ui/surface-theming.md`.
  */
 import type { Metadata } from 'next';
-import { env } from '@/lib/env';
 import { appFontVariables } from '@/components/app/brand/fonts';
 
 /**
@@ -58,12 +57,8 @@ export const brandFontClassName: string = appFontVariables;
 /**
  * Root metadata merged over Sunrise's.
  *
- * HowDoesThisLand: `metadataBase`, the base for the social cards' absolute
- * URLs (`opengraph-image` / `twitter-image` under `app/(public)/`). Without it
- * Next falls back to localhost everywhere but Vercel, and production runs on
- * long-running servers. It must be set at or above the image routes' segment;
- * the root covers every page.
+ * HowDoesThisLand: none. Until Sunrise 0.23.0 this set `metadataBase` for the
+ * social cards; the root layout now sets it from `NEXT_PUBLIC_APP_URL` itself
+ * (sunrise#1205), so t-132 dropped ours.
  */
-export const brandRootMetadata: Metadata = {
-  metadataBase: new URL(env.NEXT_PUBLIC_APP_URL),
-};
+export const brandRootMetadata: Metadata = {};

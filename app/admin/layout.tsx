@@ -7,6 +7,7 @@ import { AdminSidebar } from '@/components/admin/admin-sidebar';
 import { AdminHeader } from '@/components/admin/admin-header';
 import { AdminBand, adminBandCarriesHeaderActions } from '@/components/brand/admin-band';
 import { BreadcrumbProvider } from '@/components/admin/breadcrumb-context';
+import { AdminMobileNavProvider } from '@/components/admin/admin-mobile-nav';
 import { InFlightExecutionBanner } from '@/components/admin/orchestration/in-flight-execution-banner';
 import { ConfigHealthGlobalBanner } from '@/components/admin/config-health-global-banner';
 import { BRAND } from '@/lib/brand';
@@ -20,6 +21,8 @@ import {
 } from '@/lib/auth/admin-page-viewer';
 import { SupportBanner } from '@/components/admin/support-banner';
 import { MemberPlatformAdminBanner } from '@/components/layouts/member-platform-admin-banner';
+import { AppAdminBanners } from '@/components/admin/app-admin-banners';
+import { loadAdminBanners } from '@/lib/admin-banners/load';
 import { isWaitlistEnabled } from '@/lib/waitlist/config';
 import { billingEnabled } from '@/lib/billing/config';
 import { isMultiTenant } from '@/lib/tenancy/context';
@@ -158,11 +161,16 @@ export default async function AdminLayout({
         return null;
       })
     : Promise.resolve(null);
-  const [sharedSettings, actingOrg, supportSession, memberAdmin] = await Promise.all([
+  // The app's own banners (lib/app/admin-banners.ts, #1360), run alongside the
+  // reads above and only for a viewer the policy admitted. Each one that
+  // throws is logged and left out, so none can take the console down.
+  const appBannersRead = loadAdminBanners();
+  const [sharedSettings, actingOrg, supportSession, memberAdmin, appBanners] = await Promise.all([
     sharedSettingsRead,
     actingOrgRead,
     supportRead,
     memberAdminRead,
+    appBannersRead,
   ]);
 
   // Every org-tier page, closed sections included: a platform admin there is
@@ -175,58 +183,62 @@ export default async function AdminLayout({
   // user actions and the org being acted in, the header leaves them out.
   return (
     <BreadcrumbProvider>
-      <div className="bg-background flex h-screen flex-col overflow-hidden">
-        <AdminBand orgName={actingOrg?.name} orgTierPages={orgScopedPages} />
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <AdminSidebar
-            reach={reach}
-            multiTenant={multiTenant}
-            orgTierPages={orgTierPages}
-            namedTierPages={namedTierPages}
-            pageRequirements={pageRequirements}
-            lockedSwitches={lockedSwitches}
-            waitlistEnabled={isWaitlistEnabled()}
-            billingEnabled={billingEnabled()}
-          />
-          <div className="flex flex-1 flex-col overflow-hidden">
-            {supportSession && <SupportBanner view={supportSession} />}
-            {memberAdmin && <MemberPlatformAdminBanner view={memberAdmin} />}
-            <AdminHeader
-              orgName={actingOrg?.name}
-              orgTierPages={orgScopedPages}
-              // Exactly `true`: if a fork turned admin-band.tsx into a client
-              // module, this import is a client reference, not a boolean, and
-              // the header keeps its actions rather than losing them.
-              actionsInBand={adminBandCarriesHeaderActions === true}
+      {/* The sidebar's phone menu: the header opens it, the sidebar draws it (#1390). */}
+      <AdminMobileNavProvider>
+        <div className="bg-background flex h-screen flex-col overflow-hidden">
+          <AdminBand orgName={actingOrg?.name} orgTierPages={orgScopedPages} />
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <AdminSidebar
+              reach={reach}
+              multiTenant={multiTenant}
+              orgTierPages={orgTierPages}
+              namedTierPages={namedTierPages}
+              pageRequirements={pageRequirements}
+              lockedSwitches={lockedSwitches}
+              waitlistEnabled={isWaitlistEnabled()}
+              billingEnabled={billingEnabled()}
             />
-            {/* Config health reads a platform-only route, so an org admin is not shown it. */}
-            {reach === 'platform' && <ConfigHealthGlobalBanner />}
-            <InFlightExecutionBanner />
-            {/* Scroll padding: a field brought into view by focus clears the
+            <div className="flex flex-1 flex-col overflow-hidden">
+              {supportSession && <SupportBanner view={supportSession} />}
+              {memberAdmin && <MemberPlatformAdminBanner view={memberAdmin} />}
+              <AdminHeader
+                orgName={actingOrg?.name}
+                orgTierPages={orgScopedPages}
+                // Exactly `true`: if a fork turned admin-band.tsx into a client
+                // module, this import is a client reference, not a boolean, and
+                // the header keeps its actions rather than losing them.
+                actionsInBand={adminBandCarriesHeaderActions === true}
+              />
+              <AppAdminBanners banners={appBanners} />
+              {/* Config health reads a platform-only route, so an org admin is not shown it. */}
+              {reach === 'platform' && <ConfigHealthGlobalBanner />}
+              <InFlightExecutionBanner />
+              {/* Scroll padding: a field brought into view by focus clears the
               sticky Save bars forms pin to the top or bottom of this area. */}
-            <main className="flex-1 scroll-py-32 overflow-y-auto overscroll-contain">
-              <div className="p-6">
-                <SharedSettingsAccessProvider
-                  readOnly={sharedSettings.readOnly}
-                  canSwitch={sharedSettings.canSwitch}
-                  installOrgMember={sharedSettings.installOrgMember}
-                  isInstallOrg={sharedSettings.isInstallOrg}
-                >
-                  <AdminTierGate
-                    reach={reach}
-                    orgTierPages={orgTierPages}
-                    namedTierPages={namedTierPages}
-                    pageRequirements={pageRequirements}
-                    lockedSwitches={lockedSwitches}
+              <main className="flex-1 scroll-py-32 overflow-y-auto overscroll-contain">
+                <div className="p-6">
+                  <SharedSettingsAccessProvider
+                    readOnly={sharedSettings.readOnly}
+                    canSwitch={sharedSettings.canSwitch}
+                    installOrgMember={sharedSettings.installOrgMember}
+                    isInstallOrg={sharedSettings.isInstallOrg}
                   >
-                    {children}
-                  </AdminTierGate>
-                </SharedSettingsAccessProvider>
-              </div>
-            </main>
+                    <AdminTierGate
+                      reach={reach}
+                      orgTierPages={orgTierPages}
+                      namedTierPages={namedTierPages}
+                      pageRequirements={pageRequirements}
+                      lockedSwitches={lockedSwitches}
+                    >
+                      {children}
+                    </AdminTierGate>
+                  </SharedSettingsAccessProvider>
+                </div>
+              </main>
+            </div>
           </div>
         </div>
-      </div>
+      </AdminMobileNavProvider>
     </BreadcrumbProvider>
   );
 }
