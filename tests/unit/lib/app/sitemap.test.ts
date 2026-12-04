@@ -5,6 +5,10 @@
  * Asserts the paths we add, the quick-scan switch, and that Sunrise's
  * `app/sitemap.ts` puts them on the app's address after its own pages.
  *
+ * FORK NOTE: this is the seam's own test, so it reads `lib/app/sitemap.ts`
+ * for real on purpose. A change to our public pages changes what it expects;
+ * update the paths here and the pin in tests/unit/lib/app/defaults.test.ts.
+ *
  * @see lib/app/sitemap.ts
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
