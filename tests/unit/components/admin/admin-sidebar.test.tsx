@@ -15,12 +15,21 @@ import type { ComponentType } from 'react';
 
 import {
   AdminSidebar,
+  arrangeNavSections,
+  coreNavSections,
+  filterNavSections,
   lockedNavItemSwitch,
   sectionsForViewer,
   sectionsForMode,
   sectionsForCapabilities,
 } from '@/components/admin/admin-sidebar';
-import { registerNavSection, __resetNavRegistryForTests } from '@/lib/admin-nav/registry';
+import {
+  registerNavArrangement,
+  registerNavSection,
+  __resetNavRegistryForTests,
+  type NavSection,
+} from '@/lib/admin-nav/registry';
+import { AdminMobileNavButton, AdminMobileNavProvider } from '@/components/admin/admin-mobile-nav';
 import { ORG_TIER_ADMIN_PAGES, type AdminReach } from '@/lib/auth/admin-tier';
 
 /** An org OWNER/ADMIN as the layout works them out: the org tier, and no named tier registered. */
@@ -37,8 +46,11 @@ const MULTI_ONLY = [
   '/admin/subdomains',
 ];
 
+const routerPush = vi.fn();
+
 vi.mock('next/navigation', () => ({
   usePathname: () => pathnameMock(),
+  useRouter: () => ({ push: routerPush }),
 }));
 
 function countsResponse(counts: Record<string, number>) {
@@ -47,6 +59,12 @@ function countsResponse(counts: Record<string, number>) {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+// The sidebar remembers its collapse and open groups in localStorage (#1390),
+// so every test starts from nothing stored.
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 const ZERO_COUNTS = {
   paused_for_approval: 0,
@@ -1137,5 +1155,632 @@ describe('AdminSidebar — the subdomain review count (§140 t-1137)', () => {
     );
     expect(screen.queryByRole('link', { name: /^Subdomains/ })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the platform-only queue is never asked for an org viewer
+  });
+});
+
+/**
+ * #1390: the sidebar remembers its collapse and the subgroups a person opened,
+ * has a "Go to" filter, and is an off-canvas menu on a narrow screen.
+ */
+describe('AdminSidebar remembers, filters and folds away on a phone (#1390)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    routerPush.mockReset();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const sidebar = () => <AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />;
+
+  describe('the collapse', () => {
+    it('opens expanded with nothing stored, as before', () => {
+      render(sidebar());
+
+      expect(screen.getByText('AI Orchestration')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /collapse sidebar/i })).toBeInTheDocument();
+    });
+
+    it('is remembered for the next load', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(sidebar());
+
+      await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+      expect(window.localStorage.getItem('sunrise.admin-sidebar.collapsed')).toBe('true');
+      unmount();
+
+      render(sidebar());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument()
+      );
+      expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument();
+    });
+
+    it('opens expanded when what is stored is not a boolean', async () => {
+      window.localStorage.setItem('sunrise.admin-sidebar.collapsed', '"yes"');
+      render(sidebar());
+
+      // Give the post-mount storage read its turn, then check it changed nothing.
+      await waitFor(() => expect(screen.getByText('AI Orchestration')).toBeInTheDocument());
+      expect(screen.getByRole('button', { name: /collapse sidebar/i })).toBeInTheDocument();
+    });
+  });
+
+  describe('the subgroups', () => {
+    it('open on an active child with nothing stored, as before', () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      render(sidebar());
+
+      expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('remember being opened, and being closed, for the next load', async () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      const user = userEvent.setup();
+      const { unmount } = render(sidebar());
+
+      await user.click(screen.getByRole('button', { name: 'Operate' }));
+      await user.click(screen.getByRole('button', { name: 'Build' }));
+      expect(
+        JSON.parse(window.localStorage.getItem('sunrise.admin-sidebar.open-groups') ?? '{}')
+      ).toEqual({ Operate: true, Build: false });
+      unmount();
+
+      render(sidebar());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+          'aria-expanded',
+          'true'
+        )
+      );
+      // Closed by choice, even with its active child on screen.
+      expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignore stored entries that are not booleans', async () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      window.localStorage.setItem(
+        'sunrise.admin-sidebar.open-groups',
+        JSON.stringify({ Build: 'no', Operate: 1 })
+      );
+      render(sidebar());
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+          'aria-expanded',
+          'true'
+        )
+      );
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+  });
+
+  describe('the Go to filter', () => {
+    it('narrows the nav to the pages whose name or description matches', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'webhook');
+
+      const hrefs = screen.getAllByRole('link').map((el) => el.getAttribute('href'));
+      // "Inbound Triggers" matches on its description alone.
+      expect(hrefs).toContain('/admin/orchestration/triggers');
+      expect(hrefs).not.toContain('/admin/users');
+      expect(screen.queryByText('Management')).not.toBeInTheDocument();
+      // Its subgroup opens while filtering, though nothing on the page is in it.
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+    });
+
+    it('says so when nothing matches', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'zzqx');
+
+      expect(screen.getByRole('status')).toHaveTextContent('No pages match “zzqx”');
+      expect(screen.queryAllByRole('link', { name: /users/i })).toHaveLength(0);
+    });
+
+    it('goes to the first match on Enter', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'feature flags{Enter}');
+
+      expect(routerPush).toHaveBeenCalledWith('/admin/features');
+    });
+
+    it('does nothing on Enter with the filter empty', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), '{Enter}');
+
+      expect(routerPush).not.toHaveBeenCalled(); // test-review:accept no_arg_called — Enter on an empty filter must not navigate
+    });
+
+    it('clears on Escape, showing every section again', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+      const filter = screen.getByRole('searchbox', { name: 'Go to' });
+
+      await user.type(filter, 'agents');
+      expect(screen.queryByText('Management')).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
+
+      expect(filter).toHaveValue('');
+      expect(screen.getByText('Management')).toBeInTheDocument();
+    });
+
+    it('takes focus on /, but not while the person is typing in a field', async () => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <input aria-label="Elsewhere" />
+          {sidebar()}
+        </>
+      );
+      const filter = screen.getByRole('searchbox', { name: 'Go to' });
+
+      await user.click(screen.getByRole('textbox', { name: 'Elsewhere' }));
+      await user.keyboard('/');
+      expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveValue('/');
+      expect(filter).not.toHaveFocus();
+
+      await user.click(document.body);
+      await user.keyboard('/');
+      expect(filter).toHaveFocus();
+      expect(filter).toHaveValue('');
+    });
+
+    it('is a search icon on the collapsed rail that expands the sidebar and focuses the filter', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+      await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Go to' }));
+
+      const filter = await screen.findByRole('searchbox', { name: 'Go to' });
+      await waitFor(() => expect(filter).toHaveFocus());
+      expect(window.localStorage.getItem('sunrise.admin-sidebar.collapsed')).toBe('false');
+    });
+
+    it('is cleared by a page change', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(sidebar());
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'agents');
+
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      rerender(sidebar());
+
+      await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue(''));
+    });
+  });
+
+  describe('on a phone', () => {
+    const shell = () => (
+      <AdminMobileNavProvider>
+        <AdminMobileNavButton />
+        {sidebar()}
+      </AdminMobileNavProvider>
+    );
+
+    /** The off-canvas state, read from the classes that place it below `md`. */
+    const isOpen = () =>
+      !document.getElementById('admin-sidebar')?.className.includes('max-md:invisible');
+
+    it('starts closed, off screen and out of the tab order, with the menu button pointing at it', () => {
+      render(shell());
+
+      expect(isOpen()).toBe(false);
+      const button = screen.getByRole('button', { name: 'Open navigation' });
+      expect(button).toHaveAttribute('aria-controls', 'admin-sidebar');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByTestId('admin-sidebar-backdrop')).not.toBeInTheDocument();
+    });
+
+    it('opens from the header button, with labels even when the rail is collapsed', async () => {
+      window.localStorage.setItem('sunrise.admin-sidebar.collapsed', 'true');
+      const user = userEvent.setup();
+      render(shell());
+      await waitFor(() => expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      expect(isOpen()).toBe(true);
+      expect(screen.getByRole('button', { name: 'Open navigation' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByText('AI Orchestration')).toBeInTheDocument();
+      expect(screen.getByTestId('admin-sidebar-backdrop')).toBeInTheDocument();
+    });
+
+    it('closes on Escape', async () => {
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      await user.keyboard('{Escape}');
+
+      expect(isOpen()).toBe(false);
+    });
+
+    it('clears a filter on the first Escape and closes on the second', async () => {
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'agents');
+
+      await user.keyboard('{Escape}');
+      expect(isOpen()).toBe(true);
+      expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue('');
+
+      await user.keyboard('{Escape}');
+      expect(isOpen()).toBe(false);
+    });
+
+    it('closes from its own close button and from the backdrop', async () => {
+      const user = userEvent.setup();
+      render(shell());
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.click(screen.getByRole('button', { name: 'Close navigation' }));
+      expect(isOpen()).toBe(false);
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.click(screen.getByTestId('admin-sidebar-backdrop'));
+      expect(isOpen()).toBe(false);
+    });
+
+    it('opens on /, with the filter focused, when the menu is closed on a narrow screen', async () => {
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn((query: string) => ({ matches: false, media: query }) as MediaQueryList)
+      );
+      const user = userEvent.setup();
+      render(shell());
+
+      await user.keyboard('/');
+
+      expect(isOpen()).toBe(true);
+      await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveFocus());
+    });
+
+    it('closes and clears on Enter, even when the match is the page already open', async () => {
+      pathnameMock.mockReturnValue('/admin/users');
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'users{Enter}');
+
+      expect(routerPush).toHaveBeenCalledWith('/admin/users');
+      expect(isOpen()).toBe(false);
+      expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue('');
+    });
+
+    it('closes on navigation', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      pathnameMock.mockReturnValue('/admin/users');
+      rerender(shell());
+
+      await waitFor(() => expect(isOpen()).toBe(false));
+    });
+  });
+});
+
+describe('filterNavSections (#1390)', () => {
+  const icon = (() => null) as ComponentType<{ className?: string }>;
+  const item = (href: string, label: string, description: string) => ({
+    href,
+    label,
+    description,
+    icon,
+  });
+  const sections: NavSection[] = [
+    {
+      title: 'People',
+      items: [
+        item('/a/users', 'Users', 'Manage user accounts'),
+        item('/a/members', 'Members', 'People in this organisation'),
+      ],
+    },
+    {
+      title: 'AI',
+      subgroups: [
+        { label: 'Build', items: [item('/a/agents', 'Agents', 'Manage AI agents')] },
+        { label: 'Run', items: [item('/a/runs', 'Executions', 'Runtime history')] },
+      ],
+    },
+  ];
+
+  it('returns the sections unchanged for a blank query', () => {
+    expect(filterNavSections(sections, '   ')).toBe(sections);
+  });
+
+  it('matches the label or the description, ignoring case', () => {
+    expect(filterNavSections(sections, 'ORGANISATION')).toEqual([
+      { title: 'People', items: [sections[0].items![1]], subgroups: undefined },
+    ]);
+  });
+
+  it('needs every word of the query, in any order', () => {
+    const shown = filterNavSections(sections, 'accounts manage');
+    expect(shown.flatMap((s) => s.items ?? []).map((i) => i.href)).toEqual(['/a/users']);
+  });
+
+  it('keeps only the subgroups with a match, and drops a section left empty', () => {
+    expect(filterNavSections(sections, 'agents')).toEqual([
+      {
+        title: 'AI',
+        items: undefined,
+        subgroups: [{ label: 'Build', items: [sections[1].subgroups![0].items[0]] }],
+      },
+    ]);
+  });
+});
+
+/**
+ * #1391: an app regroups the sidebar, core's pages included, without editing
+ * it. The arrangement moves pages and never decides who sees them.
+ */
+describe('arrangeNavSections (#1391)', () => {
+  const icon = (() => null) as ComponentType<{ className?: string }>;
+  const item = (href: string) => ({ href, label: href, description: '', icon });
+  const sections: NavSection[] = [
+    { title: 'Overview', items: [item('/a/overview')] },
+    { title: 'Management', items: [item('/a/users'), item('/a/members'), item('/a/support')] },
+    {
+      title: 'AI',
+      subgroups: [
+        { label: '', items: [item('/a/ai')] },
+        { label: 'Build', items: [item('/a/agents'), item('/a/workflows')] },
+      ],
+    },
+  ];
+  const hrefsOf = (shown: NavSection[]) =>
+    shown.flatMap((s) => [
+      ...(s.items ?? []).map((i) => i.href),
+      ...(s.subgroups ?? []).flatMap((g) => g.items.map((i) => i.href)),
+    ]);
+
+  it('returns the sections unchanged with no arrangement', () => {
+    expect(arrangeNavSections(sections, null, 'platform')).toBe(sections);
+  });
+
+  it('draws the groups first, in order, then what they left in its own sections', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [
+          { title: 'Your organisation', hrefs: ['/a/members', '/a/support'] },
+          { title: 'Make', subgroups: [{ label: 'Agents', hrefs: ['/a/agents'] }] },
+        ],
+      },
+      'platform'
+    );
+
+    expect(shown.map((s) => s.title)).toEqual([
+      'Your organisation',
+      'Make',
+      'Overview',
+      'Management',
+      'AI',
+    ]);
+    expect(shown[0].items?.map((i) => i.href)).toEqual(['/a/members', '/a/support']);
+    expect(shown[1].subgroups).toEqual([
+      { label: 'Agents', icon: undefined, items: [sections[2].subgroups![1].items[0]] },
+    ]);
+    expect(shown[3].items?.map((i) => i.href)).toEqual(['/a/users']);
+    // The unlabelled subgroup keeps its place; Build keeps what was not moved.
+    expect(shown[4].subgroups?.map((g) => [g.label, g.items.map((i) => i.href)])).toEqual([
+      ['', ['/a/ai']],
+      ['Build', ['/a/workflows']],
+    ]);
+  });
+
+  it('draws every shown page exactly once, whatever the arrangement names', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [
+          { title: 'One', hrefs: ['/a/users', '/a/nope', '/a/users'] },
+          {
+            title: 'Two',
+            hrefs: ['/a/users', '/a/agents'],
+            subgroups: [{ label: 'X', hrefs: ['/a/ai'] }],
+          },
+          { title: 'Empty', hrefs: ['/a/missing'] },
+        ],
+      },
+      'platform'
+    );
+
+    expect([...hrefsOf(shown)].sort()).toEqual([...hrefsOf(sections)].sort());
+    // A page named twice is drawn where it is first named; a group left empty is not drawn.
+    expect(shown.find((s) => s.title === 'One')?.items?.map((i) => i.href)).toEqual(['/a/users']);
+    expect(shown.map((s) => s.title)).not.toContain('Empty');
+  });
+
+  it('holds every core page exactly once for each viewer, under a real arrangement', () => {
+    const allHrefs = hrefsOf(coreNavSections);
+    const arrangement = {
+      groups: [
+        { title: 'Org', hrefs: allHrefs.filter((_, i) => i % 3 === 0) },
+        {
+          title: 'Staff',
+          audience: 'staff' as const,
+          hrefs: allHrefs.filter((_, i) => i % 3 === 1),
+        },
+      ],
+    };
+    for (const reach of ['platform', ORG_REACH] as const) {
+      const visible = sectionsForViewer(coreNavSections, reach, ORG_TIER_ADMIN_PAGES);
+      const shown = arrangeNavSections(visible, arrangement, reach);
+      const hrefs = hrefsOf(shown);
+      expect(new Set(hrefs).size, 'a page drawn twice').toBe(hrefs.length);
+      expect([...hrefs].sort()).toEqual([...hrefsOf(visible)].sort());
+    }
+  });
+
+  it('draws a staff group for a platform viewer only, and never hides its pages', () => {
+    const arrangement = {
+      groups: [{ title: 'Platform', audience: 'staff' as const, hrefs: ['/a/members'] }],
+    };
+
+    const staff = arrangeNavSections(sections, arrangement, 'platform');
+    expect(staff[0].title).toBe('Platform');
+
+    const orgAdmin = arrangeNavSections(sections, arrangement, ORG_REACH);
+    expect(orgAdmin.map((s) => s.title)).not.toContain('Platform');
+    // The page stays, in its own section, for a viewer who may open it.
+    expect(orgAdmin.find((s) => s.title === 'Management')?.items?.map((i) => i.href)).toContain(
+      '/a/members'
+    );
+  });
+
+  it('draws a title once: a group named like a section takes its remaining pages after its own', () => {
+    const shown = arrangeNavSections(
+      sections,
+      { groups: [{ title: 'Management', hrefs: ['/a/agents', '/a/support'] }] },
+      'platform'
+    );
+
+    expect(shown.map((s) => s.title)).toEqual(['Management', 'Overview', 'AI']);
+    expect(shown[0].items?.map((i) => i.href)).toEqual([
+      '/a/agents',
+      '/a/support',
+      '/a/users',
+      '/a/members',
+    ]);
+  });
+
+  it('draws an omitted page nowhere, while a page neither placed nor omitted still shows (#1420)', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [{ title: 'Your organisation', hrefs: ['/a/support', '/a/members'] }],
+        omit: ['/a/members', '/a/agents'],
+      },
+      'platform'
+    );
+
+    const hrefs = hrefsOf(shown);
+    // Omitted: gone from a group that names it and from its own section.
+    expect(hrefs).not.toContain('/a/members');
+    expect(hrefs).not.toContain('/a/agents');
+    // Neither placed nor omitted: still in its own section after the groups.
+    expect(shown.find((s) => s.title === 'Management')?.items?.map((i) => i.href)).toEqual([
+      '/a/users',
+    ]);
+    expect([...hrefs].sort()).toEqual(
+      hrefsOf(sections)
+        .filter((h) => h !== '/a/members' && h !== '/a/agents')
+        .sort()
+    );
+    expect(shown[0].items?.map((i) => i.href)).toEqual(['/a/support']);
+  });
+
+  it('changes nothing with an empty omit list', () => {
+    const groups = [{ title: 'Your organisation', hrefs: ['/a/support'] }];
+    expect(arrangeNavSections(sections, { groups, omit: [] }, 'platform')).toEqual(
+      arrangeNavSections(sections, { groups }, 'platform')
+    );
+  });
+
+  it('keeps a group’s custom heading', () => {
+    const heading = <span>Brand</span>;
+    const shown = arrangeNavSections(
+      sections,
+      { groups: [{ title: 'Brand', titleNode: heading, hrefs: ['/a/users'] }] },
+      'platform'
+    );
+    expect(shown[0].titleNode).toBe(heading);
+  });
+});
+
+describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __resetNavRegistryForTests();
+  });
+
+  it('puts a core page in the app’s group, ahead of core’s sections, with nothing lost', () => {
+    registerNavArrangement({
+      groups: [{ title: 'People', hrefs: ['/admin/users', '/admin/orgs'] }],
+    });
+    const before = render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    const links = screen.getAllByRole('link').map((el) => el.getAttribute('href'));
+    before.unmount();
+
+    expect(headings[0]).toBe('People');
+    expect(headings.slice(1)).toEqual(['Overview', 'Management', 'AI Orchestration', 'System']);
+    // Users and Organisations now come before the Overview dashboard, and once each.
+    expect(links.indexOf('/admin/users')).toBeLessThan(links.indexOf('/admin/overview'));
+    expect(links.filter((href) => href === '/admin/users')).toHaveLength(1);
+    expect(links.filter((href) => href === '/admin/orgs')).toHaveLength(1);
+  });
+
+  it('leaves an omitted core page out of the sidebar and Go to (#1420)', async () => {
+    const user = userEvent.setup();
+    registerNavArrangement({ groups: [], omit: ['/admin/users'] });
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const links = () => screen.queryAllByRole('link').map((el) => el.getAttribute('href'));
+    expect(links()).not.toContain('/admin/users');
+    // Core's other pages still show in their own sections.
+    expect(links()).toContain('/admin/orgs');
+
+    // Users' own description: Go to would offer it, were it not omitted.
+    const goTo = screen.getByRole('searchbox', { name: 'Go to' });
+    await user.type(goTo, 'manage user accounts');
+    expect(links()).not.toContain('/admin/users');
+
+    // The filter itself still works: a page not omitted is found by its name.
+    await user.clear(goTo);
+    await user.type(goTo, 'organisations');
+    expect(links()).toContain('/admin/orgs');
+  });
+
+  it('is the sidebar as before with nothing set', () => {
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Overview',
+      'Management',
+      'AI Orchestration',
+      'System',
+    ]);
   });
 });

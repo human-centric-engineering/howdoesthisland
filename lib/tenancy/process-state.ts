@@ -493,9 +493,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/admin-nav/registry.ts',
-    holders: ['appSections'],
+    holders: ['appSections', 'appArrangement'],
     posture: 'no-tenant-data',
-    why: 'Admin nav sections a fork registers from code.',
+    why: 'Admin nav sections, and the one nav arrangement, a fork registers from code.',
   },
   {
     file: 'lib/analytics/client.ts',
@@ -892,6 +892,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     posture: 'shared-by-decision',
     keyedBy: 'directive plus the rejected origin string',
     why: "Invalid origins already logged, so a bad value in a fork's stored frame-ancestors data warns once per process instead of on every request. One org's value can be in it, but it is never returned to any caller: sharing it only means two orgs storing the same invalid origin get one warning between them. Revisit if anything starts reading it for more than that.",
+  },
+  {
+    file: 'lib/security/ip.ts',
+    holders: ['cachedSelfCallIpKey'],
+    posture: 'no-tenant-data',
+    why: 'The HMAC key for signing a server self-call’s visitor IP (#967), derived once from the install-wide BETTER_AUTH_SECRET and kept beside the secret it came from.',
   },
   {
     file: 'lib/security/safe-dispatcher.ts',

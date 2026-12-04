@@ -6,7 +6,8 @@
  * `app/brand-root.ts` is a fork-owned scaffold: no font classes and no extra
  * root metadata. This file reads it for real and pins that the root layout is
  * then exactly as it was before the seam existed: no class attribute on
- * `<html>`, and root metadata of the brand title and description only. A
+ * `<html>`, and root metadata of the app URL (#1205), brand title and
+ * description only. A
  * filled scaffold is covered in brand-root-filled.test.tsx.
  *
  * FORK NOTE: a fork that fills the scaffold is expected to fail the matching
@@ -29,26 +30,25 @@ vi.mock('next/headers', () => ({
 import RootLayout, { metadata } from '@/app/layout';
 import { brandFontClassName, brandRootMetadata } from '@/app/brand-root';
 import { BRAND } from '@/lib/brand';
-// FORK (HowDoesThisLand): our scaffold is filled (fonts and `metadataBase`), so
+// FORK (HowDoesThisLand): our scaffold's fonts are filled, so
 // each case is pinned to our values as the FORK NOTE above asks.
 // Ledger: .context/app/platform-divergences.md row 11.
 import { appFontVariables } from '@/components/app/brand/fonts';
-import { env } from '@/lib/env';
 
 describe('app/brand-root.ts, as shipped', () => {
   it('has no font classes and no extra root metadata', () => {
-    // FORK: was '' and {}.
+    // FORK: was ''.
     expect(brandFontClassName).toBe(appFontVariables);
     expect(brandFontClassName).not.toBe('');
-    expect(brandRootMetadata).toEqual({ metadataBase: new URL(env.NEXT_PUBLIC_APP_URL) });
+    expect(brandRootMetadata).toEqual({});
   });
 
-  it('leaves the root metadata as the brand title and description alone', () => {
-    // FORK: our `metadataBase` merged over the brand title and description.
+  it('leaves the root metadata as the app URL, brand title and description alone', () => {
+    // tests/setup.ts sets NEXT_PUBLIC_APP_URL to http://localhost:3000.
     expect(metadata).toEqual({
+      metadataBase: new URL('http://localhost:3000'),
       title: { default: BRAND.name, template: `%s - ${BRAND.name}` },
       description: BRAND.description,
-      metadataBase: new URL(env.NEXT_PUBLIC_APP_URL),
     });
   });
 

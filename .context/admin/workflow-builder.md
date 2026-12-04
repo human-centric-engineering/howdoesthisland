@@ -16,6 +16,8 @@ Visual editor for `AiWorkflow` definitions. Drag pattern blocks from a left-hand
 
 **Dependency:** `@xyflow/react` (React Flow 13). First React Flow usage in the repo; the canvas / node-type / handle patterns established here will be reused by any future diagram UI.
 
+**React Flow's credit link is hidden.** The canvas passes `proOptions={{ hideAttribution: true }}` (`workflow-canvas.tsx`), so the small "React Flow" link in the canvas corner does not show. React Flow asks anyone who hides it to subscribe to [React Flow Pro](https://reactflow.dev/pro). Sunrise keeps it hidden and leaves the licence to each app that deploys it: subscribe to React Flow Pro, or delete the prop so the link shows. In development, React Flow logs `It seems like you are hiding the attribution` to the console about a second after the canvas mounts. That warning is expected and does not affect the builder.
+
 ## Pages
 
 | Route                                 | File                                              | Purpose                                              |
@@ -70,7 +72,9 @@ safe.
   are intentionally allowed.
 - **Publish…** — opens `<PublishDialog>` with an optional change-summary
   textarea (max 500 chars). On confirm, POSTs `/publish`, which validates
-  Zod + structural + semantic before writing the new version. Disabled when
+  Zod + structural + each step's settings against its executor's schema +
+  semantic before writing the new version, so a setting the step would refuse
+  at run time (an agent step's tool-call cap over 20) is refused here. Disabled when
   there is no draft, when validation errors are present, or while a publish
   is in flight.
 - **Discard draft** — only renders when a draft exists. Confirms via a native
@@ -445,8 +449,8 @@ Until §116 t-727 a seed (`004-builtin-templates`) mirrored each built-in into a
 
 The builder round-trips the stored `WorkflowDefinition` JSON through React Flow via `components/admin/orchestration/workflow-builder/workflow-mappers.ts`:
 
-- **`workflowDefinitionToFlow(def)`** — turns each `WorkflowStep` into a `PatternNode`. Position: if `step.config._layout = { x, y }` exists, use it verbatim; otherwise run a simple BFS levelling from `entryStepId` (`x = level * 220`, `y = idxInLevel * 150` with a 40px stagger on odd levels). One edge per `ConditionalEdge`; `condition` string becomes the edge label. Edges with `maxRetries > 0` get `type: 'retry'` and an appended label suffix `(retry ×N)`. If a `ConditionalEdge` carries `_layout: { controlPointX, controlPointY }`, that point is surfaced on `edge.data.controlPoint` so the custom retry edge component can render the bow exactly as the user last dragged it.
-- **`flowToWorkflowDefinition(nodes, edges, opts)`** — inverse. Stashes each node's `x/y` back into `step.config._layout` on save. Strips any pre-existing `_layout` first so layouts don't nest on re-save. Derives `entryStepId` as the first node with no incoming edge (fallback: first node in the list). Strips the `(retry ×N)` label suffix before writing back to `ConditionalEdge.condition`. Reads `maxRetries` from edge data; for guard steps with `failAction: 'block'`, also applies `config.maxRetries` to fail-condition edges. Reads `data.controlPoint` from each edge and writes it back to `ConditionalEdge._layout` so a dragged retry-edge shape persists across save/reload.
+- **`workflowDefinitionToFlow(def)`** — turns each `WorkflowStep` into a `PatternNode`. Position: if `step.config._layout = { x, y }` exists, use it verbatim; otherwise run a simple BFS levelling from `entryStepId` (`x = level * 220`, `y = idxInLevel * 150` with a 40px stagger on odd levels). One edge per `ConditionalEdge`; `condition` string becomes the edge label. A guard whose fail edge carries `maxRetries` gets that count in `config.maxRetries`, so the guard editor shows the retry count the engine runs. Edges with `maxRetries > 0` get `type: 'retry'` and an appended label suffix `(retry ×N)`. If a `ConditionalEdge` carries `_layout: { controlPointX, controlPointY }`, that point is surfaced on `edge.data.controlPoint` so the custom retry edge component can render the bow exactly as the user last dragged it.
+- **`flowToWorkflowDefinition(nodes, edges, opts)`** — inverse. Stashes each node's `x/y` back into `step.config._layout` on save. Strips any pre-existing `_layout` first so layouts don't nest on re-save. Derives `entryStepId` as the first node with no incoming edge (fallback: first node in the list). Strips the `(retry ×N)` label suffix before writing back to `ConditionalEdge.condition`. Reads `maxRetries` from edge data. For a guard, `config.maxRetries` goes on one fail edge only, its retry edge (the fail edge that already carries a retry count, else the one leading back to the guard, else the first), and wins over that edge's own count, so an edit in the guard editor takes effect; `0` removes the retry. Any other fail edge keeps no `maxRetries`, so it stays the engine's exhaustion handler. That rule lives in `resolveOutgoingEdges()`, which the canvas cycle check (`extra-checks.ts`) also uses; `syncGuardRetryEdges()` reapplies it to the canvas when the guard's retry count is edited or a new edge is drawn from the guard, so the edge's `(retry ×N)` label always shows what saving will write. A guard whose Fail output loops back with a count of `0` gets a cycle error naming the "Retry on failure" setting. Reads `data.controlPoint` from each edge and writes it back to `ConditionalEdge._layout` so a dragged retry-edge shape persists across save/reload.
 
 **Custom edge types.** The canvas registers custom edge components via `edgeTypes` in `workflow-canvas.tsx`. Currently one custom type:
 
@@ -482,7 +486,7 @@ Session 5.1a + 5.1b + 5.1c **ship:**
 
 ## Execution panel
 
-Clicking **Execute** in edit mode opens `ExecutionInputDialog` — a JSON textarea seeded with `{ "query": "" }` plus an optional budget input. The dialog also includes a **Dry run** button that calls `POST /api/v1/admin/orchestration/workflows/:id/dry-run` with the same payload. Dry-run validates the input and workflow structure without executing, returning `{ valid, errors?, warnings? }`. Results render inline: a green "Dry run passed" or red "Dry run failed" banner with error/warning lists. On confirm the dialog calls `onExecutionConfirm({ inputData, budgetLimitUsd })` and the builder renders an `ExecutionPanel` in a new 420px column on the right of the canvas.
+Clicking **Execute** in edit mode opens `ExecutionInputDialog` — a JSON textarea seeded with `{ "query": "" }` plus an optional budget input. The dialog also includes a **Dry run** button that calls `POST /api/v1/admin/orchestration/workflows/:id/dry-run` with the same payload. Dry-run validates the input and workflow structure without executing, returning `{ ok, errors, warnings, extractedVariables }`, where each error is `{ code, message, stepId? }` from the structural, step-settings and semantic checks, and each warning is a string. Results render inline: a green "Dry run passed" or red "Dry run failed" banner, then each error's `message` and each warning. On confirm the dialog calls `onExecutionConfirm({ inputData, budgetLimitUsd })` and the builder renders an `ExecutionPanel` in a new 420px column on the right of the canvas.
 
 **Files:**
 
