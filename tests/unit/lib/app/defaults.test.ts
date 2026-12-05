@@ -162,6 +162,7 @@ import enMessages from '@/lib/i18n/messages/en.json';
 import { ORG_TIER_ADMIN_PAGES, adminPageTier } from '@/lib/auth/admin-tier';
 import { APP_ORG_TIER_ADMIN_ROUTES } from '@/lib/app/admin-tier-routes';
 import { appOrgAdminLandingRoute } from '@/lib/app/admin-landing';
+import { appAccessExplainerView } from '@/lib/app/access-explainer-view';
 import { orgAdminLanding } from '@/lib/auth/admin-landing';
 import {
   accessExplainerRegistrations,
@@ -1137,6 +1138,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect([...registered.permissions.keys()]).toEqual([]);
       expect([...registered.permissionOverrides.keys()]).toEqual([]);
     },
+  },
+  {
+    seam: 'lib/app/access-explainer-view.ts',
+    risk: "a stray view would draw every install's /admin/access with a view that is not Sunrise's, for every viewer the console admits; it opens and closes nothing",
+    assert: () => expect(appAccessExplainerView).toBeNull(),
   },
   {
     seam: 'lib/app/admin-tier-routes.ts',
