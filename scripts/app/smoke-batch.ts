@@ -139,10 +139,12 @@ async function main(): Promise<number> {
       check(Boolean(set?.notifiedAt), 'its finished event was stamped');
     });
   } finally {
-    await system(() => eraseOrg({ orgId: org.id, actorUserId: 'smoke' })).catch((err: unknown) => {
-      console.error(`  ✗ could not clean up the smoke workspace ${org.id}:`, err);
-      failures++;
-    });
+    await system(() => eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } })).catch(
+      (err: unknown) => {
+        console.error(`  ✗ could not clean up the smoke workspace ${org.id}:`, err);
+        failures++;
+      }
+    );
   }
 
   console.log(failures === 0 ? 'Batch smoke passed' : `${failures} check(s) failed`);

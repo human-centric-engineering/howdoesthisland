@@ -100,7 +100,9 @@ async function main(): Promise<number> {
     const model = await runAsOrg(org.id, () => materialise(repo, howDoesThisLand, versionId));
     check(isDeepStrictEqual(model, file), 'materialise() inside it equals the committed file');
   } finally {
-    await system(() => eraseOrg({ orgId: org.id, actorUserId: 'smoke' })).catch(() => undefined);
+    await system(() => eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } })).catch(
+      () => undefined
+    );
   }
 
   console.log(failures === 0 ? 'Framework store smoke passed' : `${failures} check(s) failed`);
