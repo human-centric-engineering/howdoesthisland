@@ -7,8 +7,8 @@ edit to a Sunrise-owned file gets a row here in the same PR**, and each row says
 what deletes it. The row shape and the sync steps are in
 [`CUSTOMIZATION.md`](../../CUSTOMIZATION.md#the-divergence-ledger).
 
-- **Base:** Sunrise `v0.23.0` (`90861f04`). `lib/sunrise-version.ts` reads
-  `0.23.0`. After a sync, move the base to the release merged.
+- **Base:** Sunrise `v0.24.0` (`ee97a594`). `lib/sunrise-version.ts` reads
+  `0.24.0`. After a sync, move the base to the release merged.
 - **Not rows:**
   - new files, including everything under `prototype/`;
   - anything in the fork-owned tiers (`lib/app/**`, `components/app/**`,
@@ -28,7 +28,7 @@ what deletes it. The row shape and the sync steps are in
     On conflict, keep ours for those fields and take theirs for everything
     else, then run `npm install --package-lock-only`.
 - **Re-derive the list** of modified and deleted Sunrise files with:
-  `git diff --diff-filter=MD --name-only 90861f04 HEAD -- . ':!lib/app' ':!components/app' ':!.context/app' ':!prisma/schema/app.prisma' ':!package.json' ':!package-lock.json'`
+  `git diff --diff-filter=MD --name-only ee97a594 HEAD -- . ':!lib/app' ':!components/app' ':!.context/app' ':!prisma/schema/app.prisma' ':!package.json' ':!package-lock.json'`
 - **At a sync:** read the rows before you merge, then follow
   [CUSTOMIZATION.md §9](../../CUSTOMIZATION.md#pulling-a-release): retire the
   rows the release made unnecessary first, then resolve each remaining conflict
