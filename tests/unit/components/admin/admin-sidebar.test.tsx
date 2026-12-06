@@ -57,6 +57,11 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: routerPush }),
 }));
 
+// FORK (HowDoesThisLand): the landing at Sunrise's default (`/dashboard`,
+// "Dashboard"), which the way-back cases are written against; ours is `/home`,
+// "Home" (t-4). Ledger: .context/app/platform-divergences.md row 7.
+vi.mock('@/lib/app/auth-landing', () => ({ appAuthLandingRoute: null, appAuthLandingLabel: null }));
+
 function countsResponse(counts: Record<string, number>) {
   return new Response(JSON.stringify({ success: true, data: { counts } }), {
     status: 200,
