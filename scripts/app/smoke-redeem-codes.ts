@@ -164,7 +164,7 @@ async function main(): Promise<number> {
     for (const userId of userIds.slice(1)) {
       await requestUserErasure({ userId, actorUserId: userId, reason: 'self_service' });
     }
-    await system(() => eraseOrg({ orgId: org.id, actorUserId: 'smoke' }));
+    await system(() => eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } }));
     orgErased = true;
     await system(async () => {
       const left = await prisma.reviewCodeRedemption.findMany({
@@ -190,7 +190,7 @@ async function main(): Promise<number> {
     await system(async () => {
       await prisma.reviewCodeRedemption.deleteMany({ where: { codeId: { in: codeIds } } });
       await prisma.reviewCode.deleteMany({ where: { id: { in: codeIds } } });
-      if (!orgErased) await eraseOrg({ orgId: org.id, actorUserId: 'smoke' });
+      if (!orgErased) await eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } });
     }).catch((err: unknown) => {
       console.error('  ✗ could not clean up the smoke codes or workspace:', err);
       failures++;

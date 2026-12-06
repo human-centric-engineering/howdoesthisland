@@ -96,7 +96,7 @@ export async function createTeamWorkspace(input: {
   return { id: org.id, slug: org.slug, name: org.name, role: ORG_OWNER_ROLE };
 }
 
-/** Who `eraseOrg` records as the actor when a create past the cap is undone. */
+/** The system actor `eraseOrg` audits when a create past the cap is undone. */
 export const CAP_UNDO_ACTOR = 'app:team-workspace-cap';
 
 /**
@@ -109,7 +109,7 @@ export const CAP_UNDO_ACTOR = 'app:team-workspace-cap';
 async function undoOverCapWorkspace(orgId: string, ownerUserId: string): Promise<void> {
   try {
     await runAsSystem('app.team-workspace: undo a create past the ownership cap', () =>
-      eraseOrg({ orgId, actorUserId: CAP_UNDO_ACTOR })
+      eraseOrg({ orgId, actor: { kind: 'system', name: CAP_UNDO_ACTOR } })
     );
     logger.warn('Team workspace past the ownership cap was undone', { orgId, ownerUserId });
   } catch (error) {

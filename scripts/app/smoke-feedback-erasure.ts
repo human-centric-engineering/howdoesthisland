@@ -99,7 +99,7 @@ async function main(): Promise<number> {
       );
     });
 
-    await system(() => eraseOrg({ orgId: org.id, actorUserId: 'smoke' }));
+    await system(() => eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } }));
     orgErased = true;
     await system(async () => {
       const rows = await prisma.feedbackReport.findMany({ where: { id: { in: reportIds } } });
@@ -112,7 +112,7 @@ async function main(): Promise<number> {
   } finally {
     await system(async () => {
       await prisma.feedbackReport.deleteMany({ where: { id: { in: reportIds } } });
-      if (!orgErased) await eraseOrg({ orgId: org.id, actorUserId: 'smoke' });
+      if (!orgErased) await eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } });
     }).catch((err: unknown) => {
       console.error('  ✗ could not clean up the smoke reports or workspace:', err);
       failures++;

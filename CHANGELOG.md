@@ -16,6 +16,212 @@ release process.
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-05
+
+> **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new
+> fork seams and two changed signatures, no migration. Most of it lets an app
+> change how the admin console reads to its own users without editing a core
+> file:
+>
+> - **Call the tenant what the app calls it.** Every admin string that names
+>   the organisation, staff pages and API refusals included, is now in the
+>   catalogue, so `overridePlatformMessages()` rewords it.
+> - **The access explainer:** draw `/admin/access` with a view of the app's
+>   own, and open pages of the app's own to every admin viewer, as core's
+>   `/admin/access` is.
+> - **The admin sidebar:** pin pages, such as the app's Home, above every
+>   group with no heading, and rename or leave out the "Back to" link per
+>   viewer.
+> - **Org erasure:** a system job erases an org as itself rather than under a
+>   made-up user id, and every org erasure is audited inside `eraseOrg()`.
+> - **The theme hook** says whether the visitor picked a theme, and can return
+>   them to following the device.
+>
+> Fixes worth knowing about: a theme pick survives a light/dark switch when
+> the browser blocks storage; queries on one database connection run one at
+> a time, which stops the `pg` warning at `TENANCY_MODE=multi` and gets ready
+> for `pg@9`; and the access explainer leaves out the waitlist page when the
+> app has no waitlist.
+>
+> Measured against `v0.23.0`: 8 PRs merged, no direct commits, 9 issues
+> closed as fixed; the suite is 1,768 files and 37,648 tests.
+>
+> ## What a fork has to do
+>
+> **No migration, no reseed, no dependency change, no env var change.** Keep
+> your own `version` in `package.json` and the lockfile if you set one.
+>
+> **One new fork-owned scaffold** ships empty: `lib/app/access-explainer-view.ts`.
+> Take it as it is, or move a view you drew by editing
+> `app/admin/access/page.tsx` into it.
+>
+> **Code a build will catch:**
+>
+> - `eraseOrg({ orgId, actorUserId })` is now
+>   `eraseOrg({ orgId, actor: { kind: 'user', userId } })`, or
+>   `actor: { kind: 'system', name }` for a job with no user.
+> - `AccessExplainerViewProps` now requires `searchParams`.
+> - `CONFIDENTIAL_MOVED_NOTES` is gone; call `confidentialMovedNote(movedTo)`.
+>
+> **Conflicts to expect,** if you edited them:
+>
+> - `app/admin/access/page.tsx`: move your view into
+>   `lib/app/access-explainer-view.ts` and take Sunrise's page.
+> - `app/admin/layout.tsx`, `components/admin/admin-sidebar.tsx` and
+>   `components/admin/admin-tier-gate.tsx`, which now pass the every-viewer
+>   page list. A page you opened to every viewer by editing them belongs in
+>   `registerEveryViewerAdminPage()`; a link hidden with CSS, in
+>   `registerNavBackLabel()`; a Home forced to the top, in the arrangement's
+>   `pinned`. Take Sunrise's versions.
+> - Staff pages, `components/admin/orgs/*`, Subdomains and the API refusals
+>   that named the organisation: reword through the catalogue instead.
+> - `lib/i18n/messages/en.json` gains 183 keys, all under the new
+>   `englishOnly` namespace.
+> - `hooks/use-theme.tsx`, if you added `choice` or `clearTheme` yourself.
+> - `lib/db/client.ts`, whose pool is now built through
+>   `serializeCheckedOutQueries()`. Keep that wrap if you build your own pool.
+>
+> **Changes a build will not catch:**
+>
+> - `eraseOrg()` writes the `org.erase` audit row itself. Drop any row you
+>   write after it, or each erasure is recorded twice. A `user` actor whose
+>   user does not exist is refused before anything is touched.
+> - The `englishOnly` keys stay English under every locale, as §138 keeps
+>   staff pages and API text; a registered locale is not warned it lacks
+>   them, and there is nothing new to translate.
+
+### Added
+
+- **A fork can open an admin page of its own to every admin viewer (t-1205,
+  #1456).** New `registerEveryViewerAdminPage(pattern)` in
+  `lib/auth/admin-tier.ts`, called from `initAppOrgTierAdminPages()`, lists a
+  page beside core's `/admin/access`: a platform admin, an org's OWNER/ADMIN
+  and every named-tier holder open it. It refuses what
+  `registerOrgTierAdminPage()` refuses, and each registrar refuses a pattern
+  the other already names. `EVERY_VIEWER_ADMIN_PAGES` stays core's and frozen;
+  `everyViewerAdminPages()` (`lib/auth/org-tier-admin-pages.ts`) is core's list
+  then the fork's. The admin layout hands it to `AdminTierGate` and
+  `AdminSidebar` as the new optional `everyViewerPages` prop (default: core's
+  list). `isEveryViewerAdminPage()` and `reachesAdminPage()` take it as a new
+  optional last argument, defaulting to what this realm registered (core's and
+  the fork's on the server, core's alone in the browser), so a client caller
+  should pass the list the layout read; `sectionsForViewer()` takes it too,
+  defaulting to core's. `orgAdminLandingProblem()` and
+  `namedTierLandingProblem()` take it (default none), so an org admin or a
+  named tier may land on such a page, and the roster check accepts that and a
+  nav item over such a page whatever tier it names. With nothing registered
+  the console is unchanged.
+- **An app can rename or leave out the admin sidebar's "Back to" link, per
+  viewer (t-1204, #1455).** New `registerNavBackLabel()` / `getNavBackLabel()`
+  in `lib/admin-nav/registry.ts`, with `NavViewer` (`platform`, `multiTenant`)
+  and `NavBackLabel`. The function returns the destination's name, `null` for
+  the platform's own, or `false` for no link in the expanded sidebar, the
+  collapsed rail and the phone menu. Where the link goes does not change. With
+  none registered the sidebar is unchanged.
+- **An app's nav arrangement can pin pages above every group, with no
+  heading (t-1203, #1454).** `NavArrangement` gains `pinned`: hrefs drawn
+  first in the admin sidebar, in the collapsed rail, the phone menu and Go to,
+  so an app's Home can sit alone at the top. A pinned page the viewer may not
+  open is skipped, one also in `omit` is drawn nowhere, and a pinned page is
+  not drawn again by a group or in its own section. With no `pinned` the
+  sidebar is unchanged. `ShownNavSection` and `PINNED_NAV_SECTION_KEY` are
+  exported from `components/admin/admin-sidebar.tsx`, since
+  `arrangeNavSections()` now returns the pinned pages' section marked
+  `untitled`.
+- **A fork can draw the access explainer with a view of its own (t-1200,
+  #1437).** New scaffold `lib/app/access-explainer-view.ts`, which ships
+  `appAccessExplainerView = null`. Set it to a component and `/admin/access`
+  draws the loaded response with it in place of `AccessExplainerView`, so a
+  client org's admins can read their access by area or package rather than by
+  route. The page still loads and checks `GET /api/v1/admin/access`, and
+  keeps its heading and its failure message. The view receives
+  `AccessExplainerViewProps`, now with `searchParams` beside `explainer` and
+  `orgName`; that type and `AccessExplainerViewComponent` are exported from
+  `components/admin/access-explainer/access-explainer-view.tsx`. A fork that
+  edited `app/admin/access/page.tsx` to render its own view can move that view
+  here and drop the edit.
+
+- **A fork can reword the tenant on staff pages, the orchestration console and
+  in API refusals (t-1199, #1450).** Every admin string that names the tenant
+  ("organisation", "this org", "org-wide") is now in the catalogue, so
+  `overridePlatformMessages('en', …)` in `lib/app/messages.ts` rewords it
+  without editing a Sunrise file. Those that §138 keeps in English are under a
+  new top-level `englishOnly` namespace in `lib/i18n/messages/en.json`
+  (`englishOnly.shell`, `.staff`, `.orchestration`, `.api`): the
+  pseudo-locale copies it through unchanged, so those screens still read as
+  English under `en-XA`, and a registered locale is not warned it lacks them.
+  Code with no request formats them with `englishOnlyTranslator(namespace)`
+  (`lib/i18n/english-only.ts`), used by the switch, meter and subdomain
+  refusals and the chat handler. `getUserFacingError(code, words?)` takes an
+  optional translator for a message that names the tenant.
+  `ENGLISH_ONLY_NAMESPACE` is exported from `lib/i18n/tags.ts`. Sunrise's
+  English is unchanged; `tests/unit/lib/i18n/tenant-words.test.ts` fails on a
+  new hard-coded one. See `.context/ui/i18n.md`.
+- **`useTheme()` says whether the visitor picked a theme, and can return
+  them to following the device (t-1183, #1207).** The context from
+  `hooks/use-theme.tsx` gains `choice` (the visitor's pick, or `null` while
+  the device decides) and `clearTheme()`, so a settings control can offer
+  "follow my device" without touching `localStorage`. `theme` and
+  `setTheme()` are unchanged. A fork that added these to its copy of the hook
+  can take Sunrise's.
+
+### Changed
+
+- **`AccessExplainerViewProps` now requires `searchParams` (t-1200, #1437).**
+  It is the contract of the new access-explainer view seam, so the page passes
+  it to every view. `AccessExplainerView` itself still takes only `explainer`
+  and `orgName`, so rendering it directly is unchanged; code that builds a
+  whole `AccessExplainerViewProps` object adds
+  `searchParams: {}` (or the page's own).
+
+- **`eraseOrg()` takes an `actor` instead of `actorUserId`, and audits every
+  org erasure itself (t-1202, #1368).** `EraseOrgParams.actorUserId: string`
+  is replaced by `actor: OrgErasureActor`: `{ kind: 'user', userId, clientIp? }`
+  for a person, or `{ kind: 'system', name }` for a job with no user, so a
+  system job no longer passes a made-up user id. Inside its transaction,
+  `eraseOrg` now writes one `org.erase` admin audit row
+  (`ORG_ERASE_AUDIT_ACTION`): `userId` is the user, or `null` for a system
+  actor, whose name is in `metadata.systemActor`. A refused or rolled-back
+  erasure writes none. **Forks:** change each call from
+  `{ orgId, actorUserId }` to `{ orgId, actor: { kind: 'user', userId } }`, or
+  to a `system` actor for a job. A fork that passed a string that is not a
+  user id must use a `system` actor: a `user` actor whose user does not exist
+  is now refused before anything is touched, the payment provider included,
+  since the row's `userId` is a foreign key. The log lines keep
+  `actorUserId` for a user and add `systemActor` for a job. Drop any `org.erase` row you write
+  yourself after `eraseOrg`, or each erasure is recorded twice.
+
+### Removed
+
+- **The `CONFIDENTIAL_MOVED_NOTES` export of
+  `lib/orchestration/chat/streaming-handler.ts`** (#1450). Use
+  `confidentialMovedNote(movedTo)` instead, which reads the note from the
+  catalogue when it is sent, so an app's override reaches it. The words are
+  unchanged. A fork that imported the constant needs the function.
+
+### Fixed
+
+- **The access explainer leaves out the waitlist page when the app has no
+  waitlist (t-1197, #1445).** `buildAccessExplainer()`, and so
+  `GET /api/v1/admin/access` and `/admin/access`, listed `/admin/waitlist` and
+  a Waitlist area to org owners and admins whatever the waitlist config said,
+  though the page answers 404 with no config. The page, and the area when no
+  other page is in it, are now left out while `isWaitlistEnabled()` is false,
+  as `/admin/billing` already is with billing off.
+- **A theme pick survives a light/dark switch when the browser blocks
+  storage (t-1183, #1207).** The pick was dropped at the device's next switch,
+  because the hook read storage back and found nothing. A tab whose write
+  failed now keeps its pick for the page view; while writes work, storage
+  still decides, so another tab's later pick is still picked up.
+- **Queries on one checked-out database connection run one at a time
+  (t-1206, #1438).** At `TENANCY_MODE=multi` a read with sibling relation
+  includes sent its queries to one `pg` client together, which `pg@8` warns
+  about and `pg@9` will refuse. The pool in `lib/db/client.ts` is now built
+  through `serializeCheckedOutQueries()` (`lib/db/serial-connection.ts`), so a
+  client checked out for a transaction starts each query after the last one
+  settles, in the order asked. The database sees the same queries in the same
+  order.
+
 ## [0.23.0] — 2026-12-04
 
 > **Alpha release.** Thirty-first tagged Sunrise release. **MINOR bump**: new
@@ -13972,7 +14178,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0

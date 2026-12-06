@@ -152,6 +152,17 @@ export const appCoverageExclusions: AppCoverageExclusion[] = [
       'lib/app/assessments/run.ts, which stay gated and have their own tests.',
   },
   {
+    // HowDoesThisLand (t-60, missed then; found at t-133), by name like the
+    // ones above.
+    pattern: 'scripts/app/smoke-redeem-codes.ts',
+    reason:
+      'a tsx smoke run by hand against the real dev database: many ' +
+      'redemptions of one code racing its unique indexes, which the ' +
+      'one-transaction-at-a-time fake cannot race, as the restricted app ' +
+      'role. Nothing imports it. What it drives is lib/app/credits/codes/, ' +
+      'which stays gated and has its own tests.',
+  },
+  {
     // HowDoesThisLand (t-114), by name like the ones above.
     pattern: 'scripts/app/smoke-feedback-erasure.ts',
     reason:

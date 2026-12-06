@@ -36,8 +36,10 @@ Then any sections the app registered (`appSections`).
 
 `/admin` itself is left out of the areas: it sends each viewer on and shows
 nothing. So is `/admin/billing` while billing is off, since the page does not
-exist then (§139 t-1095). At `single` there is no `areas` section (it is left out of
-`sections`, not sent empty) and `roles` is the platform admin alone, since
+exist then (§139 t-1095), and `/admin/waitlist` while the app has no
+waitlist config, since that page answers 404 (#1445); the waitlist area goes
+with it unless an app put another page in it. At `single` there is no `areas`
+section (it is left out of `sections`, not sent empty) and `roles` is the platform admin alone, since
 no org role opens the console there (`model` still describes every role, with
 `tenancy` saying they are not in force). Leaving out the areas is deliberate: the
 platform admin is the only reader, every page opens to them, and their sidebar
@@ -124,7 +126,8 @@ and the viewer's own panel still names everything in it.
 `GET /api/v1/admin/access` through `loadServerData`, checks the response with
 `accessExplainerResponseSchema` (`lib/validations/access-explainer.ts`), and
 renders the sections the response names, in its order, then the app's own
-(`AccessExplainerView`). It decides nothing and filters nothing: a section
+(`AccessExplainerView`, or the app's own view: see
+[Drawing it with a view of your own](#drawing-it-with-a-view-of-your-own)). It decides nothing and filters nothing: a section
 missing from the response is one this viewer does not get. A failed load, or a
 response the schema rejects, shows "Couldn't load roles and access" and is
 logged, never an empty page.
@@ -175,10 +178,13 @@ the table could not be loaded; the role tables still show.
 tier says (an `'org'` page is closed to a named-tier holder, a named-tier page
 to every other tier). `reachesAdminPage()` admits any reach that holds a tier
 there, so the layout, `AdminTierGate` and the sidebar agree, and a reach of
-nothing is still refused. The class is core's: it is a frozen list with no
-registrar, `access` is in `CORE_ADMIN_SECTIONS` so a fork cannot register a
-page under it, and the roster test (`tests/unit/scripts/ci/admin-tier-roster.test.ts`)
-pins the list and fails on a fork page in its section. The route stays the
+nothing is still refused. Core's list is frozen, `access` is in
+`CORE_ADMIN_SECTIONS` so a fork cannot register a page under it, and the roster
+test (`tests/unit/scripts/ci/admin-tier-roster.test.ts`) pins the list and fails
+on a fork page in its section. A fork adds a page of its own to the class with
+`registerEveryViewerAdminPage()`; the explainer
+does not list such a page, as it does not list this one, because it lists the
+pages a tier opens and these need none. The route stays the
 boundary; the page-level gate only decides who is shown the shell.
 
 **Where viewers find it.** A sidebar item, "Roles and access", under
@@ -226,6 +232,37 @@ init gate ([fork-init-seams.md](../architecture/fork-init-seams.md)). If it
 throws, everything it registered is rolled back and logged, and the explainer
 shows Sunrise's own words with what the access registrations decide.
 
+### Drawing it with a view of your own
+
+`lib/app/access-explainer-view.ts` ships `appAccessExplainerView = null`, and
+the page draws the response with Sunrise's `AccessExplainerView`. That view
+lists each page by its route pattern, which suits an install's developers.
+When the readers are your customers' admins, set the scaffold to a component
+of your own, kept in `components/app/`, and the page draws with it instead
+(tested in `tests/unit/app/admin/access/page.test.tsx`).
+
+Draw it here rather than on a page of your own: `/admin/access` is the only
+admin page every viewer may open, so a page at another path would shut out
+named-tier holders. The page keeps everything but the drawing: it loads and
+checks the response, shows the heading, and says so when the load fails, so
+your view is never called without a response. It receives
+`AccessExplainerViewProps` (`components/admin/access-explainer/access-explainer-view.tsx`):
+
+| Prop           | What it is                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `explainer`    | the parsed `AccessExplainerResponse`, already narrowed to this viewer; draw only what it holds |
+| `orgName`      | the org the viewer entered, or `null` for a platform admin or at `single`                      |
+| `searchParams` | the page's query string, for tabs or filters of your own                                       |
+
+It may be a server or a client component, typed `AccessExplainerViewComponent`.
+A view that throws is not caught: the page goes to the admin error page, and
+since `/admin/access` is the only admin page a named-tier holder may always
+open, that leaves them nothing. Check the response's optional parts (`you`,
+`roles`, `areas`, `switches`, `platformOnly`) before reading them, because
+which ones arrive depends on the viewer.
+The registrations above still shape the response it receives, so areas,
+sections and permission rows are registered once whichever view draws them.
+
 ## Anti-patterns
 
 - **Changing access from here.** Nothing registered for the explainer opens or
@@ -239,5 +276,7 @@ shows Sunrise's own words with what the access registrations decide.
   another audience's view on the wire.
 - **Adding a page to `EVERY_VIEWER_ADMIN_PAGES`.** It opens the page to every
   holder of every named tier a fork registers. It holds pages whose route
-  answers each viewer for themselves, and a fork cannot add to it; open a
-  fork page to its audience with a tier instead.
+  answers each viewer for themselves. A fork registers its own with
+  `registerEveryViewerAdminPage()` under the same rule; a page that shows one
+  tier something another may not see is opened to its audience with a tier
+  instead.

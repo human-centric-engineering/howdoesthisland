@@ -82,7 +82,7 @@ export default async function InsightsWorkspacePage({
           Exact figures, but no copy and no reviews: reading one needs the workspace to grant
           support access, which its{' '}
           <Link href={`/admin/orgs/${encodeURIComponent(ws.workspace.id)}`} className="underline">
-            organisation page
+            admin page
           </Link>{' '}
           shows.
         </p>

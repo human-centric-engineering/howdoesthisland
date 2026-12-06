@@ -235,7 +235,9 @@ main()
       (error: unknown) => console.error('cleanup: users not deleted', error)
     );
     for (const orgId of orgIds) {
-      await system(() => eraseOrg({ orgId, actorUserId: 'smoke' })).catch(() => undefined);
+      await system(() => eraseOrg({ orgId, actor: { kind: 'system', name: 'smoke' } })).catch(
+        () => undefined
+      );
     }
     await prisma.$disconnect();
     console.log(

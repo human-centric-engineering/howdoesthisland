@@ -162,6 +162,7 @@ import enMessages from '@/lib/i18n/messages/en.json';
 import { ORG_TIER_ADMIN_PAGES, adminPageTier } from '@/lib/auth/admin-tier';
 import { APP_ORG_TIER_ADMIN_ROUTES } from '@/lib/app/admin-tier-routes';
 import { appOrgAdminLandingRoute } from '@/lib/app/admin-landing';
+import { appAccessExplainerView } from '@/lib/app/access-explainer-view';
 import { orgAdminLanding } from '@/lib/auth/admin-landing';
 import {
   accessExplainerRegistrations,
@@ -1139,6 +1140,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     },
   },
   {
+    seam: 'lib/app/access-explainer-view.ts',
+    risk: "a stray view would draw every install's /admin/access with a view that is not Sunrise's, for every viewer the console admits; it opens and closes nothing",
+    assert: () => expect(appAccessExplainerView).toBeNull(),
+  },
+  {
     seam: 'lib/app/admin-tier-routes.ts',
     risk: "a stray entry would let a route declaring tier 'org' pass the roster test without core's list naming it — it opens nothing by itself, but the opening would no longer show in the diff a reviewer reads",
     assert: () => expect(APP_ORG_TIER_ADMIN_ROUTES).toEqual([]),
@@ -1274,6 +1280,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
         'scripts/app/smoke-rewrite-charge.ts',
         // FORK (HowDoesThisLand): and the batch smoke (t-101).
         'scripts/app/smoke-batch.ts',
+        // FORK (HowDoesThisLand): and the review codes' race smoke (t-60, pinned at t-133).
+        'scripts/app/smoke-redeem-codes.ts',
         // FORK (HowDoesThisLand): and the feedback erasure smoke (t-114).
         'scripts/app/smoke-feedback-erasure.ts',
         // FORK (HowDoesThisLand): and the MCP tools smoke (t-92).

@@ -363,7 +363,7 @@ async function main(): Promise<number> {
     };
     for (const ws of made) {
       await cleanUp('erase a smoke workspace', () =>
-        eraseOrg({ orgId: ws.id, actorUserId: 'smoke' })
+        eraseOrg({ orgId: ws.id, actor: { kind: 'system', name: 'smoke' } })
       );
     }
     await cleanUp('restore the MCP server switch', () =>

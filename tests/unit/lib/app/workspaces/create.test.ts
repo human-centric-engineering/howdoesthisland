@@ -190,7 +190,10 @@ describe('createTeamWorkspace', () => {
       ).rejects.toBeInstanceOf(WorkspaceLimitError);
 
       expect(mockRunAsSystem).toHaveBeenCalledTimes(1);
-      expect(mockEraseOrg).toHaveBeenCalledWith({ orgId: ORG.id, actorUserId: CAP_UNDO_ACTOR });
+      expect(mockEraseOrg).toHaveBeenCalledWith({
+        orgId: ORG.id,
+        actor: { kind: 'system', name: CAP_UNDO_ACTOR },
+      });
     });
 
     it('treats a new workspace missing from the ranking as past the cap', async () => {
@@ -199,7 +202,10 @@ describe('createTeamWorkspace', () => {
       await expect(
         createTeamWorkspace({ name: 'Design Team', ownerUserId: USER_ID })
       ).rejects.toBeInstanceOf(WorkspaceLimitError);
-      expect(mockEraseOrg).toHaveBeenCalledWith({ orgId: ORG.id, actorUserId: CAP_UNDO_ACTOR });
+      expect(mockEraseOrg).toHaveBeenCalledWith({
+        orgId: ORG.id,
+        actor: { kind: 'system', name: CAP_UNDO_ACTOR },
+      });
     });
 
     it('still refuses, and logs, when the undo itself fails', async () => {

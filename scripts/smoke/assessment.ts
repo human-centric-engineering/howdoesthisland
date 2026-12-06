@@ -196,12 +196,12 @@ async function main(): Promise<number> {
     });
   } finally {
     for (const org of [orgA, orgB]) {
-      await system(() => eraseOrg({ orgId: org.id, actorUserId: 'smoke' })).catch(
-        (err: unknown) => {
-          console.error(`  ✗ could not erase the smoke workspace ${org.id}:`, err);
-          failures++;
-        }
-      );
+      await system(() =>
+        eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } })
+      ).catch((err: unknown) => {
+        console.error(`  ✗ could not erase the smoke workspace ${org.id}:`, err);
+        failures++;
+      });
     }
   }
 

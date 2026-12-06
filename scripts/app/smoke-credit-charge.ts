@@ -127,7 +127,7 @@ async function main(): Promise<number> {
   } finally {
     await system(async () => {
       await prisma.aiCostLog.deleteMany({ where: { orgId: org.id } });
-      await eraseOrg({ orgId: org.id, actorUserId: 'smoke' });
+      await eraseOrg({ orgId: org.id, actor: { kind: 'system', name: 'smoke' } });
     }).catch((err: unknown) => {
       console.error(`  ✗ could not clean up the smoke workspace ${org.id}:`, err);
       failures++;
